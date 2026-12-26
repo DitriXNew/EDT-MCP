@@ -190,7 +190,7 @@ public final class InputSchemaCompactor
         // Level address shape and conditional mode semantics cannot be expressed by these scalar schemas.
         keep.put("sort_metadata", asSet("fqn", "mode", "recursive", "items", "direction", "positions")); // NOSONAR sort_metadata parameter name, not the KEY_ITEMS schema keyword
         // They page the CONTENT of an object, and nothing in the schema says they do not count objects.
-        keep.put("get_metadata_details", asSet(McpKeys.LIMIT, OFFSET)); //$NON-NLS-1$
+        keep.put("get_metadata_details", asSet(McpKeys.LIMIT, OFFSET, "right")); //$NON-NLS-1$
         // The only statement anywhere that a 'task' marker means a To-do, Fix-me, XXX or HACK tag.
         // priority sub-filters the TASK family only - a bookmark has no priority, and the
         // combination is rejected. The enum lists high|normal|low with nothing saying that.

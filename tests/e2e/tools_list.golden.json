@@ -3735,6 +3735,10 @@
         "projectName": {
           "type": "string"
         },
+        "right": {
+          "description": "List project roles for one objectFqns entry and right (Read or Чтение), including defaults. Page by role.",
+          "type": "string"
+        },
         "roleObjectOffset": {
           "type": "integer"
         }

@@ -77,6 +77,7 @@ from harness import (
     assert_ok,
     assert_contains,
     assert_not_contains,
+    assert_disk_lacks,
     poll_disk_contains,
     poll_disk_lacks,
     split_markdown_row,
@@ -296,6 +297,12 @@ def test_role_rights_read_matrix_renders_allowed_and_denied():
     _write_rights(role_fqn, [{"object": "Catalog.Catalog", "right": _RIGHT_READ, "value": "set"}])
     # Default = SET once the flag is true, so this UNSET cell is non-default and is kept too.
     _set_rights_for_new_objects(role_fqn, True)
+    assert_disk_lacks(_rights_file(name), "<name>%s</name>" % other, ctx="no stored row for the second object")
+    default = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [other], "right": _RIGHT_READ})
+    assert_ok(default, "a role with no reference grants Read")
+    assert_contains(default.text, "| " + role_fqn + " | Read | allowed | set rights for new objects | no |",
+                    "the default alone grants Read")
+    assert_not_contains(default.text, "explicit row", "there is no authored right on this catalog")
     _write_rights(role_fqn, [{"object": other, "right": _RIGHT_READ, "value": "unset"}])
 
     poll_disk_contains(_rights_file(name), "<name>Catalog.Catalog</name>",

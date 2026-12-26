@@ -37,6 +37,11 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.EcoreFactory;
 import org.eclipse.emf.ecore.EcorePackage;
 import org.junit.Test;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import com._1c.g5.v8.dt.rights.IRightInfosService;
+import com._1c.g5.v8.dt.rights.model.RightsFactory;
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogCodeType;
@@ -78,6 +83,70 @@ import com.google.gson.JsonPrimitive;
  */
 public class GetMetadataDetailsToolTest
 {
+    @Test
+    public void objectRightReadsDefaultsInBothDialectsAndPagesRoles() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var tool = new GetMetadataDetailsTool();
+            var md = MdClassFactory.eINSTANCE;
+            var target = md.createCatalog();
+            target.setName("Товары");
+            target.getSynonym().put("en", "Goods");
+            fixture.config.getCatalogs().add(target);
+            var attribute = md.createCatalogAttribute();
+            attribute.setName("Price");
+            target.getAttributes().add(attribute);
+            var infos = mock(IRightInfosService.class);
+            when(EdtAccess.editors().getRightInfosService()).thenReturn(infos);
+            var rights = RightsFactory.eINSTANCE;
+            var read = rights.createRight();
+            read.setName("Read");
+            read.setNameRu("Чтение");
+            var view = rights.createRight();
+            view.setName("View");
+            when(infos.getEClassRights(target, target.eClass())).thenReturn(java.util.Set.of(read));
+            when(infos.getEClassRights(attribute, attribute.eClass())).thenReturn(java.util.Set.of(view));
+            for (String name : List.of("Sales", "Кассир"))
+            {
+                var role = md.createRole();
+                role.setName(name);
+                var matrix = rights.createRoleDescription();
+                matrix.setSetForNewObjects(name.equals("Sales"));
+                matrix.setSetForAttributesByDefault(name.equals("Кассир"));
+                role.setRights(matrix);
+                fixture.config.getRoles().add(role);
+            }
+            String first = fixture.call(tool, Map.of("objectFqns", "[\"Catalog.Товары\"]", "right", "Read", "limit", "1"));
+            assertTrue(first, first.contains("**Roles:** 2 (showing 1-1 of 2; next page: offset=1)"));
+            assertTrue(first, first.contains("| Role.Sales | Read | allowed | set rights for new objects | no |"));
+            assertFalse(first, first.contains("Кассир"));
+            String second = fixture.call(tool, Map.of("objectFqns", "[\"Справочник.Товары\"]",
+                "right", "Чтение", "offset", "1"));
+            assertTrue(second, second.contains("| Role.Кассир | Read | denied | set rights for new objects | no |"));
+            assertFalse(second, second.contains("Sales"));
+            String member = fixture.call(tool, Map.of("objectFqns", "[\"Catalog.Товары.Attribute.Price\"]", "right", "View"));
+            assertTrue(member, member.contains("| Role.Кассир | View | allowed | set rights for attributes by default | no |"));
+            assertTrue(member, member.contains("| Role.Sales | View | denied | set rights for attributes by default | no |"));
+            String refused = fixture.call(tool, Map.of("objectFqns", "[\"Catalog.Goods\"]", "right", "Read"));
+            assertTrue(refused, refused.contains("Cannot resolve rights target 'Catalog.Goods'"));
+            target.setObjectBelonging(ObjectBelonging.ADOPTED);
+            String adopted = fixture.call(tool, Map.of("objectFqns", "[\"Catalog.Товары\"]", "right", "Read"));
+            assertTrue(adopted, adopted.contains("| Role.Sales | Read | denied | adoption default | no |"));
+        }
+    }
+
+    @Test
+    public void rightRequiresOneTargetAndExcludesOtherViews()
+    {
+        for (String key : List.of("assignable", "full", "controlledMismatches", "roleObjectOffset"))
+        {
+            String result = new GetMetadataDetailsTool().execute(Map.of("projectName", "Test",
+                "objectFqns", "[\"Catalog.Goods\"]", "right", "Read", key, key.equals("roleObjectOffset") ? "1" : "true"));
+            assertTrue(result, result.contains("Omit full, assignable, controlledMismatches and roleObjectOffset"));
+        }
+    }
+
     @Test
     public void testName()
     {
