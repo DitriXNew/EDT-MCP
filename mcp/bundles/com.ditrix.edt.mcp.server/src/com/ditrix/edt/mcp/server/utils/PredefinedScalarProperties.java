@@ -40,9 +40,7 @@ final class PredefinedScalarProperties
 
     /**
      * {@code parent} (create only) must be the non-empty Name of an existing predefined item on the
-     * same owner - a FOLDER on a Catalog / ChartOfCharacteristicTypes, the parent ACCOUNT on a
-     * ChartOfAccounts (which has no folders). Checked against the owner later, in
-     * {@code resolveParent}; here only the shape.
+     * same owner. {@link PredefinedHierarchy} checks the parent against the owner's hierarchy.
      */
     static String applyParentProperty(JsonObject prop, ItemProps out)
     {
@@ -51,8 +49,7 @@ final class PredefinedScalarProperties
             || v.getAsString().trim().isEmpty())
         {
             return ToolResult.error("'parent' must be a non-empty JSON string (the Name of an " //$NON-NLS-1$
-                + "existing predefined item on the same owner - a FOLDER on a Catalog / " //$NON-NLS-1$
-                + "ChartOfCharacteristicTypes, the parent ACCOUNT on a ChartOfAccounts); got " //$NON-NLS-1$
+                + "existing predefined item on the same owner). Got " //$NON-NLS-1$
                 + PredefinedProperties.jsonLabel(v) + ". Omit it entirely for a top-level item.").toJson(); //$NON-NLS-1$
         }
         out.parentName = v.getAsString();

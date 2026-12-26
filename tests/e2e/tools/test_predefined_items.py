@@ -40,13 +40,17 @@ after each test.
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 
 from harness import (
     call,
     rename_call,
     read_disk,
+    read_fixture_file,
+    restore_extension_fixture,
     poll_disk_contains,
     settle_or_fail,
+    split_markdown_row,
     assert_ok,
     assert_error,
     assert_error_quality,
@@ -60,6 +64,8 @@ from harness import (
     e2e_test,
     PROJECT,
     PROJECT_DIR,
+    TESTS_PROJECT,
+    TESTS_PROJECT_REL,
     _fail,
 )
 
@@ -70,14 +76,14 @@ def _seed_catalog(name):
     creates right after it do not hit the transient BUILDING write-guard."""
     r = call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog." + name})
     assert_ok(r, "seed catalog Catalog." + name)
-    wait_for_project_ready()
+    settle_or_fail("seed Catalog." + name)
     return "Catalog." + name
 
 
 def _seed_characteristic_types(name):
     r = call("create_metadata", {"projectName": PROJECT, "fqn": "ChartOfCharacteristicTypes." + name})
     assert_ok(r, "seed ChartOfCharacteristicTypes." + name)
-    wait_for_project_ready()
+    settle_or_fail("seed ChartOfCharacteristicTypes." + name)
     return "ChartOfCharacteristicTypes." + name
 
 
@@ -112,7 +118,7 @@ def _poll_name_under_catalog_dir(catalog_name, needle, timeout=15):
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_full_predefined_item_cycle():
     catalog = "E2EPredefCatalog"
-    owner = _seed_catalog(catalog)
+    owner = _seed_hierarchical_catalog(catalog, folders=())
 
     # 1) Create a FOLDER.
     rf = call("create_metadata", {
@@ -218,12 +224,7 @@ def test_full_predefined_item_cycle():
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_folder_delete_cascades_children_preview_reports_count():
     catalog = "E2EPredefCascade"
-    owner = _seed_catalog(catalog)
-
-    call("create_metadata", {
-        "projectName": PROJECT, "fqn": owner + ".Predefined.Group",
-        "properties": [{"name": "isFolder", "value": True}],
-    })
+    owner = _seed_hierarchical_catalog(catalog, folders=("Group",))
     for name in ("Item1", "Item2"):
         r = call("create_metadata", {
             "projectName": PROJECT, "fqn": owner + ".Predefined." + name,
@@ -272,10 +273,18 @@ def test_characteristic_types_predefined_item():
     assert r.structured.get("kind") == "ChartOfCharacteristicTypesPredefinedItem", \
         "kind must be the concrete EClass: %r" % (r.structured,)
 
+    mdo = ET.fromstring(read_disk("src/ChartsOfCharacteristicTypes/%s/%s.mdo" % (types, types)))
+    assert mdo.findtext("hierarchical", "false") == "false"
+    assert mdo.findtext(".//items/name") == "Weight"
+    before = tree_snapshot()
+    _refuse_placement("create_metadata", owner, "E2EFlatGroup", "is not hierarchical", "plain item at the top level",
+                      isFolder=True)
+    assert_tree_unchanged(before, "flat characteristic chart refusal")
     details = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [owner]})
     assert_ok(details, "get_metadata_details on ChartOfCharacteristicTypes owner")
     assert_contains(details.text, "Weight", "must list the new item")
     assert_contains(details.text, "W1", "must show its code")
+    assert_not_contains(details.text, "E2EFlatGroup", "the refused folder must be absent")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -322,7 +331,7 @@ def test_duplicate_predefined_item_is_rejected():
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_bad_parent_is_rejected():
     catalog = "E2EPredefBadParent"
-    owner = _seed_catalog(catalog)
+    owner = _seed_hierarchical_catalog(catalog, folders=())
 
     # The tree is already dirty from the seeded catalog - prove the refused create added nothing
     # via a before/after snapshot (assert_no_diff would fail on the seed's own diff).
@@ -356,11 +365,9 @@ def test_rename_via_modify_is_refused():
 def test_parent_move_on_a_flat_catalog_is_refused():
     catalog = "E2EPredefMove"
     owner = _seed_catalog(catalog)
-    call("create_metadata", {
-        "projectName": PROJECT, "fqn": owner + ".Predefined.Group",
-        "properties": [{"name": "isFolder", "value": True}],
-    })
-    call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Blue"})
+    for name in ("Group", "Blue"):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined." + name}),
+                  "seed plain item " + name)
     snap = tree_snapshot()
 
     r = call("modify_metadata", {
@@ -404,16 +411,208 @@ def _item_parent(owner, item_name):
     return m.group(1).strip()
 
 
-def _seed_hierarchical_catalog(name):
+def _seed_hierarchical_catalog(name, folders=("Warm", "Cold"), **settings):
     owner = _seed_catalog(name)
-    r = call("modify_metadata", {"projectName": PROJECT, "fqn": owner,
-                                 "properties": [{"name": "hierarchical", "value": True}]})
+    properties = [{"name": "hierarchical", "value": True}]
+    properties.extend({"name": key, "value": value} for key, value in settings.items())
+    r = call("modify_metadata", {"projectName": PROJECT, "fqn": owner, "properties": properties})
     assert_ok(r, "make " + owner + " hierarchical")
-    for folder in ("Warm", "Cold"):
+    settle_or_fail("enable hierarchy on " + owner)
+    for folder in folders:
         rf = call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined." + folder,
                                       "properties": [{"name": "isFolder", "value": True}]})
         assert_ok(rf, "create folder " + folder)
     return owner
+
+
+def _assert_catalog_tree(owner, expected, project=PROJECT):
+    """Compare all (name, description, folder, parent) rows on disk first, then in the live model."""
+    catalog = owner.split(".")[1]
+    path = "src/Catalogs/%s/%s.mdo" % (catalog, catalog)
+    root = ET.fromstring(read_fixture_file(TESTS_PROJECT_REL, path) if project == TESTS_PROJECT else read_disk(path))
+    disk = []
+    for parent in root.iter():
+        for node in parent:
+            if node.tag in ("items", "content") and node.get("id"):
+                disk.append((node.findtext("name"), node.findtext("description"),
+                             "Yes" if node.findtext("isFolder", "false") == "true" else "No",
+                             parent.findtext("name") if node.tag == "content" else "-"))
+    assert disk == expected, (disk, expected)
+    details = call("get_metadata_details", {"projectName": project, "objectFqns": [owner]})
+    assert_ok(details, "read back " + owner)
+    assert_contains(details.text, "### Predefined items")
+    table = details.text.split("### Predefined items", 1)[1].strip().split("\n\n", 1)[0]
+    rows = [split_markdown_row(line) for line in table.splitlines()[2:]]
+    assert [(row[0], row[2], row[4], row[5]) for row in rows] == expected, table
+
+
+def _refuse_placement(tool, owner, name, reason, hint, project=PROJECT, **properties):
+    result = call(tool, {"projectName": project, "fqn": owner + ".Predefined." + name,
+                         "properties": [{"name": key, "value": value} for key, value in properties.items()]})
+    err = assert_error(result, tool + " must refuse " + name)
+    assert_error_quality(err, names=[owner, reason], suggests=[hint, "Nothing was changed"])
+    assert isinstance(result.structured, dict) and result.structured["success"] is False, result.structured
+    assert "mutationCommitted" not in result.structured and "mutationOutcomeUnknown" not in result.structured
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_predefined_flat_catalog_refuses_folders_and_nesting():
+    owner = _seed_catalog("E2EFlatPredefined")
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Blue"}),
+              "plain top-level item on a flat catalog")
+    expected = [("Blue", "Blue", "No", "-")]
+    _assert_catalog_tree(owner, expected)
+    before = tree_snapshot()
+    reason = "is not hierarchical"
+    hint = "plain item at the top level"
+    _refuse_placement("create_metadata", owner, "Group", reason, hint, isFolder=True)
+    _refuse_placement("create_metadata", owner, "Nested", reason, hint, parent="Blue")
+    _refuse_placement("modify_metadata", owner, "Blue", reason, hint, description="Changed", isFolder=True)
+    assert_tree_unchanged(before, "flat catalog refusals")
+    _assert_catalog_tree(owner, expected)
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_predefined_adopted_owners_lack_the_base_hierarchy_settings():
+    try:
+        catalog = _seed_hierarchical_catalog("E2EAdoptTree", folders=("Warm",))
+        chart = _seed_characteristic_types("E2EAdoptTypes")
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": chart,
+                                           "properties": [{"name": "hierarchical", "value": True}]}),
+                  "make the base chart hierarchical")
+        settle_or_fail("base hierarchy settings")
+        base = tree_snapshot()
+        reason = "The extension's adopted copy of {} does not carry the hierarchy settings"
+        hint = "Use a plain item at the top level"
+        for owner, directory in ((catalog, "Catalogs"), (chart, "ChartsOfCharacteristicTypes")):
+            name = owner.split(".")[1]
+            path = "src/%s/%s/%s.mdo" % (directory, name, name)
+            assert ET.fromstring(read_disk(path)).findtext("hierarchical") == "true"
+            adopted = call("adopt_metadata_object", {"projectName": PROJECT, "fqn": owner,
+                                                      "extensionProjectName": TESTS_PROJECT})
+            assert_ok(adopted, "adopt " + owner)
+            assert adopted.structured["action"] == "adopted", adopted.structured
+            copy = ET.fromstring(read_fixture_file(TESTS_PROJECT_REL, path))
+            assert copy.findtext("objectBelonging") == "Adopted" and copy.find("hierarchical") is None
+            settle_or_fail("adopted " + owner)
+            before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+            _refuse_placement("create_metadata", owner, "Group", reason.format(owner), hint,
+                              project=TESTS_PROJECT, isFolder=True)
+            _refuse_placement("create_metadata", owner, "Nested", reason.format(owner), hint,
+                              project=TESTS_PROJECT, parent="Warm")
+            assert_tree_unchanged(before, "adopted owner refusals", fixture_rel=TESTS_PROJECT_REL)
+            details = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [owner]})
+            assert_ok(details, "read back the adopted owner")
+            assert_contains(details.text, "**Origin:** core (adopted)")
+            assert_not_contains(details.text, "### Predefined items")
+
+        # With state None, the persistence guard refuses modifications before the hierarchy check.
+        assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": catalog,
+                                           "properties": [{"name": "predefined", "state": "Extended"}]}),
+                  "keep the extension's own predefined items")
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": catalog + ".Predefined.Blue"}),
+                  "plain item on the adopted catalog")
+        expected = [("Blue", "Blue", "No", "-")]
+        _assert_catalog_tree(catalog, expected, TESTS_PROJECT)
+        before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
+        _refuse_placement("modify_metadata", catalog, "Blue", reason.format(catalog), hint,
+                          project=TESTS_PROJECT, description="Changed", isFolder=True)
+        _refuse_placement("modify_metadata", catalog, "Blue", reason.format(catalog), hint,
+                          project=TESTS_PROJECT, parent="Warm")
+        assert_tree_unchanged(before, "adopted item refusals", fixture_rel=TESTS_PROJECT_REL)
+        _assert_catalog_tree(catalog, expected, TESTS_PROJECT)
+        assert_tree_unchanged(base, "the base must stay unchanged")
+        _assert_catalog_tree(catalog, [("Warm", "Warm", "Yes", "-")])
+    finally:
+        restore_extension_fixture("predefined hierarchy on adopted owners")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_predefined_hierarchy_of_items_nests_plain_items_only():
+    owner = _seed_hierarchical_catalog("E2EItemHierarchy", folders=(), hierarchyType="HierarchyOfItems",
+                                       limitLevelCount=True, levelCount=2)
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Base"}),
+              "plain parent")
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Piece",
+                                       "properties": [{"name": "parent", "value": "Base"}]}),
+              "an item can hold another item")
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Leaf",
+                                       "properties": [{"name": "parent", "value": "Piece"}]}),
+              "level 3 item")
+    expected = [("Base", "Base", "No", "-"), ("Piece", "Piece", "No", "Base"),
+                ("Leaf", "Leaf", "No", "Piece")]
+    _assert_catalog_tree(owner, expected)
+    before = tree_snapshot()
+    reason = "hierarchy of items"
+    hint = "nest plain items"
+    _refuse_placement("create_metadata", owner, "Extra", "item 'Extra' at level 4, past the limit of 3",
+                      "shallower parent", parent="Leaf")
+    _refuse_placement("create_metadata", owner, "Group", reason, hint, isFolder=True)
+    _refuse_placement("modify_metadata", owner, "Piece", reason, hint, isFolder=True, parent="",
+                      description="Changed")
+    assert_tree_unchanged(before, "no folders in a hierarchy of items")
+    _assert_catalog_tree(owner, expected)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_predefined_repair_after_catalog_becomes_subordinate():
+    owner = _seed_hierarchical_catalog("E2EOwnedPredefined", folders=("Root",))
+    nested = owner + ".Predefined.Nested"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": nested,
+                                       "properties": [{"name": "parent", "value": "Root"},
+                                                      {"name": "isFolder", "value": True}]}), "nested folder")
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": owner,
+                                       "content": [{"op": "add", "metadata": "Catalog.Catalog"}]}), "add owner")
+    settle_or_fail("add a catalog owner")
+    root = ("Root", "Root", "Yes", "-")
+    before = tree_snapshot()
+    _refuse_placement("modify_metadata", owner, "Nested", "subordinate catalog", "Use a plain item at the top level",
+                      parent="")
+    assert_tree_unchanged(before, "a folder cannot move as a folder")
+    _assert_catalog_tree(owner, [root, ("Nested", "Nested", "Yes", "Root")])
+
+    moved = call("modify_metadata", {"projectName": PROJECT, "fqn": nested,
+                                     "properties": [{"name": "parent"}, {"name": "isFolder", "value": False}]})
+    assert_ok(moved, "move to the root and clear the folder flag together")
+    assert moved.structured["destination"] == "top level", moved.structured
+    _assert_catalog_tree(owner, [root, ("Nested", "Nested", "No", "-")])
+
+    cleared = call("modify_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Root",
+                                       "properties": [{"name": "parent", "value": None},
+                                                      {"name": "isFolder", "value": False}]})
+    assert_ok(cleared, "clear a root folder with an explicit root destination")
+    assert cleared.structured["destination"] == "top level", cleared.structured
+    _assert_catalog_tree(owner, [("Root", "Root", "No", "-"), ("Nested", "Nested", "No", "-")])
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_predefined_level_limit_on_create_and_folder_change():
+    owner = _seed_hierarchical_catalog("E2EPredefinedLimit", folders=("Root",), limitLevelCount=True, levelCount=2)
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner + ".Predefined.Second",
+                                       "properties": [{"name": "parent", "value": "Root"},
+                                                      {"name": "isFolder", "value": True}]}), "level 2 folder")
+    leaf = owner + ".Predefined.Leaf"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": leaf,
+                                       "properties": [{"name": "parent", "value": "Second"}]}), "level 3 item")
+    folders = [("Root", "Root", "Yes", "-"), ("Second", "Second", "Yes", "Root")]
+    expected = folders + [("Leaf", "Leaf", "No", "Second")]
+    _assert_catalog_tree(owner, expected)
+    before = tree_snapshot()
+    _refuse_placement("create_metadata", owner, "Extra", "folder 'Extra' at level 3, past the limit of 2",
+                      "shallower parent", parent="Second", isFolder=True)
+    _refuse_placement("modify_metadata", owner, "Leaf", "folder 'Leaf' at level 3, past the limit of 2",
+                      "shallower parent", description="Changed", isFolder=True)
+    _refuse_placement("modify_metadata", owner, "Second", "1 child item(s)",
+                      "Move or delete them first", description="Changed", isFolder=False)
+    assert_tree_unchanged(before, "level and child refusals must leave the whole tree intact")
+    _assert_catalog_tree(owner, expected)
+
+    moved = call("modify_metadata", {"projectName": PROJECT, "fqn": leaf,
+                                     "properties": [{"name": "isFolder", "value": True},
+                                                    {"name": "parent", "value": "Root"}]})
+    assert_ok(moved, "move up and convert in one call")
+    assert moved.structured["destination"] == "under 'Root'", moved.structured
+    _assert_catalog_tree(owner, folders + [("Leaf", "Leaf", "Yes", "Root")])
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
