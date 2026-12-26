@@ -362,7 +362,7 @@ EFFECTS = [
     P("get_platform_documentation", "responseFormat", {"typeName": "Array"}, "detailed", lambda a, b: "Parameters" in a.text and "Parameters" not in b.text, "method parameters"),
     P("get_platform_documentation", "projectName", {"typeName": "Array"}, DEMO, lambda a, b: "Array" in a.text, "documentation for the project version"),
     P("get_tool_guide", "toolName", {}, "find_references", lambda a, b: "find_references" in a.text, "the guide of the tool"),
-    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b) and len(rows(a.t, "Anchor")) >= 3 and {r["Section"] for r in rows(a.t, "Anchor")} <= set(re.findall(r"^#+ (.+?) *$", b.text, re.M)), "the list of the guide's sections"),
+    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b) and len(rows(a.t, "Anchor")) >= 3 and {r["Section"] for r in rows(a.t, "Anchor")} <= set(re.findall(r"^#+ (.+?) *$", b.text, re.M)) | set(col(b, "Topic")), "the list of the guide's sections"),
     P("get_tool_guide", "section", {"toolName": "list_modules"}, "Examples", lambda a, b: re.findall(r"^## (.+?) *$", a.text, re.M) == ["Examples"] and less(a, b), "one section"),
     P("get_tool_guide", "query", {"toolName": "list_modules"}, "truncation", lambda a, b: "truncation" in a.text.lower() and less(a, b), "places with this word"),
     P("get_mcp_history", "limit", {}, 1, lambda a, b: len(a.d["records"]) == a.d["returned"] == 1 < a.d["matched"], "one record of those matched"),

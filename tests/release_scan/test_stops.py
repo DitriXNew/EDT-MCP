@@ -997,6 +997,8 @@ class Effects(unittest.TestCase):
         sections = "## Sections\n\n| Section | Anchor |\n| --- | --- |\n"
         self.assertTrue(passes(guide, md("# modify_metadata\n\n" + sections + "| Parameters | #parameters |\n| Guide | #guide |\n| Setting the data type | #setting-the-data-type |\n"), whole))
         self.assertFalse(passes(guide, md("# modify_metadata\n\n" + sections), whole), "a contents table with no rows")
+        core = md("# modify_metadata\n\n## Parameters\n\nlong text " * 20 + "\n| Topic | Fetch with |\n| --- | --- |\n| Guide | section=#guide |\n| Setting the data type | section=#setting-the-data-type |\n")
+        self.assertTrue(passes(guide, md("# modify_metadata\n\n" + sections + "| Parameters | #parameters |\n| Guide | #guide |\n| Setting the data type | #setting-the-data-type |\n"), core), "topics the default answer lists only in its table")
         stats = effect("get_mcp_history", "includeStats")
         data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
         ok = {"summary": {"totalCalls": 3}, "rows": [{"tool": "a", "calls": 2}, {"tool": "b", "calls": 1}]}
