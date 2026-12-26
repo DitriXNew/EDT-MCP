@@ -77,6 +77,8 @@ public class ToolsTab
     private final ToolsTabModel toolList = new ToolsTabModel(this::namesOf);
     /** The groups that were expanded when the search removed the grouping. */
     private Object[] expandedGroups = {};
+    /** The element selected last, before or during the search; selected again when the groups are back. */
+    private Object lastSelected;
     private Combo presetCombo;
     private Label countLabel;
     private Composite detailPanel;
@@ -415,26 +417,31 @@ public class ToolsTab
     private void applySearch(String text)
     {
         boolean wasFlat = toolList.flat();
+        Object selected = treeViewer.getStructuredSelection().getFirstElement();
         if (!wasFlat) { expandedGroups = treeViewer.getExpandedElements(); }
+        if (!wasFlat || selected != null) { lastSelected = selected; }
         if (!toolList.search(text)) { return; }
-        boolean restoreGroups = wasFlat && !toolList.flat();
         treeViewer.getTree().setRedraw(false);
         try
         {
-            // Collapsing the group of a selected tool would move the selection to the group.
-            if (restoreGroups && treeViewer.getStructuredSelection().getFirstElement() instanceof String toolName
-                && !Arrays.asList(expandedGroups).contains(toolList.parentOf(toolName)))
-            {
-                treeViewer.setSelection(StructuredSelection.EMPTY);
-            }
             treeViewer.refresh();
-            if (restoreGroups) { treeViewer.setExpandedElements(expandedGroups); }
+            if (!toolList.flat()) { restoreGroups(); }
             refreshCheckStates();
         }
         finally
         {
             treeViewer.getTree().setRedraw(true);
         }
+    }
+
+    private void restoreGroups()
+    {
+        treeViewer.setExpandedElements(expandedGroups);
+        // Selecting a tool of a collapsed group would expand the group.
+        boolean hidden = lastSelected instanceof String toolName
+            && !Arrays.asList(expandedGroups).contains(toolList.parentOf(toolName));
+        treeViewer.setSelection(lastSelected == null || hidden
+            ? StructuredSelection.EMPTY : new StructuredSelection(lastSelected));
     }
 
     private void createToolTree(Composite parent)

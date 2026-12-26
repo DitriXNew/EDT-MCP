@@ -150,6 +150,55 @@ public class ToolsTabSearchTest extends ToolsTabWidgetTestSupport
     }
 
     @Test
+    public void testAGroupSelectedBeforeTheSearchIsSelectedAgain() throws Exception
+    {
+        viewer.setExpandedState(ToolGroup.GIT, true);
+        assertRestored(ToolGroup.DEBUG, "infobase");
+        assertRestored(ToolGroup.GIT, "no_such_tool");
+    }
+
+    @Test
+    public void testANonMatchingToolSelectedBeforeTheSearchIsSelectedAgain() throws Exception
+    {
+        viewer.setExpandedState(ToolGroup.GIT, true);
+        assertRestored("list_git_branches", "infobase");
+    }
+
+    @Test
+    public void testASelectionMadeDuringTheSearchReplacesTheEarlierOne() throws Exception
+    {
+        viewer.setExpandedState(ToolGroup.GIT, true);
+        viewer.setSelection(new StructuredSelection(ToolGroup.DEBUG));
+        search.setText("infobase");
+        viewer.setSelection(new StructuredSelection("set_branch_infobase"));
+        search.setText("infobase_s");
+        assertTrue("the selected tool no longer matches", viewer.getStructuredSelection().isEmpty());
+        search.setText("");
+        assertEquals("set_branch_infobase", viewer.getStructuredSelection().getFirstElement());
+
+        viewer.setSelection(new StructuredSelection(ToolGroup.DEBUG));
+        search.setText("infobase");
+        viewer.setSelection(new StructuredSelection("create_infobase"));
+        search.setText("");
+        assertTrue("its group stays collapsed", viewer.getStructuredSelection().isEmpty());
+        assertArrayEquals(new Object[] {ToolGroup.GIT}, viewer.getExpandedElements());
+    }
+
+    /** Selects the element in the tree, searches and clears: the same selection, details and expanded groups. */
+    private void assertRestored(Object element, String text) throws Exception
+    {
+        viewer.setSelection(new StructuredSelection(element));
+        List<String> before = details();
+        Object[] expanded = viewer.getExpandedElements();
+        search.setText(text);
+        assertTrue(viewer.getStructuredSelection().isEmpty());
+        search.setText("");
+        assertEquals(element, viewer.getStructuredSelection().getFirstElement());
+        assertEquals(before, details());
+        assertArrayEquals(expanded, viewer.getExpandedElements());
+    }
+
+    @Test
     public void testWorkmateToolsAreFoundAndKeepTheirOptIn() throws Exception
     {
         search.setText("workmate_");
