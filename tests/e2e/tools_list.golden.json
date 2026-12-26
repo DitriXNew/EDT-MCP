@@ -3942,6 +3942,9 @@
           "description": "One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module.",
           "type": "string"
         },
+        "offset": {
+          "type": "integer"
+        },
         "projectName": {
           "type": "string"
         },
@@ -3958,7 +3961,16 @@
     "name": "get_outgoing_structures",
     "outputSchema": {
       "properties": {
+        "hint": {
+          "type": "string"
+        },
+        "nextOffset": {
+          "type": "integer"
+        },
         "note": {
+          "type": "string"
+        },
+        "stoppedIn": {
           "type": "string"
         },
         "structureCount": {
@@ -3975,6 +3987,9 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "unscannedMethods": {
+          "type": "integer"
         }
       },
       "required": [
@@ -8828,6 +8843,9 @@
             "SessionModule",
             "ExternalConnectionModule"
           ],
+          "type": "string"
+        },
+        "note": {
           "type": "string"
         },
         "outsideMetadata": {

@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
@@ -117,6 +118,7 @@ public class ValidateQueryTool implements IMcpTool
             .integerProperty("foundCount", "Number of standalone query literals validated")
             .integerProperty("skippedCount", "Number of keyword-leading literals skipped")
             .stringProperty("message", "Empty-result explanation and queryText fallback")
+            .stringProperty(ToolResult.KEY_NOTE, "Unsaved editor changes excluded from module validation")
             .build();
     }
     
@@ -301,12 +303,20 @@ public class ValidateQueryTool implements IMcpTool
     String doValidateModule(IProject project, IFile file, String method, boolean dcsMode,
         CancelIndicator cancel, ModuleProgress progress, Boolean includeFields)
     {
+        return SavedModuleSource.noteUnsavedEditors(() -> validateSavedModule(project, file, method, dcsMode,
+            cancel, progress, includeFields));
+    }
+
+    private String validateSavedModule(IProject project, IFile file, String method, boolean dcsMode,
+        CancelIndicator cancel, ModuleProgress progress, Boolean includeFields)
+    {
         String label = ModuleAddressAnswer.ofFile(file).label();
         try
         {
             if (!file.exists())
                 return ToolResult.error("Module '" + label
                     + "' has no source file. Use list_modules to choose a stored module.").toJson();
+            SavedModuleSource.readingSavedFile(file);
             return validateModuleText(project, BslModuleText.readFileText(file), method, dcsMode, cancel, progress,
                 includeFields);
         }

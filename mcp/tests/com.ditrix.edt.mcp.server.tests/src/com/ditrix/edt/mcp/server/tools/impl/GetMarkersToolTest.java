@@ -479,4 +479,21 @@ public class GetMarkersToolTest
             closed.delete(true, true, new NullProgressMonitor());
         }
     }
+
+    @Test
+    public void unreadableMarkersAreNotAnEmptyScan() throws Exception
+    {
+        IProject project = org.mockito.Mockito.mock(IProject.class);
+        org.mockito.Mockito.when(project.getName()).thenReturn("Products");
+        org.mockito.Mockito.when(project.findMarkers(org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.anyInt()))
+            .thenThrow(new org.eclipse.core.runtime.CoreException(org.eclipse.core.runtime.Status.error("private detail")));
+        for (boolean bookmarks : new boolean[] { true, false })
+        {
+            var scan = new GetMarkersTool.MarkerScan(bookmarks, !bookmarks, p -> java.util.Set.of(), false, null, 10);
+            String answer = GetMarkersTool.scanMarkers(new IProject[] { project }, scan, null);
+            assertEquals(ToolResult.error("Could not read " + (bookmarks ? "bookmarks" : "tasks")
+                + " for Products. Check that the project is open and retry.").toJson(), answer);
+        }
+    }
 }

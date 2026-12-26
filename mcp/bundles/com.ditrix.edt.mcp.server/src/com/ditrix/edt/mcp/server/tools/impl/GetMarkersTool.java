@@ -33,6 +33,7 @@ import com.ditrix.edt.mcp.server.tools.problems.ExactObjectScope;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
+import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -194,16 +195,8 @@ public class GetMarkersTool implements IMcpTool
     public static String getMarkers(String projectName, List<String> objects, List<String> objectFqns,
         boolean includeBookmarks, boolean includeTasks, String priority, int limit)
     {
-        StringBuilder md = new StringBuilder();
-
         try
         {
-            List<MarkerRow> rows = new ArrayList<>();
-            // Dedup set shared across the two task marker types: a BSL TODO/FIXME // NOSONAR tracking FIXME, intentionally retained; tracking TODO, intentionally retained
-            // surfaces under both the base task marker and the Xtext task marker
-            // subtype and must be counted once.
-            Set<String> seenTasks = new HashSet<>();
-
             Integer priorityFilter = priorityToInt(priority);
 
             IProject[] projects;
@@ -232,23 +225,44 @@ public class GetMarkersTool implements IMcpTool
             }
             Set<String> loose = ObjectScopeFilter.variants(objects, false);
             MarkerScan scan = new MarkerScan(includeBookmarks, includeTasks,
-                project -> exact != null ? exact.variantsFor(project.getName()) : loose, exact != null,
+                project -> {
+                    if (!project.isOpen() && (projectName == null || projectName.isEmpty())) return null;
+                    return exact != null ? exact.variantsFor(project.getName()) : loose;
+                }, exact != null,
                 priorityFilter, limit);
-            collectMarkerRows(projects, scan, rows, seenTasks);
-
-            appendMarkersTable(md, rows, limit);
-            if (exact != null)
-            {
-                exact.appendWarnings(md);
-            }
+            return scanMarkers(projects, scan, exact);
         }
         catch (Exception e)
         {
             Log.error("Error getting markers", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
+    }
 
-        return md.toString();
+    static String scanMarkers(IProject[] projects, MarkerScan scan, ExactObjectScope exact)
+    {
+        StringBuilder md = new StringBuilder();
+        try
+        {
+            List<MarkerRow> rows = new ArrayList<>();
+            // Dedup set shared across the two task marker types: a BSL TODO/FIXME // NOSONAR tracking FIXME, intentionally retained; tracking TODO, intentionally retained
+            // surfaces under both the base task marker and the Xtext task marker
+            // subtype and must be counted once.
+            Set<String> seenTasks = new HashSet<>();
+
+            collectMarkerRows(projects, scan, rows, seenTasks);
+            appendMarkersTable(md, rows, scan.limit);
+            if (exact != null)
+            {
+                exact.appendWarnings(md);
+            }
+            return md.toString();
+        }
+        catch (IllegalStateException e)
+        {
+            if (!(e instanceof Refusals.Marker)) throw e;
+            return ToolResult.error(e.getMessage()).toJson();
+        }
     }
 
     /**
@@ -266,7 +280,7 @@ public class GetMarkersTool implements IMcpTool
     {
         for (IProject project : projects) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
         {
-            Set<String> variants = project.isOpen() ? scan.variantsOf.apply(project) : null;
+            Set<String> variants = scan.variantsOf.apply(project);
             if (variants == null)
             {
                 continue;
@@ -304,7 +318,7 @@ public class GetMarkersTool implements IMcpTool
      * project ({@code null}: the project contributes nothing), the priority filter and the
      * (already clamped) row limit.
      */
-    private static final class MarkerScan
+    static final class MarkerScan
     {
         final boolean includeBookmarks;
         final boolean includeTasks;
@@ -412,7 +426,8 @@ public class GetMarkersTool implements IMcpTool
         }
         catch (CoreException e)
         {
-            Log.error("Failed to get bookmarks for: " + project.getName(), e); //$NON-NLS-1$
+            throw Refusals.state("Could not read bookmarks for " + project.getName()
+                + ". Check that the project is open and retry.");
         }
     }
 
@@ -466,7 +481,8 @@ public class GetMarkersTool implements IMcpTool
         }
         catch (CoreException e)
         {
-            Log.error("Failed to get tasks for: " + project.getName(), e); //$NON-NLS-1$
+            throw Refusals.state("Could not read tasks for " + project.getName()
+                + ". Check that the project is open and retry.");
         }
     }
 

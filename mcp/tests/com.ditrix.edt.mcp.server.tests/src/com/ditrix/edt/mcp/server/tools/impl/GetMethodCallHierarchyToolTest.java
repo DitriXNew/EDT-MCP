@@ -1473,4 +1473,46 @@ public class GetMethodCallHierarchyToolTest
             pluginField.set(null, savedPlugin);
         }
     }
+
+    @Test
+    public void failedOutgoingWalkNeverClaimsAnEmptyOrCompleteResult() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = org.mockito.Mockito.mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+            org.mockito.Mockito.when(module.eAllContents()).thenThrow(new IllegalStateException("private detail"));
+            String answer = fixture.callWindowed(new GetMethodCallHierarchyTool((project, path) -> module),
+                Map.of("direction", "outgoing", "fqn", "CommonModule.EnglishName"));
+            assertTrue(answer, answer.contains("**Complete:** no - outgoing scan stopped (IllegalStateException)."));
+            assertTrue(answer, answer.contains("**Distinct targets seen:** 0"));
+            assertFalse(answer, answer.contains("No outgoing calls found"));
+            assertFalse(answer, answer.contains("Total distinct targets"));
+            assertFalse(answer, answer.contains("private detail"));
+        }
+    }
+
+    @Test
+    public void outgoingWalkKeepsTheTargetBeforeTheFailure() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = org.mockito.Mockito.mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+            var call = BslFactory.eINSTANCE.createInvocation();
+            var access = BslFactory.eINSTANCE.createStaticFeatureAccess();
+            access.setName("Calculate");
+            call.setMethodAccess(access);
+            @SuppressWarnings("unchecked")
+            org.eclipse.emf.common.util.TreeIterator<org.eclipse.emf.ecore.EObject> walk =
+                org.mockito.Mockito.mock(org.eclipse.emf.common.util.TreeIterator.class);
+            org.mockito.Mockito.when(module.eAllContents()).thenReturn(walk);
+            org.mockito.Mockito.when(walk.hasNext()).thenReturn(true).thenThrow(new IllegalStateException());
+            org.mockito.Mockito.when(walk.next()).thenReturn(call);
+            String answer = fixture.callWindowed(new GetMethodCallHierarchyTool((project, path) -> module),
+                Map.of("direction", "outgoing", "fqn", "ОбщийМодуль.Код"));
+            assertTrue(answer, answer.contains("**Complete:** no"));
+            assertTrue(answer, answer.contains("**Distinct targets seen:** 1"));
+            assertTrue(answer, answer.contains("| (local) | Calculate | 1 |"));
+            assertFalse(answer.contains("Total distinct targets"));
+        }
+    }
 }

@@ -534,6 +534,17 @@ def _fail(msg):
     raise E2EAssertion(msg)
 
 
+def dirty_calc_address():
+    """Attended windowed run: append an unsaved comment to fixture Calc, keeping its positions."""
+    if os.environ.get("EDT_MCP_DIRTY_CALC") != "1":
+        raise E2ESkip("requires the Calc editor with a trailing unsaved comment (EDT_MCP_DIRTY_CALC=1)")
+    address = {"projectName": PROJECT, "fqn": "CommonModule.Calc"}
+    saved = call("get_module_structure", address)
+    assert_ok(saved, "verify dirty editor precondition")
+    assert_contains(saved.text, "An open editor has unsaved changes in ", "Calc editor must be dirty")
+    return address
+
+
 def requires_live_infobase(reason=""):
     """Gate an ATTENDED live-infobase test. Raises E2ESkip unless EDT_MCP_LIVE_INFOBASE
     is set, so the test is skipped (not failed) in a normal headless run. Call this as

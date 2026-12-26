@@ -68,6 +68,7 @@ import com.ditrix.edt.mcp.server.utils.BslMethodInsertion;
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslPreamble;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
@@ -2167,6 +2168,8 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     private WritePlan planWrite(WriteRequest req, IFile file, boolean fileExists) throws Exception
     {
+        String editorError = dirtyEditorError(file, SavedModuleSource::dirtyForWrite);
+        if (editorError != null) return WritePlan.refused(editorError);
         // Read current content (if file exists)
         List<String> originalLines;
         boolean hasBom;
@@ -5044,5 +5047,12 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             created.add(0, folder);
         }
+    }
+
+    static String dirtyEditorError(IFile file, java.util.function.Predicate<IFile> dirty)
+    {
+        if (!dirty.test(file)) return null;
+        return ToolResult.error("An open editor has unsaved changes in " + ModuleAddressAnswer.ofFile(file).label()
+            + ". Nothing was written. Save the editor and use read_module_source before retrying.").toJson();
     }
 }

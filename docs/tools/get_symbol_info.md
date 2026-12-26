@@ -27,6 +27,8 @@ The "what is this?" tool for a point in BSL code - it gives you the same hover t
 - `line`, `column` (required) - 1-based position of the symbol you are asking about.
 
 ## What you get
+Front matter identifies the text used for positions (`source: editor` or `source: savedFile`). If an editor has unsaved changes, save it before comparing positions with `read_module_source`.
+
 Markdown describing the symbol at that position: inferred type(s), signature, and documentation when available - mirroring EDT's hover. If hover data isn't available it falls back to structural model analysis.
 
 ## Notes & gotchas

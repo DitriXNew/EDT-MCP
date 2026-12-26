@@ -114,6 +114,18 @@ public final class SavedModuleSource
         }
     }
 
+    /** Direct file reads bypass the resource set and must register the saved module themselves. */
+    public static void readingSavedFile(IFile file)
+    {
+        Scope scope = SCOPE.get();
+        if (scope != null) recordEditor(scope, BslModuleModels.moduleUri(file));
+    }
+
+    private static void recordEditor(Scope scope, URI uri)
+    {
+        if (scope.editorHasUnsavedChanges().test(uri)) scope.unsaved().add(uri.toPlatformString(true));
+    }
+
     static String withNote(String answer, Set<String> unsaved)
     {
         if (answer == null || unsaved.isEmpty())
@@ -188,10 +200,7 @@ public final class SavedModuleSource
         public InputStream createInputStream(URI uri, Map<?, ?> options) throws IOException
         {
             String path = uri.toPlatformString(true);
-            if (scope.editorHasUnsavedChanges().test(uri))
-            {
-                scope.unsaved().add(path);
-            }
+            recordEditor(scope, uri);
             IFile file = ProjectContext.workspaceFile(new Path(path));
             try
             {

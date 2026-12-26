@@ -14,6 +14,8 @@ Lists workspace markers - **bookmarks** (manual navigation marks) and/or **task 
 - `limit` - max rows (default 100, max 1000).
 
 ## What you get
+A failed bookmark or task read returns an error naming the project. Check that it is open and retry.
+
 A Markdown table: **Kind**, **Type** (BOOKMARK / TODO / FIXME / XXX / HACK), **Priority**, **Message**, **Project**, **fqn** + **moduleType** (the module, or the object of an `.mdo`/`.form`; a file outside the metadata tree shows its project-relative name and `outsideMetadata`, and passes no filter), and **Line**. A header shows the count and notes when the limit was reached.
 
 ## Notes & gotchas

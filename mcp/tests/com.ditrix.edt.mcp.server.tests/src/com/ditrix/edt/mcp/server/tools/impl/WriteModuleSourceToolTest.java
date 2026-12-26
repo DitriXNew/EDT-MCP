@@ -2998,4 +2998,20 @@ public class WriteModuleSourceToolTest
             false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, null);
         assertFalse(response, response.contains("marker")); //$NON-NLS-1$
     }
+
+    @Test
+    public void dirtyTargetRefusalNamesTheEditorAndRecovery()
+    {
+        var file = org.mockito.Mockito.mock(org.eclipse.core.resources.IFile.class);
+        for (String name : new String[] { "Prices", "Цены" })
+        {
+            org.mockito.Mockito.when(file.getProjectRelativePath()).thenReturn(
+                new org.eclipse.core.runtime.Path("src/CommonModules/" + name + "/Module.bsl"));
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error(
+                "An open editor has unsaved changes in CommonModule." + name + " Module. Nothing was written."
+                + " Save the editor and use read_module_source before retrying.").toJson(),
+                WriteModuleSourceTool.dirtyEditorError(file, file::equals));
+            assertNull(WriteModuleSourceTool.dirtyEditorError(file, f -> false));
+        }
+    }
 }

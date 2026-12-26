@@ -58,6 +58,7 @@ Real execute()/getSymbolInfo() error paths exercised in the negative matrix:
 import re
 
 from harness import (
+    dirty_calc_address,
     call,
     assert_ok,
     assert_error,
@@ -72,6 +73,18 @@ from harness import (
 # The Calc fixture module, addressed by its owner (it has one module, so moduleType is omitted).
 CALC_MODULE = "CommonModule.Calc"
 CALC_ANSWER = "fqn: CommonModule.Calc\nmoduleType: Module\n"
+
+
+@e2e_test(tool="get_symbol_info", kind="read")
+def test_dirty_editor_positions():
+    result = call("get_symbol_info", dict(dirty_calc_address(), line=6, column=14))
+    assert_ok(result, "dirty Calc hover")
+    assert_contains(result.text, "Add", "unchanged call before the appended comment")
+    assert_contains(result.text, "source: editor\n", "editor coordinates")
+    assert_not_contains(result.text, "source: savedFile", "only one source")
+    assert_contains(result.text, "> **Unsaved editor changes:** An open editor has unsaved changes. "
+                    "Positions refer to the editor buffer. Save it to align with read_module_source.", "dirty editor")
+    assert_no_diff()
 
 
 @e2e_test(tool="get_symbol_info", kind="read")
@@ -129,6 +142,8 @@ def test_resolves_add_call_site_and_does_not_mutate():
                     "frontmatter must echo the module that was resolved, as its address")
     assert_not_contains(r.text, ".bsl", "a module is named by its address, never by a path")
     assert_contains(r.text, "line: 6", "frontmatter must echo the requested line")
+    assert sum(line in ("source: editor", "source: savedFile") for line in r.text.splitlines()) == 1, r.text
+    assert_not_contains(r.text, "**Unsaved editor changes:**", "clean Calc editor")
     assert_contains(r.text, "column: 14", "frontmatter must echo the requested column")
 
     # The resolved symbol at the call site is the function "Add" — stable across

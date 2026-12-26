@@ -674,4 +674,26 @@ public class GoToDefinitionToolTest
             fixture.assertWindowedReadsStayedOnCaller(false);
         }
     }
+
+    @Test
+    public void unreadableFormsAreNotAnEmptyModuleList() throws Exception
+    {
+        var project = org.mockito.Mockito.mock(org.eclipse.core.resources.IProject.class);
+        var folder = org.mockito.Mockito.mock(org.eclipse.core.resources.IFolder.class);
+        var forms = org.mockito.Mockito.mock(org.eclipse.core.resources.IFolder.class);
+        org.mockito.Mockito.when(project.getFolder(org.mockito.ArgumentMatchers.any(org.eclipse.core.runtime.IPath.class)))
+            .thenReturn(folder);
+        org.mockito.Mockito.when(folder.exists()).thenReturn(true);
+        org.mockito.Mockito.when(folder.members()).thenReturn(new org.eclipse.core.resources.IResource[] { forms });
+        org.mockito.Mockito.when(forms.members()).thenThrow(new org.eclipse.core.runtime.CoreException(
+            org.eclipse.core.runtime.Status.error("private detail")));
+        var object = com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createDocument();
+        object.setName("Продажа");
+        for (String type : new String[] { "Document", "Документ" })
+        {
+            String answer = new GoToDefinitionTool().formatMetadataDefinition(project, "P", object, type);
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Could not list BSL modules for "
+                + type + ".Продажа in P. Check that the project is open and retry.").toJson(), answer);
+        }
+    }
 }

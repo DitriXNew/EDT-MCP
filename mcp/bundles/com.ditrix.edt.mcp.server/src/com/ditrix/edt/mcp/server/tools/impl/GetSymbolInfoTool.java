@@ -18,6 +18,7 @@ import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
  * Tool to get type/hover information about a symbol at a specific position in a BSL file.
@@ -115,8 +116,10 @@ public class GetSymbolInfoTool implements IMcpTool
         {
             return target.errorJson();
         }
-        SymbolInfoService.Outcome result =
-            new SymbolInfoService().getSymbolInfo(projectName, target.module().file(), line, column);
-        return result.error() == null ? result.text() : ToolResult.error(result.error()).toJson();
+        return SavedModuleSource.noteUnsavedEditors(() -> {
+            SymbolInfoService.Outcome result =
+                new SymbolInfoService().getSymbolInfo(projectName, target.module().file(), line, column);
+            return result.error() == null ? result.text() : ToolResult.error(result.error()).toJson();
+        });
     }
 }

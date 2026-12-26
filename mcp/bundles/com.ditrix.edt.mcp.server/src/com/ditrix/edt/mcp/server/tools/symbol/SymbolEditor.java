@@ -89,7 +89,7 @@ final class SymbolEditor
             return Outcome.failure("Could not get document"); //$NON-NLS-1$
         }
 
-        return inspectPosition(xtextEditor, sourceViewer, document, line, column);
+        return inspectPosition(xtextEditor, sourceViewer, document, line, column).fromEditor(xtextEditor.isDirty());
     }
 
     private Outcome inspectPosition(XtextEditor xtextEditor, ISourceViewer sourceViewer, IDocument document,

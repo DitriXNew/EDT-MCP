@@ -624,4 +624,17 @@ public class SymbolInfoServiceTest
         assertFalse(error.canFallback());
     }
 
+    @Test
+    public void editorAndSavedPositionsAreDistinguished()
+    {
+        var value = SymbolInfoService.Outcome.value("Цена");
+        assertFalse(value.editorText());
+        assertTrue(value.fromEditor(false).editorText());
+        assertEquals("Цена", value.fromEditor(false).text());
+        assertEquals("Цена\n\n> **Unsaved editor changes:** An open editor has unsaved changes."
+            + " Positions refer to the editor buffer. Save it to align with read_module_source.\n",
+            value.fromEditor(true).text());
+        assertTrue(SymbolInfoService.Outcome.failure("Invalid line").fromEditor(true).error()
+            .contains("Positions refer to the editor buffer."));
+    }
 }

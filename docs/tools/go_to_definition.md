@@ -39,6 +39,8 @@ Resolves a symbol to where it is DEFINED (the inverse of find_references): inste
 Resolution order for a two-part symbol: it is tried as a common-module method first, then as a metadata FQN. So a name that collides could match the common module - prefer the explicit metadata type token if you mean the object.
 
 ## Output
+If a module folder cannot be read, the tool returns an error. Check that the project is open and retry before relying on its module list.
+
 
 YAML frontmatter plus an optional fenced `bsl` body. For a method: the module as `fqn` + `moduleType`, `method`, `type` (Procedure/Function), `export`, `startLine`/`endLine`, `totalLines`, `region`, and `qualifiedName` when the qualified form was used. For a metadata object: `kind`, `type`, `name`, and an Available Modules list.
 

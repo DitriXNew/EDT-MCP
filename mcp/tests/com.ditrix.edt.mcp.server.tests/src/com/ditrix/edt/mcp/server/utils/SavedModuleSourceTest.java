@@ -262,4 +262,24 @@ public class SavedModuleSourceTest
             assertEquals(1, answer.split("Unsaved editor changes", -1).length - 1); //$NON-NLS-1$
         }
     }
+
+    @Test public void directSavedReadReportsTheEditorWithoutLoadingAnEmfModule() throws Exception
+    {
+        try (var project = SearchFixtureProject.create())
+        {
+            var file = project.file("src/CommonModules/Цены/Module.bsl", SAVED);
+            String answer = SavedModuleSource.noteUnsavedEditors(() -> {
+                SavedModuleSource.readingSavedFile(file);
+                return ToolResult.success().put("foundCount", 1).toJson();
+            }, BslModuleModels.moduleUri(file)::equals);
+            assertEquals("An open editor has unsaved changes in " + file.getFullPath()
+                + "; this answer shows the saved file. Save the editor to read its text.",
+                com.google.gson.JsonParser.parseString(answer).getAsJsonObject().get("note").getAsString());
+        }
+    }
+
+    public static String withDirtyEditor(org.eclipse.core.resources.IFile file, java.util.function.Supplier<String> read)
+    {
+        return SavedModuleSource.noteUnsavedEditors(read, BslModuleModels.moduleUri(file)::equals);
+    }
 }
