@@ -120,7 +120,8 @@ public class ApplyQuickFixToolTest
         var verified = output.getAsJsonObject("properties").getAsJsonObject("verified");
         assertNotNull("verified must be declared", verified);
         assertEquals("boolean", verified.get("type").getAsString());
-        assertTrue(output.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("verified")));
+        // An error answer carries no verified, so only success is required.
+        assertFalse(output.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("verified")));
         assertTrue(schema.contains("\"success\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"checkId\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
