@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.preferences;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,7 @@ import org.eclipse.jface.viewers.ITreeContentProvider;
 import org.eclipse.jface.viewers.ITreeViewerListener;
 import org.eclipse.jface.viewers.LabelProvider;
 import org.eclipse.jface.viewers.SelectionChangedEvent;
+import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.viewers.TreeExpansionEvent;
 import org.eclipse.osgi.util.NLS;
 import org.eclipse.swt.SWT;
@@ -72,6 +74,9 @@ public class ToolsTab
 
     private Composite composite;
     private CheckboxTreeViewer treeViewer;
+    private final ToolsTabModel toolList = new ToolsTabModel(this::namesOf);
+    /** The groups that were expanded when the search removed the grouping. */
+    private Object[] expandedGroups = {};
     private Combo presetCombo;
     private Label countLabel;
     private Composite detailPanel;
@@ -143,13 +148,14 @@ public class ToolsTab
         sashGd.heightHint = 350;
         sash.setLayoutData(sashGd);
 
-        // Left side: preset bar + checkbox tree + count label
+        // Left side: preset bar + search + checkbox tree + count label
         Composite left = new Composite(sash, SWT.NONE);
         GridLayout leftLayout = new GridLayout(1, false);
         leftLayout.marginWidth = 5;
         leftLayout.marginHeight = 5;
         left.setLayout(leftLayout);
         createPresetBar(left);
+        createSearchField(left);
         createToolTree(left);
         createCountLabel(left);
         createProgressiveDisclosureControl(left);
@@ -391,6 +397,43 @@ public class ToolsTab
             disabledTools.addAll(preset.getDisabledTools());
             refreshCheckStates();
             updateCountLabel();
+        }
+    }
+
+    private void createSearchField(Composite parent)
+    {
+        Text search = new Text(parent, SWT.BORDER | SWT.SEARCH | SWT.ICON_SEARCH | SWT.ICON_CANCEL);
+        search.setMessage(Messages.ToolsTab_SearchHint);
+        search.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        search.addModifyListener(event -> applySearch(search.getText()));
+        // Enter must not press the dialog's default button and close the page.
+        search.addTraverseListener(event -> {
+            if (event.detail == SWT.TRAVERSE_RETURN) { event.doit = false; }
+        });
+    }
+
+    private void applySearch(String text)
+    {
+        boolean wasFlat = toolList.flat();
+        if (!wasFlat) { expandedGroups = treeViewer.getExpandedElements(); }
+        if (!toolList.search(text)) { return; }
+        boolean restoreGroups = wasFlat && !toolList.flat();
+        treeViewer.getTree().setRedraw(false);
+        try
+        {
+            // Collapsing the group of a selected tool would move the selection to the group.
+            if (restoreGroups && treeViewer.getStructuredSelection().getFirstElement() instanceof String toolName
+                && !Arrays.asList(expandedGroups).contains(toolList.parentOf(toolName)))
+            {
+                treeViewer.setSelection(StructuredSelection.EMPTY);
+            }
+            treeViewer.refresh();
+            if (restoreGroups) { treeViewer.setExpandedElements(expandedGroups); }
+            refreshCheckStates();
+        }
+        finally
+        {
+            treeViewer.getTree().setRedraw(true);
         }
     }
 
@@ -760,8 +803,8 @@ public class ToolsTab
                 for (String toolName : namesOf(group))
                 {
                     boolean enabled = checked(group, toolName);
-                    // Only update tool widget if group is already expanded (avoids forcing expansion)
-                    if (treeViewer.getExpandedState(group))
+                    // Only update a shown tool (setting a collapsed group's tool would force its expansion)
+                    if (toolList.flat() ? toolList.matches(toolName) : treeViewer.getExpandedState(group))
                     {
                         treeViewer.setChecked(toolName, enabled);
                     }
@@ -775,6 +818,7 @@ public class ToolsTab
                     }
                 }
 
+                if (toolList.flat()) { continue; }
                 treeViewer.setChecked(group, anyEnabled);
                 treeViewer.setGrayed(group, anyEnabled && !allEnabled);
             }
@@ -976,12 +1020,7 @@ public class ToolsTab
         @Override
         public Object[] getElements(Object inputElement)
         {
-            if (inputElement instanceof ToolGroup[])
-            {
-                return java.util.Arrays.stream((ToolGroup[]) inputElement)
-                    .filter(group -> !namesOf(group).isEmpty()).toArray();
-            }
-            return new Object[0];
+            return toolList.roots().toArray();
         }
 
         @Override
@@ -999,7 +1038,7 @@ public class ToolsTab
         {
             if (element instanceof String toolName)
             {
-                return ToolGroup.getGroupForTool(toolName);
+                return toolList.parentOf(toolName);
             }
             return null;
         }
