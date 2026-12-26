@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.metadata.details;
 
+import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -232,6 +233,11 @@ public final class AssignableProperties
     {
         for (MetadataPropertyIntrospector.PropertyInfo p : props)
         {
+            if (obj.eClass().getEPackage() == com._1c.g5.v8.dt.form.model.FormPackage.eINSTANCE
+                && FormItemExtInfo.isAllocatedId(p.name))
+            {
+                continue;
+            }
             if (PropertyState.isAutoCommandBarVisibleProperty(obj, p))
             {
                 // The bar's own flag is not used by the platform: its owner decides (issue #1136).
@@ -249,7 +255,7 @@ public final class AssignableProperties
             boolean controlledType = p.feature == MdClassPackage.Literals.BASIC_FEATURE__TYPE
                 || p.feature == MdClassPackage.Literals.BASIC_COMMAND__COMMAND_PARAMETER_TYPE;
             String current = controlledType
-                ? AdoptedTypeCell.render(obj, p.feature, p.currentValue, project) : p.currentValue;
+                ? AdoptedTypeCell.render(obj, p.feature, p.currentValue, project) : wireValue(p);
             sb.append(MarkdownUtils.tableRow(p.name, p.valueKind.toString(), current, allowed));
         }
     }
@@ -258,6 +264,10 @@ public final class AssignableProperties
     {
         // A field list offers every lockable field of the object for data locking - several KB on an
         // ERP-size document - so its Allowed cell is bounded (issue #740), as are form commands.
+        if (p.feature == MdClassPackage.Literals.BASIC_TEMPLATE__TEMPLATE_TYPE)
+        {
+            return TemplateContentSupport.RETYPE_TARGETS;
+        }
         String allowed;
         if (p.allowedValues.isEmpty())
         {
@@ -288,5 +298,27 @@ public final class AssignableProperties
             allowed = DEFAULT_ROLES_STATE_NOTE;
         }
         return allowed;
+    }
+
+    private static String wireValue(MetadataPropertyIntrospector.PropertyInfo property)
+    {
+        if (property.readFailed)
+        {
+            return "[unreadable]";
+        }
+        if (property.valueKind == MetadataPropertyIntrospector.ValueKind.MANY_REFERENCE
+            && property.collectionItems != null)
+        {
+            var addresses = new com.google.gson.JsonArray();
+            property.collectionItems.forEach(item -> addresses.add(item.identity()));
+            return addresses.toString();
+        }
+        if (property.valueKind == MetadataPropertyIntrospector.ValueKind.REFERENCE
+            && property.currentValue != null
+            && !property.valueIdentity.startsWith("StandardCommandGroup."))
+        {
+            return property.valueIdentity;
+        }
+        return property.currentValue;
     }
 }

@@ -94,6 +94,7 @@ public final class MetadataPropertyPreparation
                 case STRING -> MetadataScalarPreparation.prepareString(name, value, info, out, normReport);
                 case UUID -> MetadataScalarPreparation.prepareUuid(name, value, info, out);
                 case BOOLEAN -> MetadataScalarPreparation.prepareBoolean(name, value, info, out);
+                case DOUBLE -> MetadataScalarPreparation.prepareDouble(name, value, info, out);
                 case INTEGER -> MetadataScalarPreparation.prepareInteger(name, value, info, out);
                 case LONG -> MetadataScalarPreparation.prepareLong(name, value, info, out);
                 case ENUM -> prepareEnum();

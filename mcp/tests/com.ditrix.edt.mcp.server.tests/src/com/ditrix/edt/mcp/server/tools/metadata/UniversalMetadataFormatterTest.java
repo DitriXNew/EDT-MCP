@@ -732,4 +732,26 @@ public class UniversalMetadataFormatterTest
         assertTrue(md, md.contains("| Name | Synonym | Group | Origin |"));
         assertTrue(md, md.contains("| Print |  | - | extension |"));
     }
+
+    @Test
+    public void journalColumnNamesEachDocumentAttribute()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var journal = factory.createDocumentJournal();
+        journal.setName("Sales");
+        var column = factory.createColumn();
+        column.setName("Price");
+        journal.getColumns().add(column);
+        for (String name : java.util.List.of("Order", "Заказ"))
+        {
+            var doc = factory.createDocument();
+            doc.setName(name);
+            var attr = factory.createDocumentAttribute();
+            attr.setName("Price");
+            doc.getAttributes().add(attr);
+            column.getReferences().add(attr);
+        }
+        String md = f.format(journal, true, EN);
+        assertTrue(md, md.contains("| Price |  | Document.Order.Attribute.Price, Document.Заказ.Attribute.Price |"));
+    }
 }

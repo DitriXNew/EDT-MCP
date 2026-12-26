@@ -1719,3 +1719,43 @@ def test_base_card_identifies_adopters():
         assert_contains(result.text, "**Adopted copies:** Read this object separately in " + TESTS_PROJECT + ".")
         assert_not_contains(result.text, "Extension coverage incomplete")
     assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_assignable_reference_arrays_ids_and_retype_choices():
+    form = "CommonForm.ScaleProbe"
+    group = form + ".Group.Header"
+    attr = form + ".Attribute.Code"
+    option = "FunctionalOption.OptionProbe"
+    template = "CommonTemplate.RetypeProbe"
+    for fqn in (form, group, attr, option, template):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+    values = ["Catalog.Catalog", "Document.QueryOrder"]
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": option,
+              "properties": [{"name": "content", "value": values}]}))
+    assert_contains(read_disk("src/FunctionalOptions/OptionProbe/OptionProbe.mdo"), values[1])
+    result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [group, attr, option, template],
+                                            "assignable": True})
+    assert_ok(result)
+    for fqn in (group, attr):
+        assert_contains(result.text, "## Assignable properties: " + fqn)
+    assert_not_contains(result.text, "| id | INTEGER |")
+    assert_contains(result.text, '| content | MANY_REFERENCE | ["Catalog.Catalog","Document.QueryOrder"] |')
+    assert_not_contains(result.text, "| Catalog, QueryOrder |")
+    assert_contains(result.text, "| TextDocument, SpreadsheetDocument, DataCompositionSchema |")
+    assert_not_contains(result.text, "AddIn")
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_full_journal_column_names_the_document():
+    journal = "DocumentJournal.OrderJournal"
+    for fqn in ("Document.OrderProbe", "Document.OrderProbe.Attribute.Price", journal, journal + ".Column.Price"):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}))
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": journal + ".Column.Price",
+              "properties": [{"name": "references", "value": ["Document.OrderProbe.Attribute.Price"]}]}))
+    assert_contains(read_disk("src/DocumentJournals/OrderJournal/OrderJournal.mdo"), "Document.OrderProbe.Attribute.Price")
+    result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [journal], "full": True})
+    assert_ok(result)
+    assert_contains(result.text, "| Name | Synonym | References |")
+    assert_contains(result.text, "| Document.OrderProbe.Attribute.Price |")
+    assert_not_contains(result.text, "| DocumentAttribute.Price |")

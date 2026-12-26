@@ -1617,4 +1617,38 @@ public class GetMetadataDetailsToolTest
         assertTrue(result, result.contains("| Configuration | interfaceCompatibilityMode | Checked: Taxi | Taxi | MATCH |"));
         assertTrue(result, result.contains("| Configuration | defaultRoles | Extended: R | - | UNCHECKED |"));
     }
+
+    @Test
+    public void assignableUsesWriteNamesAndTargetTypes()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var forms = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        assertTrue(AssignableProperties.formatAssignable("CommonForm.F", forms.createForm()).contains("| scale | DOUBLE |"));
+        for (var item : List.<org.eclipse.emf.ecore.EObject>of(forms.createFormGroup(), forms.createFormAttribute()))
+        {
+            String md = AssignableProperties.formatAssignable("CommonForm.F.Group.G", item);
+            assertTrue(md, md.contains("| name | STRING |"));
+            assertFalse(md, md.contains("| id |"));
+        }
+        for (var template : List.of(factory.createCommonTemplate(), factory.createTemplate()))
+        {
+            String md = AssignableProperties.formatAssignable("Template", template);
+            assertTrue(md, md.contains("| TextDocument, SpreadsheetDocument, DataCompositionSchema |"));
+            assertFalse(md, md.contains("AddIn"));
+        }
+        var option = factory.createFunctionalOption();
+        var location = factory.createConstant();
+        location.setName("Enabled");
+        option.setLocation(location);
+        var cat = factory.createCatalog();
+        cat.setName("Товар");
+        var doc = factory.createDocument();
+        doc.setName("Товар");
+        option.getContent().add(cat);
+        option.getContent().add(doc);
+        String md = AssignableProperties.formatAssignable("FunctionalOption.F", option);
+        assertTrue(md, md.contains("| location | REFERENCE | Constant.Enabled |"));
+        assertTrue(md, md.contains("| content | MANY_REFERENCE | [\"Catalog.Товар\",\"Document.Товар\"] |"));
+        assertFalse(md, md.contains("| Товар, Товар |"));
+    }
 }

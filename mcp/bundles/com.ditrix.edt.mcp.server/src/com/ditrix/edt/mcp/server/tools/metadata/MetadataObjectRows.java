@@ -107,4 +107,19 @@ final class MetadataObjectRows
         }
         return AbstractMetadataFormatter.DASH;
     }
+
+    static void formatJournalColumns(StringBuilder sb, String name, Collection<?> items, String language)
+    {
+        MetadataTable.addSectionHeader(sb, name);
+        MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "References");
+        for (Object item : items)
+        {
+            if (item instanceof com._1c.g5.v8.dt.metadata.mdclass.Column column)
+            {
+                MetadataTable.addTableRow(sb, column.getName(),
+                    MetadataScalarValues.getSynonym(column.getSynonym(), language),
+                    String.join(", ", column.getReferences().stream().map(EObjectReferenceText::formatReference).toList()));
+            }
+        }
+    }
 }

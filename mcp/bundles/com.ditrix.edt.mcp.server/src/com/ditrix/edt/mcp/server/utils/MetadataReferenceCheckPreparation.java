@@ -60,7 +60,9 @@ public final class MetadataReferenceCheckPreparation
         boolean isField = TableFieldReferences.isFieldReference(feature, target);
         boolean optionMember = feature == FUNCTIONAL_OPTION__CONTENT
             && OPTION_MEMBERS.stream().anyMatch(type -> type.isSuperTypeOf(target.eClass()));
-        if (!isForm && !isTemplate && !isField && !optionMember && !((IBmObject)target).bmIsTop())
+        boolean typedMember = feature == COLUMN__REFERENCES || feature == TASK__MAIN_ADDRESSING_ATTRIBUTE
+            || feature == CALCULATION_REGISTER__SCHEDULE_VALUE || feature == CALCULATION_REGISTER__SCHEDULE_DATE;
+        if (!isForm && !isTemplate && !isField && !optionMember && !typedMember && !((IBmObject)target).bmIsTop())
         {
             return ToolResult.error(MSG_REFERENCE_TARGET + fqn + MSG_FOR_PROP + prop + "' must be a " //$NON-NLS-1$
                 + "top-level object; references to members are not supported here.").toJson(); //$NON-NLS-1$

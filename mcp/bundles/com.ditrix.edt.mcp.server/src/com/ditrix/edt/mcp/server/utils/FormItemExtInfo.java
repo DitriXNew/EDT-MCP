@@ -222,4 +222,10 @@ public final class FormItemExtInfo
         m.put("SearchControlAddition", "SearchControlAdditionExtInfo"); //$NON-NLS-1$ //$NON-NLS-2$
         return m;
     }
+
+    /** The platform allocates this feature across all form members. */
+    public static boolean isAllocatedId(String name)
+    {
+        return "id".equalsIgnoreCase(name);
+    }
 }

@@ -153,6 +153,10 @@ final class MetadataContainment
         {
             MetadataMembership.formatExchangePlanContentCollection(sb, collectionName, collection);
         }
+        else if (full && firstItem instanceof com._1c.g5.v8.dt.metadata.mdclass.Column)
+        {
+            MetadataObjectRows.formatJournalColumns(sb, collectionName, collection, language);
+        }
         else if (full && firstItem instanceof BasicTemplate)
         {
             new MetadataObjectRows(formatter).formatTemplatesCollection(sb, collectionName, collection, language);

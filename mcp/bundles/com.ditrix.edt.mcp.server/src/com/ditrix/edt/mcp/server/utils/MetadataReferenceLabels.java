@@ -60,7 +60,8 @@ public final class MetadataReferenceLabels
     {
         if (value instanceof MdObject md)
         {
-            String address = memberAddress(md);
+            String address = md instanceof com._1c.g5.v8.dt.metadata.mdclass.Subsystem subsystem
+                ? SubsystemUtils.confirmedChainFqn(subsystem) : memberAddress(md);
             if (address != null)
             {
                 return Rendered.present(address, address);

@@ -111,6 +111,10 @@ final class MetadataFeatureKinds
         {
             return ValueKind.LONG;
         }
+        if ("double".equals(typeName) || "java.lang.Double".equals(typeName))
+        {
+            return ValueKind.DOUBLE;
+        }
         return ValueKind.STRING;
     }
 
