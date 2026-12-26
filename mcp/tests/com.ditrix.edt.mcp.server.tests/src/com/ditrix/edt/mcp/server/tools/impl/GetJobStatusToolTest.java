@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -29,6 +30,11 @@ import com.google.gson.JsonParser;
 /** Contract and headless polling tests for {@link GetJobStatusTool}. */
 public class GetJobStatusToolTest
 {
+    /** Longer than any wait here, so the job's own deadline never replaces the outcome under test. */
+    private static final long NO_DEADLINE_MS = 600_000L;
+    /** Bounds a broken test only; a job that ends releases its waiter at once. */
+    private static final long END_WAIT_MS = 120_000L;
+
     private BackgroundJobs jobs;
     private GetJobStatusTool tool;
 
@@ -122,13 +128,12 @@ public class GetJobStatusToolTest
     @Test
     public void testDoneSnapshotIncludesOwnerProgressAndResult()
     {
-        JobSnapshot started = jobs.start("test_owner", 5_000L, "Accepted | safely", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot done = ended(Status.DONE, "Accepted | safely", progress -> { //$NON-NLS-1$
             progress.add("Finished work"); //$NON-NLS-1$
             return "terminal result"; //$NON-NLS-1$
         });
-        jobs.await(started.getId(), 2_000L);
 
-        String result = tool.execute(Map.of("jobId", started.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(Map.of("jobId", done.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertContains(result, "# Background job: done", "| owningTool | test_owner |", //$NON-NLS-1$ //$NON-NLS-2$
             "Accepted | safely", "Finished work", "## Result", "terminal result"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
@@ -136,20 +141,19 @@ public class GetJobStatusToolTest
     @Test
     public void testFailedJobIsTheErrorItsOwnerAnswersInlinePlusTheJobFacts()
     {
-        JobSnapshot started = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot failed = ended(Status.FAILED, "Accepted", progress -> { //$NON-NLS-1$
             progress.add("Step | one"); //$NON-NLS-1$
             throw new IllegalStateException("Unknown git revision 'x'."); //$NON-NLS-1$
         });
-        JobSnapshot failed = jobs.await(started.getId(), 2_000L);
 
-        String result = tool.execute(Map.of("jobId", started.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(Map.of("jobId", failed.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(result, ToolResult.isErrorPayload(result));
         JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
         JsonObject job = answer.remove("job").getAsJsonObject(); //$NON-NLS-1$
         assertEquals("the same shape as the owner's inline answer", //$NON-NLS-1$
             JsonParser.parseString(BackgroundJobPolling.failedAnswer(failed)), answer);
         assertEquals("Unknown git revision 'x'.", answer.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals(started.getId(), answer.get("jobId").getAsString()); //$NON-NLS-1$
+        assertEquals(failed.getId(), answer.get("jobId").getAsString()); //$NON-NLS-1$
         assertFalse(result, result.contains("mutation")); //$NON-NLS-1$
 
         assertEquals("test_owner", job.get("owningTool").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -165,21 +169,19 @@ public class GetJobStatusToolTest
     @Test
     public void testFailedJobKeepsTheOwnersErrorFieldsAndItsMarker()
     {
-        JobSnapshot unknown = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot unknown = ended(Status.FAILED, "Accepted", progress -> { //$NON-NLS-1$
             throw new BackgroundJobs.MarkedFailure(
                 ToolResult.error("lost").put("reason", "hashMismatch").toJson(), "mutationOutcomeUnknown"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         });
-        jobs.await(unknown.getId(), 2_000L);
         JsonObject answer = JsonParser.parseString(tool.execute(Map.of("jobId", unknown.getId()))).getAsJsonObject(); //$NON-NLS-1$
         assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("lost", answer.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("hashMismatch", answer.get("reason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(answer.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
 
-        JobSnapshot committed = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot committed = ended(Status.FAILED, "Accepted", progress -> { //$NON-NLS-1$
             throw new BackgroundJobs.MarkedFailure("left a project", "mutationCommitted"); //$NON-NLS-1$ //$NON-NLS-2$
         });
-        jobs.await(committed.getId(), 2_000L);
         answer = JsonParser.parseString(tool.execute(Map.of("jobId", committed.getId()))).getAsJsonObject(); //$NON-NLS-1$
         assertTrue(answer.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
         assertFalse(answer.has("mutationOutcomeUnknown")); //$NON-NLS-1$
@@ -189,16 +191,15 @@ public class GetJobStatusToolTest
     @Test
     public void testDoneRefusalAndCancelledJobStaySnapshots() throws Exception
     {
-        JobSnapshot refused = jobs.start("test_owner", 5_000L, "Accepted", //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot refused = ended(Status.DONE, "Accepted", //$NON-NLS-1$
             progress -> ToolResult.error("refused").toJson()); //$NON-NLS-1$
-        jobs.await(refused.getId(), 2_000L);
         String done = tool.execute(Map.of("jobId", refused.getId())); //$NON-NLS-1$
         assertTrue(done, done.startsWith("# Background job: done")); //$NON-NLS-1$
 
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         try
         {
-            JobSnapshot held = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            JobSnapshot held = jobs.start("test_owner", NO_DEADLINE_MS, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
                 release.await();
                 return null;
             });
@@ -224,12 +225,21 @@ public class GetJobStatusToolTest
             JobSnapshot started;
             try (var caller = com.ditrix.edt.mcp.server.utils.LocationScrubber.asCaller(java.util.List.of(supplied)))
             {
-                started = search.start("search_in_code", 5_000L, "Accepted", progress -> "searched " + supplied); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                started = search.start("search_in_code", NO_DEADLINE_MS, "Accepted", progress -> "searched " + supplied); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
-            search.await(started.getId(), 2_000L);
+            assertEquals(Status.DONE, search.await(started.getId(), END_WAIT_MS).getStatus());
             String result = withSearch.execute(Map.of("jobId", started.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertContains(result, "searched " + supplied); //$NON-NLS-1$
         }
+    }
+
+    /** A job that has ended with {@code expected}: await returns when the job ends, however late its worker runs. */
+    private JobSnapshot ended(Status expected, String initialProgress, BackgroundJobs.JobWork work)
+    {
+        JobSnapshot started = jobs.start("test_owner", NO_DEADLINE_MS, initialProgress, work); //$NON-NLS-1$
+        JobSnapshot ended = jobs.await(started.getId(), END_WAIT_MS);
+        assertEquals(expected, ended.getStatus());
+        return ended;
     }
 
     private static void assertContains(String value, String... expected)
