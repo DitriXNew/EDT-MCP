@@ -4,6 +4,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -302,6 +303,30 @@ public class SavedModuleSourceTest
             editors.text(plain, SAVED + " "); //$NON-NLS-1$
             editors.unsaved(plain);
             assertEquals(List.of(URI.createPlatformResourceURI(plain, true)), SavedModuleSource.dirtyModuleUris());
+        }
+    }
+
+    @Test public void aSavedFileThatCannotBeReadStrictlyKeepsItsEditorListed() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String broken = "/" + project.name() + "/src/CommonModules/Broken/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String gone = "/" + project.name() + "/src/CommonModules/Gone/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            // A byte that is not UTF-8: a lenient decode reads it as U+FFFD and would match this editor text.
+            var file = project.file("src/CommonModules/Broken/Module.bsl", SAVED); //$NON-NLS-1$
+            file.setCharset(StandardCharsets.UTF_8.name(), null);
+            byte[] text = SAVED.getBytes(StandardCharsets.UTF_8);
+            byte[] malformed = java.util.Arrays.copyOf(text, text.length + 1);
+            malformed[text.length] = (byte)0xFF;
+            file.setContents(new ByteArrayInputStream(malformed), true, false, null);
+            // Listed in the workspace but gone from the disk, so the saved text cannot be read.
+            project.file("src/CommonModules/Gone/Module.bsl", SAVED); //$NON-NLS-1$
+            project.deleteOnDiskOnly("src/CommonModules/Gone/Module.bsl"); //$NON-NLS-1$
+            editors.unsaved(broken, gone);
+            editors.text(broken, SAVED + "\uFFFD"); //$NON-NLS-1$
+            editors.text(gone, SAVED);
+            assertEquals(List.of(URI.createPlatformResourceURI(broken, true), URI.createPlatformResourceURI(gone, true)),
+                SavedModuleSource.dirtyModuleUris());
         }
     }
 
