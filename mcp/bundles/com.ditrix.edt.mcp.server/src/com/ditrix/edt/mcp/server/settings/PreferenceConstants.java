@@ -20,7 +20,7 @@ public final class PreferenceConstants
     public static final String PREF_HTTP_ENABLED = "mcpServerHttpEnabled"; //$NON-NLS-1$
     public static final String PREF_AUTO_START = "mcpServerAutoStart"; //$NON-NLS-1$
     
-    /** Plain text mode (Cursor compatibility) - returns text instead of embedded resources */
+    /** Plain text mode (legacy) - returns text instead of embedded resources */
     public static final String PREF_PLAIN_TEXT_MODE = "mcpPlainTextMode"; //$NON-NLS-1$
 
     /** Update check interval */

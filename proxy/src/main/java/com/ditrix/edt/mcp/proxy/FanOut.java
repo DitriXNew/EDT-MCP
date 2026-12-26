@@ -153,7 +153,7 @@ public final class FanOut
         // source, so a large table is not truncated mid-row like a transport-capped content markdown
         // would be) and capped, so a client reading `content` sees ALL backends - not just the first
         // envelope's.
-        // Mirror a DIRECT call of the donor: in plain-text mode (the Cursor compatibility setting) Markdown is a
+        // Mirror a DIRECT call of the donor: in plain-text mode (a legacy setting) Markdown is a
         // text block and the JSON payload travels as text, otherwise Markdown is an embedded resource.
         boolean plainText = ProjectListing.ofResult(result).payloadInText();
         // A client that opted out of structuredContent gets the machine payload as TEXT (what a
