@@ -54,7 +54,7 @@ public class BackgroundJobPollingCancellationTest
             JobSnapshot job = jobs.start("search_in_code", BUDGET_MS, "Scanning", //$NON-NLS-1$ //$NON-NLS-2$
                 untilInterrupted(started, () -> call.select(ActiveToolCall.Outcome.CANCELLED, null)));
 
-            BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call);
+            BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call, false);
 
             assertFalse("the watch's wake-up must not leak into the caller", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
             JobSnapshot end = jobs.await(job.getId(), BUDGET_MS);
@@ -73,7 +73,7 @@ public class BackgroundJobPollingCancellationTest
             ActiveToolCall call = call();
             call.select(ActiveToolCall.Outcome.CANCELLED, null);
 
-            BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call);
+            BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call, false);
 
             assertFalse(Thread.currentThread().isInterrupted());
             assertEquals(Status.CANCELLED, jobs.await(job.getId(), BUDGET_MS).getStatus());
@@ -93,16 +93,35 @@ public class BackgroundJobPollingCancellationTest
             ActiveToolCall timedOut = call();
             timedOut.select(ActiveToolCall.Outcome.TIMED_OUT, null);
             assertEquals("a transport deadline is not a client cancellation", Status.RUNNING, //$NON-NLS-1$
-                BackgroundJobPolling.awaitFor(jobs, job.getId(), 1, timedOut).getStatus());
+                BackgroundJobPolling.awaitFor(jobs, job.getId(), 1, timedOut, false).getStatus());
 
             ActiveToolCall answered = call();
-            assertEquals(Status.RUNNING, BackgroundJobPolling.awaitFor(jobs, job.getId(), 1, answered).getStatus());
+            assertEquals(Status.RUNNING, BackgroundJobPolling.awaitFor(jobs, job.getId(), 1, answered, false).getStatus());
             answered.select(ActiveToolCall.Outcome.CANCELLED, null);
             assertEquals("a cancellation after the wait returned the job id leaves the job to its client", //$NON-NLS-1$
                 Status.RUNNING, jobs.get(job.getId()).getStatus());
 
             release.countDown();
             assertEquals(Status.DONE, jobs.await(job.getId(), BUDGET_MS).getStatus());
+        }
+    }
+
+    /** The UI thread must not wait for a job: EDT would freeze, and the job may need that thread to end. */
+    @Test(timeout = 20_000)
+    public void aCallerOnTheUiThreadGetsTheRunningJobWithoutWaiting()
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(4, 2))
+        {
+            CountDownLatch release = new CountDownLatch(1);
+            JobSnapshot job = jobs.start("search_in_code", BUDGET_MS, "Scanning", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                release.await();
+                return "done"; //$NON-NLS-1$
+            });
+            assertEquals(Status.RUNNING, BackgroundJobPolling.poll(jobs, job.getId(), 45, true).getStatus());
+            assertEquals(Status.RUNNING, BackgroundJobPolling.awaitFor(jobs, job.getId(), 45, call(), true).getStatus());
+            assertEquals(Status.RUNNING, BackgroundJobPolling.awaitFor(jobs, job.getId(), 45, null, true).getStatus());
+            release.countDown();
+            assertEquals(Status.DONE, BackgroundJobPolling.poll(jobs, job.getId(), 45, false).getStatus());
         }
     }
 
@@ -120,7 +139,7 @@ public class BackgroundJobPollingCancellationTest
                 return "written"; //$NON-NLS-1$
             });
 
-            assertEquals(Status.RUNNING, BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call).getStatus());
+            assertEquals(Status.RUNNING, BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call, false).getStatus());
             assertFalse(Thread.currentThread().isInterrupted());
 
             release.countDown();
@@ -159,7 +178,7 @@ public class BackgroundJobPollingCancellationTest
             call.select(ActiveToolCall.Outcome.CANCELLED, null);
 
             assertEquals("the call sees the job already ended", Status.CANCELLED, //$NON-NLS-1$
-                BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call).getStatus());
+                BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call, false).getStatus());
             BackgroundJobPolling.discardAnsweredBy(jobs, job.getId(), call);
 
             JobSnapshot kept = jobs.get(job.getId());
