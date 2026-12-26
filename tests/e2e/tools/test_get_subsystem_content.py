@@ -205,3 +205,21 @@ def test_adopted_subsystem_names_base():
         raise
     else:
         restore_extension_fixture("subsystem scope")
+
+
+@e2e_test(tool="get_subsystem_content", kind="write-metadata")
+def test_large_subsystem_cut_names_valid_arguments():
+    from harness import read_disk
+    fqn = "Subsystem.Subsystem"
+    comment = "SizeProbe" + "x" * 100_000
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+                                       "properties": [{"name": "comment", "value": comment}]}))
+    assert_contains(read_disk("src/Subsystems/Subsystem/Subsystem.mdo"), "<comment>" + comment + "</comment>")
+    result = call("get_subsystem_content", {"projectName": PROJECT, "subsystemFqn": fqn, "recursive": True})
+    assert_ok(result)
+    assert_contains(result.text, "| Comment | SizeProbe")
+    assert_contains(result.text, "[OUTPUT TRUNCATED]")
+    assert_contains(result.text, "use recursive:false and read each child by its own subsystemFqn.")
+    assert_not_contains(result.text, "pass a smaller 'limit'")
+    assert_not_contains(result.text, "modulePath")
+    assert len(result.text) <= 100_000
