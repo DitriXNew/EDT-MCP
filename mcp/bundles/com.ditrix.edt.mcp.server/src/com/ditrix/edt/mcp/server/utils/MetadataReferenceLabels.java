@@ -24,8 +24,12 @@ public final class MetadataReferenceLabels
     /** A contained member needs its owner to distinguish namesakes. */
     public static String memberAddress(MdObject target)
     {
-        return target.eContainer() instanceof MdObject owner && !(owner instanceof Configuration)
-            ? MetadataNodeResolver.resolvableAddressOf(target) : null;
+        if ((target.eContainer() instanceof MdObject owner && !(owner instanceof Configuration))
+            || (target.eClass() != null && ReferencedTopObjects.folderFor(target.eClass()) != null))
+        {
+            return MetadataNodeResolver.resolvableAddressOf(target);
+        }
+        return null;
     }
 
     private MetadataReferenceLabels()

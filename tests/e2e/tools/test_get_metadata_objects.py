@@ -416,3 +416,15 @@ def test_extension_scope_get_metadata_objects():
                     "For adopted objects, also read the base project '" + PROJECT + "'.")
     assert "No modules found." not in result.text, result.text
     assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_objects", kind="write-metadata")
+def test_module_flags_require_files():
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog.NoSourceProbe"}))
+    for kind in ("Catalog", "Справочник"):
+        result = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": kind,
+                                               "nameFilter": "NoSourceProbe"})
+        assert_ok(result)
+        assert_contains(result.text, "| NoSourceProbe |")
+        assert_contains(result.text, "| Catalog | - | - |")
+        assert_not_contains(result.text, "| Catalog | Yes | Yes |")

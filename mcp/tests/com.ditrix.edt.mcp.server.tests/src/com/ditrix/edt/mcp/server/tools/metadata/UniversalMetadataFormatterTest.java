@@ -754,4 +754,46 @@ public class UniversalMetadataFormatterTest
         String md = f.format(journal, true, EN);
         assertTrue(md, md.contains("| Price |  | Document.Order.Attribute.Price, Document.Заказ.Attribute.Price |"));
     }
+
+    @Test
+    public void externalSourceAddressesIncludeEachOwner()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var source = factory.createExternalDataSource();
+        source.setName("Склад");
+        var table = factory.createTable();
+        table.setName("Goods");
+        table.setParentDataSource(source);
+        source.getTables().add(table);
+        var cube = factory.createCube();
+        cube.setName("Sales");
+        cube.setParentDataSource(source);
+        source.getCubes().add(cube);
+        var dimension = factory.createDimensionTable();
+        dimension.setName("Товар");
+        dimension.setParentCube(cube);
+        cube.getDimensionTables().add(dimension);
+        String md = f.format(source, true, EN);
+        assertTrue(md, md.contains("ExternalDataSource.Склад.Table.Goods"));
+        assertTrue(md, md.contains("ExternalDataSource.Склад.Cube.Sales"));
+        String detail = f.format(cube, true, EN);
+        assertTrue(detail, detail.contains("ExternalDataSource.Склад.Cube.Sales.DimensionTable.Товар"));
+    }
+
+    @Test
+    public void sparseCardsPointToFullOnlyInBasicMode()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        String hint = "More properties: use 'full: true'.";
+        for (var object : java.util.List.<com._1c.g5.v8.dt.metadata.mdclass.MdObject>of(
+            factory.createCommonCommand(), factory.createCommonTemplate(), factory.createDocumentJournal(),
+            factory.createExternalDataSource(), factory.createFilterCriterion(), factory.createFunctionalOption(),
+            factory.createFunctionalOptionsParameter(), factory.createSequence(), factory.createWSReference()))
+        {
+            object.setName("Probe");
+            assertTrue(object.eClass().getName(), f.format(object, false, EN).contains(hint));
+            assertFalse(f.format(object, true, EN).contains(hint));
+        }
+        assertFalse(f.format(factory.createCatalog(), false, EN).contains(hint));
+    }
 }

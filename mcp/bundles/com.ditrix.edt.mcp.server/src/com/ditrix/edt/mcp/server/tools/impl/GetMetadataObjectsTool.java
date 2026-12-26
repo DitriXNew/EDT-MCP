@@ -6,6 +6,10 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress.Kind;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,12 +63,6 @@ public class GetMetadataObjectsTool implements IMcpTool
     /** The English singular type token behind {@link #TYPE_EXTERNAL_REPORTS}. */
     private static final String TOKEN_EXTERNAL_REPORT = "ExternalReport"; //$NON-NLS-1$
 
-    private static final String FEATURE_MANAGER_MODULE = "managerModule"; //$NON-NLS-1$
-    private static final String FEATURE_OBJECT_MODULE = "objectModule"; //$NON-NLS-1$
-    private static final String FEATURE_RECORD_SET_MODULE = "recordSetModule"; //$NON-NLS-1$
-    private static final String FEATURE_VALUE_MANAGER_MODULE = "valueManagerModule"; //$NON-NLS-1$
-    private static final String FEATURE_MODULE = "module"; //$NON-NLS-1$
-    private static final String FEATURE_COMMAND_MODULE = "commandModule"; //$NON-NLS-1$
 
     private static final String LIMIT = "limit"; //$NON-NLS-1$
 
@@ -296,6 +294,7 @@ public class GetMetadataObjectsTool implements IMcpTool
 
         page.extension = !moduleScope.isEmpty();
         int total = collectConfiguration(config, normalizedType, page, filter, filterMode, effectiveLanguage);
+        confirmModuleFiles(page.rows, path -> project.getFile(path).exists());
 
         // Show the caller's original filter spelling in the Filter line.
         return formatOutput(projectName, page, total, effectiveLanguage, metadataType,
@@ -383,6 +382,7 @@ public class GetMetadataObjectsTool implements IMcpTool
                 filterMode, language);
         }
         // An external-objects project holds no adopted objects, so it has no Origin column.
+        confirmModuleFiles(page.rows, path -> scope.project().getFile(path).exists());
         return formatOutput(projectName, page, total, language, metadataType, false, true, "");
     }
 
@@ -439,9 +439,7 @@ public class GetMetadataObjectsTool implements IMcpTool
     /** The row of an external data processor / report: it carries an object module and no manager one. */
     MetadataInfo externalRow(MdObject object, String typeToken)
     {
-        MetadataInfo info = createMetadataInfo(object, typeToken);
-        info.hasObjectModule = hasFeatureValue(object, FEATURE_OBJECT_MODULE);
-        return info;
+        return createMetadataInfo(object, typeToken);
     }
 
     /**
@@ -690,16 +688,7 @@ public class GetMetadataObjectsTool implements IMcpTool
         }
         String type = typeInfo.getEnglishSingular();
         return collectPage(MetadataTypeUtils.getObjects(config, type), page, filter, filterMode,
-            language, object -> {
-                MetadataInfo info = createMetadataInfo(object, type);
-                info.hasObjectModule = hasFeatureValue(object, FEATURE_OBJECT_MODULE)
-                    || hasFeatureValue(object, FEATURE_RECORD_SET_MODULE)
-                    || hasFeatureValue(object, FEATURE_VALUE_MANAGER_MODULE)
-                    || hasFeatureValue(object, FEATURE_MODULE)
-                    || hasFeatureValue(object, FEATURE_COMMAND_MODULE);
-                info.hasManagerModule = hasFeatureValue(object, FEATURE_MANAGER_MODULE);
-                return info;
-            });
+            language, object -> createMetadataInfo(object, type));
     }
 
     /**
@@ -784,6 +773,22 @@ public class GetMetadataObjectsTool implements IMcpTool
     {
         MetadataInfo info = new MetadataInfo();
         info.name = mdObject.getName();
+        for (Kind kind : BslModuleAddress.kindsOf(mdObject.eClass()))
+        {
+            EStructuralFeature feature = BslModuleAddress.ownFeature(mdObject.eClass(), kind);
+            if (feature != null && mdObject.eGet(feature, false) != null)
+            {
+                if (kind == Kind.MANAGER_MODULE)
+                {
+                    info.hasManagerModule = true;
+                }
+                else
+                {
+                    info.bodyKind = kind;
+                    info.hasObjectModule = true;
+                }
+            }
+        }
         info.type = type;
         info.comment = mdObject.getComment();
         // ORIGIN discriminator: NATIVE vs ADOPTED. Only meaningful when the owning
@@ -839,16 +844,27 @@ public class GetMetadataObjectsTool implements IMcpTool
         return filter != null && !filter.isEmpty();
     }
     
-    /**
-     * Checks an inherited or directly declared module feature without type-specific casts. The
-     * reference is not resolved: that would parse the module, and an unresolved one counts too.
-     */
-    private boolean hasFeatureValue(MdObject object, String featureName)
+    // Check only this page's module references. EDT can allocate them before the source exists.
+    static void confirmModuleFiles(List<MetadataInfo> rows, java.util.function.Predicate<String> exists)
     {
-        EStructuralFeature feature = object.eClass().getEStructuralFeature(featureName);
-        return feature != null && object.eGet(feature, false) != null;
+        for (MetadataInfo info : rows)
+        {
+            info.hasObjectModule = info.hasObjectModule && hasFile(info, info.bodyKind, exists);
+            info.hasManagerModule = info.hasManagerModule && hasFile(info, Kind.MANAGER_MODULE, exists);
+        }
     }
-    
+
+    private static boolean hasFile(MetadataInfo info, Kind kind, java.util.function.Predicate<String> exists)
+    {
+        if (info.name == null || info.name.isBlank())
+        {
+            return false;
+        }
+        String path = BslModuleAddress.sourcePathOf(List.of(info.type, info.name), kind);
+        return path != null && BslModuleFiles.modulePathProblem(path, "fqn") == null
+            && exists.test(BslModuleUtils.SOURCE_FOLDER + "/" + path);
+    }
+
     /**
      * Gets synonym for the specified language with fallback.
      */
@@ -944,6 +960,7 @@ public class GetMetadataObjectsTool implements IMcpTool
         java.util.Map<String, String> synonyms = new java.util.HashMap<>();
         String comment;
         String type;
+        Kind bodyKind;
         boolean hasObjectModule;
         boolean hasManagerModule;
         ObjectBelonging belonging;

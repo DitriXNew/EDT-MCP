@@ -1759,3 +1759,20 @@ def test_full_journal_column_names_the_document():
     assert_contains(result.text, "| Name | Synonym | References |")
     assert_contains(result.text, "| Document.OrderProbe.Attribute.Price |")
     assert_not_contains(result.text, "| DocumentAttribute.Price |")
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_external_table_addresses_and_full_hint():
+    source = "ExternalDataSource.StockProbe"
+    for fqn in (source, source + ".Table.Goods", source + ".Cube.Sales", source + ".Cube.Sales.DimensionTable.Items"):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+    basic = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [source]})
+    assert_ok(basic)
+    assert_contains(basic.text, "More properties: use 'full: true'.")
+    full = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [source, source + ".Cube.Sales"],
+                                         "full": True})
+    assert_ok(full)
+    for part in (".Table.Goods", ".Cube.Sales", ".Cube.Sales.DimensionTable.Items"):
+        assert_contains(full.text, "| " + source + part + " |")
+        assert_not_contains(full.text, "| " + part[1:] + " |")
+    assert_not_contains(full.text, "More properties: use 'full: true'.")

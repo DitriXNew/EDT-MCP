@@ -20,7 +20,7 @@ Skill: `edt-work-through-tools`: load it by name, or resources/read `skill://edt
 | language | — | string | Synonym language code, e.g. 'en'/'ru' (default: configuration default) |
 
 ## Guide
-List the metadata objects of a 1C configuration as a flat Markdown table. Each row carries the object Name, its Synonym in the chosen language, Comment, the metadata Type, and two flags - ObjectModule and ManagerModule - that show whether the object owns the corresponding module (Yes/-).
+List the metadata objects of a 1C configuration as a flat Markdown table. Each row carries the object Name, its Synonym in the chosen language, Comment, the metadata Type, and two flags - ObjectModule and ManagerModule - that show whether the corresponding module has a source file in this project (Yes/-).
 
 ## When to use
 - Discover what objects exist in a configuration before drilling into one.
@@ -46,8 +46,8 @@ List the metadata objects of a 1C configuration as a flat Markdown table. Each r
 - `Synonym` - localized caption for the chosen `language`.
 - `Comment` - the object's comment, if any.
 - `Type` - e.g. `Document`, `Catalog`, `InformationRegister`, `CommonModule`, `Enum`.
-- `ObjectModule` - `Yes` if the object owns a body module - an object, record-set, value-manager or command module, or the plain module of a common module / HTTP / web service - else `-`.
-- `ManagerModule` - `Yes` if the object has a manager module, else `-`.
+- `ObjectModule` - `Yes` if the object has a body module file - an object, record-set, value-manager or command module, or the plain module of a common module / HTTP / web service - else `-`.
+- `ManagerModule` - `Yes` if the object has a manager module file, else `-`.
 
 ## External-objects projects
 A project with the external-objects nature holds no configuration: its roots are its own

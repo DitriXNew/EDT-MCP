@@ -764,6 +764,7 @@ public class GetMetadataObjectsToolTest
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         Catalog withModules = failingOnLoad(MdClassFactory.eINSTANCE.createCatalog());
+        withModules.setName("Товары");
         withModules.setObjectModule(moduleProxy());
         withModules.setManagerModule(moduleProxy());
         assertThrows(AssertionError.class, withModules::getObjectModule);
@@ -780,6 +781,11 @@ public class GetMetadataObjectsToolTest
         assertTrue(rows.get(0).hasManagerModule);
         assertFalse(rows.get(1).hasObjectModule);
         assertFalse(rows.get(1).hasManagerModule);
+        GetMetadataObjectsTool.confirmModuleFiles(rows, "src/Catalogs/Товары/ManagerModule.bsl"::equals);
+        assertFalse(rows.get(0).hasObjectModule);
+        assertTrue(rows.get(0).hasManagerModule);
+        GetMetadataObjectsTool.confirmModuleFiles(rows, path -> false);
+        assertFalse(rows.get(0).hasManagerModule);
     }
 
     @Test

@@ -120,6 +120,13 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
         {
             // Basic mode: show basic properties
             formatBasicProperties(sb, mdObject, language);
+            switch (typeName)
+            {
+                case "CommonCommand", "CommonTemplate", "DocumentJournal", "ExternalDataSource",
+                    "FilterCriterion", "FunctionalOption", "FunctionalOptionsParameter", "Sequence", "WSReference" ->
+                    sb.append("\nMore properties: use 'full: true'.\n");
+                default -> { }
+            }
 
             // Format StandardAttributes if present (BasicDbObject, BasicTabularSection, Register types)
             formatStandardAttributes(sb, mdObject, language);
