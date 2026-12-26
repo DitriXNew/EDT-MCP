@@ -394,7 +394,7 @@ public class GetComparisonNodeTool implements IMcpTool
             if (explicitNodeId == null)
             {
                 return ToolResult.error("nodeId must be a whole number, and as a JSON number it must be " //$NON-NLS-1$
-                    + "below 2^53 (larger integers arrive rounded), but was '" + rawNodeId //$NON-NLS-1$
+                    + "below 2^53 (larger integers arrive rounded), but was '" + JsonNumbers.canonicalIntegerText(rawNodeId) //$NON-NLS-1$
                     + "'. Copy the Node id column from the compare_configurations report.").toJson(); //$NON-NLS-1$
             }
         }
@@ -466,7 +466,8 @@ public class GetComparisonNodeTool implements IMcpTool
         if (objectFqn != null && rawNodeId != null)
         {
             return ToolResult.error("Pass objectFqn or nodeId, not both: objectFqn '" + objectFqn //$NON-NLS-1$
-                + "' and nodeId '" + rawNodeId + "' address different nodes and the tool will not " //$NON-NLS-1$ //$NON-NLS-2$
+                + "' and nodeId '" + JsonNumbers.canonicalIntegerText(rawNodeId) //$NON-NLS-1$
+                + "' address different nodes and the tool will not " //$NON-NLS-1$
                 + "guess which one you meant.").toJson(); //$NON-NLS-1$
         }
         // The SAME question compare_configurations asks of a scope entry, asked through the same
