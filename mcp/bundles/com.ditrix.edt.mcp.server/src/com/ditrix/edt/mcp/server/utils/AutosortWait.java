@@ -181,8 +181,7 @@ public final class AutosortWait
         EReference list;
         if (renamed.eContainer() == null)
         {
-            String name = MetadataTypeUtils.getConfigReferenceName(renamed.eClass().getName());
-            list = name == null ? null : (EReference)config.eClass().getEStructuralFeature(name);
+            list = configurationList(config, renamed);
         }
         else
         {
@@ -204,6 +203,13 @@ public final class AutosortWait
         members.replaceAll(member -> member == renamed ? after : member);
         String ownerFqn = owner == config ? CONFIGURATION : owner.eClass().getName() + '.' + owner.getName();
         return MetadataOrdering.inOrder(members, policy) ? null : new SortedList(projectName, ownerFqn, list);
+    }
+
+    /** The configuration's list of the top objects of this kind, or {@code null} when it has none. */
+    private static EReference configurationList(Configuration config, MdObject object)
+    {
+        String name = MetadataTypeUtils.getConfigReferenceName(object.eClass().getName());
+        return name == null ? null : (EReference)config.eClass().getEStructuralFeature(name);
     }
 
     private static final class PlatformEnvironment implements Environment

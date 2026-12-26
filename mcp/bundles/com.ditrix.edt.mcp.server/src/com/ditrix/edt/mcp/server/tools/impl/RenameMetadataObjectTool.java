@@ -83,9 +83,10 @@ public class RenameMetadataObjectTool implements IMcpTool
         reports = new RenameReports(handlerNote);
         previews = new RenamePreviewJobs(cascadeSettler, jobs);
         RenameConfirmJobs confirms = new RenameConfirmJobs(cascadeSettler, jobs, this::unknownProjectOrNull);
-        operation = new RenameOperation(confirms, markerEnvironment, reports, this::lifecycleRefusalOrNull,
-            this::registeredBeforeHandOffOrNull, this::uiThreadLifecycleRefusalOrNull, this::startOrAttachJob,
-            AutosortWait.PLATFORM);
+        operation = new RenameOperation(confirms, markerEnvironment, reports,
+            new RenameOperation.LifecycleChecks(this::lifecycleRefusalOrNull, this::registeredBeforeHandOffOrNull,
+                this::uiThreadLifecycleRefusalOrNull),
+            this::startOrAttachJob, AutosortWait.PLATFORM);
     }
 
     @Override

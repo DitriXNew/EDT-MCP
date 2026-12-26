@@ -66,7 +66,7 @@ public class RenameAutosortReportTest
     private static String report(NeverSorted edt, boolean awaitMarkers)
     {
         RenameOperation operation = new RenameOperation(null, null, new RenameReports((p, f, n) -> ""), null, null, //$NON-NLS-1$
-            null, null, edt);
+            edt);
         SharedRelease observation = new SharedRelease(() -> { });
         return operation.report(new RenameOperation.Confirmed("Demo", "Catalog.A", "Z", 60_000L, awaitMarkers), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             EXECUTED, AutosortWait.beforeRename(edt, "Demo", "Catalog.A", "Z"), false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

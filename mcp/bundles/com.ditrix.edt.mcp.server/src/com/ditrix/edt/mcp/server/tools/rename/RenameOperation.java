@@ -41,26 +41,32 @@ public final class RenameOperation
         String submit(PreviewRequest request, int waitSeconds, IRenameAction action);
     }
 
+    /**
+     * The project lifecycle questions the operation asks.
+     *
+     * @param refusal the refusal for a project that is restarting or starting, or {@code null}
+     * @param registered whether the project is registered before the hand-off, or {@code null} when not known
+     * @param uiRefusal the refusal asked on the UI thread, given whether the project was registered, or {@code null}
+     */
+    public record LifecycleChecks(java.util.function.UnaryOperator<String> refusal,
+        java.util.function.Function<String, Boolean> registered,
+        java.util.function.BiFunction<String, Boolean, String> uiRefusal)
+    {
+    }
+
     private final RenameReports reports;
     private final AutosortWait.Environment autosortEnvironment;
-    private final java.util.function.UnaryOperator<String> lifecycle;
-    private final java.util.function.Function<String, Boolean> registered;
-    private final java.util.function.BiFunction<String, Boolean, String> uiLifecycle;
+    private final LifecycleChecks lifecycle;
     private final Preview preview;
 
     public RenameOperation(RenameConfirmJobs confirms, ModuleMarkers.Environment markerEnvironment,
-        RenameReports reports, java.util.function.UnaryOperator<String> lifecycle,
-        java.util.function.Function<String, Boolean> registered,
-        java.util.function.BiFunction<String, Boolean, String> uiLifecycle, Preview preview,
-        AutosortWait.Environment autosortEnvironment)
+        RenameReports reports, LifecycleChecks lifecycle, Preview preview, AutosortWait.Environment autosortEnvironment)
     {
         this.autosortEnvironment = autosortEnvironment;
         this.confirms = confirms;
         this.markerEnvironment = markerEnvironment;
         this.reports = reports;
         this.lifecycle = lifecycle;
-        this.registered = registered;
-        this.uiLifecycle = uiLifecycle;
         this.preview = preview;
     }
 
@@ -111,13 +117,13 @@ public final class RenameOperation
         // the cheap UI-thread lifecycle re-check runs inside that body, right before the rename.
         AtomicBoolean registeredAtLateCheck = new AtomicBoolean();
         IRenameAction hosted = HostedRename.hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm ? rename
-            : HostedRename.recheckedWork(() -> uiLifecycle.apply(projectName, registeredAtLateCheck.get()), rename));
+            : HostedRename.recheckedWork(() -> lifecycle.uiRefusal().apply(projectName, registeredAtLateCheck.get()), rename));
         IRenameAction action = (progress, monitor) -> HeadlessRename.afterRename(hosted.rename(progress, monitor),
             progress, projectName, objectFqn, newName);
         // #1106: a project EDT is known to be restarting or starting is refused here, before a job is started
         // (which would first answer "accepted"). The settler asks again inside the job, and the confirm once
         // more right before the rename.
-        String refusal = lifecycle.apply(projectName);
+        String refusal = lifecycle.refusal().apply(projectName);
         if (refusal != null)
         {
             return ToolResult.error(refusal).toJson();
@@ -172,8 +178,8 @@ public final class RenameOperation
                 // After the settle, off the UI thread, right before the rename: a restart that began during the
                 // pre-flight refuses here instead of running into the restarting project (#1106). Registration is
                 // read first: one lost while the rename waits for the UI thread is refused there.
-                registeredAtLateCheck.set(Boolean.TRUE.equals(registered.apply(projectName)));
-                String late = this.lifecycle.apply(projectName);
+                registeredAtLateCheck.set(Boolean.TRUE.equals(lifecycle.registered().apply(projectName)));
+                String late = lifecycle.refusal().apply(projectName);
                 if (late != null)
                 {
                     return ToolResult.error(late).toJson();
