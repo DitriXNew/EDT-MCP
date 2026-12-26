@@ -146,13 +146,13 @@ def cut_short(rep: dict[str, Any]) -> bool:
 
 
 def unusable(saved: Any) -> str | None:
-    """Why a saved report is no baseline, or None: another version of the scanner, nothing in it, or cut short."""
+    """Why a saved report is no baseline, or None: nothing in it (checked first: an empty report names no scanner), another version of the scanner, or cut short."""
     if not isinstance(saved, dict):
         return "is missing or unreadable"
-    if saved.get("scanner") != scanner_id():
-        return "was saved by another version of the scanner"
     if not (saved.get("checks") and saved.get("schema") and saved.get("answers")):
         return "holds no checks, schema or answers"
+    if saved.get("scanner") != scanner_id():
+        return "was saved by another version of the scanner"
     if cut_short(saved):
         return "was cut short"
     return None

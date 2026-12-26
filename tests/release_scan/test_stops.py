@@ -805,6 +805,7 @@ class Previous(unittest.TestCase):
         empty = {**rep("master-report", check("a")), "answers": {}}
         self.assertEqual(self.against(empty, True), ("master", ["master"]), "no answers: the baseline build is scanned")
         self.assertIn("holds no", self.against(empty, False)[0], "an empty report compares nothing")
+        self.assertIn("holds no", self.against({}, False)[0], "a report with nothing in it names no scanner and is not taken as another version")
 
     def test_a_complete_report_is_taken_from_the_folder(self) -> None:
         self.assertEqual(self.ask(check("a")), "1.0.0")
@@ -909,12 +910,22 @@ class Effects(unittest.TestCase):
         self.assertFalse(e.test(b, b))
         self.assertFalse(e.test(md("# References\n" + apart), b))
 
+    def test_a_page_total_is_not_read_from_statistics_the_whole_answer_shares(self) -> None:
+        e = effect("get_tech_log", "limit")
+        head = "Files: 1; events read: 5; events indexed: 5.\n\n"
+        table = "| occurrenceId | Event |\n| --- | --- |\n" + "".join(f"| id{i} | CALL{i} |\n" for i in range(5))
+        top = table.splitlines()
+        b = md(head + "Occurrences: 5\n\n" + table)
+        self.assertTrue(e.test(md(head + "Occurrences: 5 (1-2 of 5)\n\n" + "\n".join(top[:4])), b))
+        self.assertFalse(e.test(md(head + "Occurrences: 2 (1-2 of 2)\n\n" + "\n".join(top[:4])), b))
+
     def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
         e = effect("search_in_code", "limit")
         lines = [f"CommonModule.Run Module:{i} [Procedure P]: Calc();" for i in range(1, 10)]
         b = md("Total: 9 matching lines in 2 files\n\n```text\n" + "\n".join(lines) + "\n```")
         self.assertTrue(e.test(md("Total: 9 (2 shown)\n\n```text\n" + "\n".join(lines[3:5]) + "\n```"), b))
         self.assertFalse(e.test(md("Total: 9 (2 shown)\n\n```text\n" + lines[0] + "\nCommonModule.Run Module:99 [Procedure P]: Calc();\n```"), b))
+        self.assertFalse(e.test(md("Total: 9 (2 shown)\n\n```text\n" + lines[0] + "\n" + lines[0] + "\n```"), b))
         self.assertFalse(e.test(b, b))
 
 

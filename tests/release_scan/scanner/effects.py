@@ -76,10 +76,15 @@ def n(a: Answer) -> int:
     raise ValueError("the answer reports no number")
 
 
-def says(a: Answer, k: int) -> bool:
-    """The number k is in the answer outside tables and code."""
-    prose = re.sub(r"```.*?```", "", a.text, flags=re.S)
-    return any(re.search(rf"(?<!\w){k}(?!\w)", line) for line in prose.splitlines() if not line.lstrip().startswith("|"))
+def prose(a: Answer) -> list[str]:
+    return [x for x in re.sub(r"```.*?```", "", a.text, flags=re.S).splitlines() if not x.lstrip().startswith("|")]
+
+
+def says(a: Answer, k: int, b: Answer) -> bool:
+    """The number k is on a line of a, outside tables and code, that the whole answer b does not have:
+    a page states its total where it differs from the whole answer, not in statistics both share."""
+    whole = set(prose(b))
+    return any(re.search(rf"(?<!\w){k}(?!\w)", x) for x in prose(a) if x not in whole)
 
 
 def bag(rs: list[dict[str, str]]) -> Counter:
@@ -189,7 +194,7 @@ EFFECTS = [
     P("search_in_code", "query", {"outputMode": "count"}, "ОБРАБОТАТЬЗАКАЗ", lambda a, b: n(a) == 3, "three lines regardless of letter case"),
     P("search_in_code", "caseSensitive", {"query": "пересчитать", "outputMode": "count"}, True, lambda a, b: n(a) == 0 and n(b) == 9, "no lines in lower case"),
     P("search_in_code", "isRegex", {"query": "Цены\\.Пере\\w+\\(\\)", "outputMode": "count"}, True, lambda a, b: n(a) == 6 and n(b) == 0, "six matches of the expression"),
-    P("search_in_code", "limit", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: len(code(a)) == 2 and set(code(a)) <= set(code(b)) and n(a) == n(b) == len(code(b)), "two of the lines and the total number"),
+    P("search_in_code", "limit", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: len(code(a)) == 2 and not Counter(code(a)) - Counter(code(b)) and n(a) == n(b) == len(code(b)), "two of the lines and the total number"),
     P("search_in_code", "maxResults", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: a.t.count("Module:") == 2, "two lines"),
     P("search_in_code", "offset", {"query": "Пересчитать", "outputMode": "files", "limit": 1}, 1, lambda a, b: PRICES in a.t and PRICES not in b.t, "the second file"),
     P("search_in_code", "contextLines", {"query": "Возврат 1;"}, 0, lambda a, b: "Функция Курс" not in a.text and "Функция Курс" in b.text, "without neighbouring lines"),
@@ -337,7 +342,7 @@ EFFECTS = [
     P("get_tech_log", "session", {"path": TJ, "mode": "events"}, "6", lambda a, b: col(a, "Event") == ["TLOCK", "TDEADLOCK"], "session 6"),
     P("get_tech_log", "contains", {"path": TJ, "mode": "events", "property": "Descr"}, "Деление", lambda a, b: col(a, "Event") == ["EXCP"], "the event with this text"),
     P("get_tech_log", "property", {"path": TJ, "mode": "events", "contains": "Деление"}, "Descr", lambda a, b: col(a, "Event") == ["EXCP"], "the search in this property"),
-    P("get_tech_log", "limit", {"path": TJ, "mode": "events"}, 2, lambda a, b: len(col(a, "Event")) == 2 and within(rows(a.t, "Event"), rows(b.t, "Event")) and len(col(b, "Event")) == 5 and says(a, 5), "two of the five events and their total"),
+    P("get_tech_log", "limit", {"path": TJ, "mode": "events"}, 2, lambda a, b: len(col(a, "Event")) == 2 and within(rows(a.t, "Event"), rows(b.t, "Event")) and len(col(b, "Event")) == 5 and says(a, 5, b), "two of the five events and their total"),
     P("get_tech_log", "offset", {"path": TJ, "mode": "events"}, 4, lambda a, b: col(a, "Event") == ["TDEADLOCK"], "the last event"),
     P("get_tech_log", "problem", {"mode": "describe"}, "slow-db", lambda a, b: "slow-db" in a.text and len(a.text) < len(b.text), "the description of one problem"),
     P("get_tech_log", "profile", {"mode": "describe"}, "locks", lambda a, b: "locks" in a.text and a.text != b.text, "the description of the profile"),
