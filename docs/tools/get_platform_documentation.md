@@ -41,15 +41,18 @@ A **system enumeration** renders a `Values` section listing every value as `<Enu
 Russian equivalent when it differs). Such a type is not constructible, so it has no `Constructors`
 section.
 
-`detailed` output is enriched from the platform's own documentation (the syntax helper) when it is
-available: descriptions of types, methods, properties and global functions, plus documented returns.
-Global functions also include parameter prose when the documented names match the model signature.
+`detailed` output is enriched from the platform's own documentation (the syntax helper), which EDT
+carries for every platform version: descriptions of types, constructors, methods, properties, events
+and global functions, of their parameters, and documented returns. Lists keep one item per line, such
+as the allowed keys of a filter structure (`typeName='InternetMail', memberName='GetHeaders'`). A
+parameter text over 2000 characters is cut with a note; it is whole when `memberName` is the member's
+full name, for constructors with `memberType='constructor'`, and for global functions.
 A documented return is rendered next to the modelled type (`**Returns:** ChartValue - <what it means>`);
 when the model records no return at all but the documentation describes one, it is
 labelled `**Returns (from the platform documentation):**` so a documented sentence is never mistaken
 for a modelled type. A method the documentation describes as a procedure has neither, and nothing is
-invented for it. On an EDT where the syntax helper is unavailable the output is exactly the
-model-only one.
+invented for it. What the helper does not describe is left out; a note appears only when the helper
+could not be read.
 
 ## Parameter details
 

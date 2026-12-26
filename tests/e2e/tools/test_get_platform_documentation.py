@@ -694,6 +694,141 @@ def test_a_documented_return_value_is_rendered_next_to_the_modelled_type():
 
 
 
+# Issue #1640: a method's parameters carry the help's own text. EDT ships the help for every platform
+# version, so these need no installed platform.
+
+GET_HEADERS = (
+    ("en", "InternetMail", "GetHeaders", "FilterParameters", "Structure",
+     (("AfterDateOfPosting", "Date"), ("Subject", "String"), ("Seen", "Boolean"))),
+    ("ru", "ИнтернетПочта", "ПолучитьЗаголовки", "ПараметрыОтбора", "Структура",
+     (("ПослеДатыОтправления (AfterDateOfPosting)", "Дата"), ("Тема (Subject)", "Строка"),
+      ("Прочитанные (Seen)", "Булево"))),
+)
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_method_parameter_lists_the_keys_of_a_filter_structure_in_both_languages():
+    for language, type_name, method, parameter, parameter_type, keys in GET_HEADERS:
+        args = {"typeName": type_name, "memberName": method, "language": language}
+        r = call("get_platform_documentation", {**args, "responseFormat": "detailed"})
+        assert_ok(r, "%s.%s" % (type_name, method))
+        lines = r.text.splitlines()
+        at = lines.index("- `%s` (%s) - *optional*" % (parameter, parameter_type))
+        assert lines[at + 1].startswith("  ") and not lines[at + 1].startswith("  - "), \
+            "the parameter's own prose follows its signature: %r" % lines[at + 1]
+        for key, key_type in keys:
+            assert [ln for ln in lines[at:] if ln.startswith("  - %s - %s. " % (key, key_type))], \
+                "the key %r needs its own line with its type and meaning: %s" % (key, r.text)
+        for markup in ("<li", "<a ", "&nbsp;", "v8help:"):
+            assert_not_contains(r.text, markup, "the help markup must not leak")
+        assert_not_contains(r.text, "could not be read", "the help is part of EDT")
+
+        concise = call("get_platform_documentation", args)
+        assert_ok(concise, "concise %s.%s" % (type_name, method))
+        assert_contains(concise.text, "### " + method, "concise keeps the member")
+        assert_not_contains(concise.text, keys[0][0], "concise carries no parameter text")
+        assert_not_contains(concise.text, parameter, "concise carries no parameters")
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_a_method_and_a_property_of_one_name_keep_their_own_texts():
+    # InternetProxy.User is a property and a method with a parameter; the help has a page for each.
+    r = call("get_platform_documentation", {
+        "typeName": "InternetProxy", "memberName": "User", "responseFormat": "detailed"})
+    assert_ok(r, "InternetProxy.User")
+    method, separator, prop = r.text.partition("## Properties")
+    assert separator, "both members are listed: " + r.text
+    bullet = method.index("- `")
+    assert "\n  " in method[bullet:], "the method's parameter carries its text: " + method
+    body = lambda part: part.split("### User", 1)[1].split("\n\n", 1)[1].strip()
+    assert body(method).splitlines()[0] not in prop, "the property must not repeat the method's text"
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_constructors_and_events_carry_the_platform_documentation():
+    r = call("get_platform_documentation", {
+        "typeName": "HTTPConnection", "memberType": "constructor", "responseFormat": "detailed"})
+    assert_ok(r, "HTTPConnection constructors")
+    lines = r.text.splitlines()
+    host = [i for i, ln in enumerate(lines) if ln.startswith("- `Host`")]
+    assert host and lines[host[0] + 1].startswith("  "), "a constructor's parameter has its text: " + r.text
+
+    r = call("get_platform_documentation", {
+        "typeName": "ClientApplicationForm", "memberName": "BeforeClose", "memberType": "event",
+        "responseFormat": "detailed"})
+    assert_ok(r, "ClientApplicationForm.BeforeClose")
+    lines = r.text.splitlines()
+    cancel = [i for i, ln in enumerate(lines) if ln.startswith("- `Cancel`")]
+    assert cancel and lines[cancel[0] + 1].startswith("  "), "an event's parameter has its text: " + r.text
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_an_overload_never_takes_the_text_of_another_one():
+    # The model and the help list the two overloads of CreateSet in different orders, under one parameter name.
+    for language, parameter, texts in (
+            ("en", "ConstantsSet", (("Array", "an array"), ("String", "a string"))),
+            ("ru", "НаборКонстант", (("Массив", "массив"), ("Строка", "строка")))):
+        r = call("get_platform_documentation", {
+            "typeName": "ConstantsManager", "memberName": "CreateSet", "language": language,
+            "responseFormat": "detailed"})
+        assert_ok(r, "ConstantsManager.CreateSet in " + language)
+        lines = r.text.splitlines()
+        for parameter_type, start in texts:
+            at = [i for i, ln in enumerate(lines) if ln.startswith("- `%s` (%s)" % (parameter, parameter_type))]
+            assert len(at) == 1, "one overload takes %s: %s" % (parameter_type, r.text)
+            assert lines[at[0] + 1].strip().lower().startswith(start), \
+                "the overload for %s has the text of its own type: %s" % (parameter_type, r.text)
+
+    # The platform gives the constructors by a file name and by a stream one code; its page describes the stream.
+    r = call("get_platform_documentation", {
+        "typeName": "ArchiveFileReader", "memberType": "constructor", "responseFormat": "detailed"})
+    assert_ok(r, "ArchiveFileReader constructors")
+    blocks = r.text.split("### Constructor ")[1:]
+    by_name = [b for b in blocks if "- `FileName`" in b]
+    by_stream = [b for b in blocks if "- `Stream`" in b]
+    assert len(by_name) == 1 and len(by_stream) == 1, "both constructors are listed: " + r.text
+    assert "stream" not in by_name[0].lower(), "not the text of the other constructor: " + by_name[0]
+    assert "\n  " in by_stream[0], "the documented constructor keeps its texts: " + by_stream[0]
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_a_global_function_with_a_deprecated_twin_keeps_its_parameters():
+    # The platform model lists UnloadEventLog twice, first a deprecated entry without parameters.
+    r = call("get_platform_documentation", {
+        "typeName": "UnloadEventLog", "category": "builtin", "responseFormat": "detailed"})
+    assert_ok(r, "UnloadEventLog")
+    lines = r.text.splitlines()
+    at = [i for i, ln in enumerate(lines) if ln.startswith("- `Filter` (Structure")]
+    assert at, "the current entry has a Filter parameter: " + r.text[:600]
+    assert [ln for ln in lines[at[0]:] if ln.startswith("  - StartDate")], "its keys are listed one per line"
+    assert_not_contains(r.text, "[OUTPUT TRUNCATED]", "the whole text fits into one answer")
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_a_long_parameter_text_is_cut_until_the_member_is_named_exactly():
+    # DataReader repeats a list of encoding names in most of its methods.
+    note = "For the full text pass `memberName='ReadChars'`"
+    whole_type = call("get_platform_documentation", {
+        "typeName": "DataReader", "limit": 200, "responseFormat": "detailed"})
+    assert_ok(whole_type, "DataReader")
+    assert_contains(whole_type.text, note, "a cut text says how to get the rest")
+    assert_not_contains(whole_type.text, "[OUTPUT TRUNCATED]", "the whole type fits into one answer")
+
+    one = call("get_platform_documentation", {
+        "typeName": "DataReader", "memberName": "ReadChars", "memberType": "method",
+        "responseFormat": "detailed"})
+    assert_ok(one, "DataReader.ReadChars")
+    assert_not_contains(one.text, note, "the named member is whole")
+    body = one.text.split("### ReadChars /", 1)[1].split("\n### ", 1)[0]
+    assert len(body) > 3000, "the whole list of names is there, got %d characters" % len(body)
+    assert_no_diff("a read tool must not touch the project")
+
+
 @e2e_test(tool="get_platform_documentation", kind="read")
 def test_a_misspelled_type_gets_a_did_you_mean():
     # A transposition shares no prefix with the real name and contains nothing of it, so the

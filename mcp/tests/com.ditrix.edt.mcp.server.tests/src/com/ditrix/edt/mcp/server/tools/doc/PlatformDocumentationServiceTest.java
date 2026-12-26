@@ -9,11 +9,14 @@ package com.ditrix.edt.mcp.server.tools.doc;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
+
+import java.util.List;
 
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
@@ -136,7 +139,7 @@ public class PlatformDocumentationServiceTest
     public void methodKeepsParametersAndReturnsWithoutDirectionClaims() throws Exception
     {
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendMethodDocumentation(result, method(), true, PlatformHelpService.disabled(), "ValueTable"); //$NON-NLS-1$
+        PlatformMemberMarkdown.appendMethodDocumentation(result, method(), true, PlatformHelpService.disabled(), "ValueTable", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Найти / Find")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Значение` (Строка)\n")); //$NON-NLS-1$
         assertTrue(result.toString().contains("**Returns:** Строка")); //$NON-NLS-1$
@@ -150,7 +153,7 @@ public class PlatformDocumentationServiceTest
         EList<Parameter> params = list(parameter(true, true));
         when(ctor.getParams()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendCtorDocumentation(result, ctor, 1, false);
+        PlatformMemberMarkdown.appendCtorDocumentation(result, List.of(ctor), 0, false, PlatformHelpService.disabled(), "Array", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Constructor 1")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String) - *optional*\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -164,7 +167,7 @@ public class PlatformDocumentationServiceTest
         when(event.getName()).thenReturn("OnChange"); //$NON-NLS-1$
         when(event.getParamSet()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendEventDocumentation(result, event, false);
+        PlatformMemberMarkdown.appendEventDocumentation(result, event, false, PlatformHelpService.disabled(), "Form", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### OnChange")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String)\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -261,7 +264,7 @@ public class PlatformDocumentationServiceTest
     }
 
     @Test
-    public void builtinMissingOrUnreadableHelpPreservesModelOnlyOutput() throws Exception
+    public void builtinWithoutPageStaysModelOnlyAndUnreadablePageIsNamed() throws Exception
     {
         Method method = method();
         String expected = renderBuiltin(method, false, PlatformHelpService.disabled());
@@ -271,7 +274,8 @@ public class PlatformDocumentationServiceTest
             assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
             when(fixture.provider.loadPage(fixture.path, Version.LATEST, "en")) //$NON-NLS-1$
                 .thenThrow(new java.io.IOException("Unavailable help page")); //$NON-NLS-1$
-            assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
+            assertEquals(expected + "\n*The platform help could not be read, so descriptions may be missing.*\n", //$NON-NLS-1$
+                renderBuiltin(method, false, fixture.help(false)));
         }
     }
 
@@ -296,15 +300,24 @@ public class PlatformDocumentationServiceTest
         when(method.getParamSet()).thenReturn(overloads);
         try (HelpFixture fixture = new HelpFixture(method))
         {
-            when(fixture.page.getValue("sv-0-parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
-            when(fixture.page.getValue("sv-0-parameter-0-description")).thenReturn("First overload."); //$NON-NLS-1$ //$NON-NLS-2$
-            when(fixture.page.getValue("sv-1-parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
-            when(fixture.page.getValue("sv-1-parameter-0-description")).thenReturn("Second overload."); //$NON-NLS-1$ //$NON-NLS-2$
+            // The help lists the variants in the reverse order; only the optional parameter tells them apart.
+            for (String variant : new String[] {"sv-0-", "sv-1-"}) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                when(fixture.page.getValue(variant + "parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
+                when(fixture.page.getValue(variant + "parameter-0-type-0")).thenReturn("String"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            when(fixture.page.isOptional("sv-0-parameter-0")).thenReturn(true); //$NON-NLS-1$
+            when(fixture.page.isOptional("sv-1-parameter-0")).thenReturn(false); //$NON-NLS-1$
+            when(fixture.page.getValue("sv-0-parameter-0-description")).thenReturn("May be omitted."); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("sv-1-parameter-0-description")).thenReturn("Always needed."); //$NON-NLS-1$ //$NON-NLS-2$
             String result = renderBuiltin(method, false, fixture.help(false));
-            assertTrue(result.contains("- `Value` (String)\n  First overload.\n")); //$NON-NLS-1$
-            assertTrue(result.contains("- `Value` (String) - *optional*\n  Second overload.\n")); //$NON-NLS-1$
-            assertTrue(result.indexOf("First overload.") < result.indexOf("### Overload 2")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(result.indexOf("Second overload.") > result.indexOf("### Overload 2")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("- `Value` (String)\n  Always needed.\n\n### Overload 2\n")); //$NON-NLS-1$
+            assertTrue(result, result.contains("- `Value` (String) - *optional*\n  May be omitted.\n")); //$NON-NLS-1$
+
+            when(fixture.page.isOptional(anyString())).thenThrow(new NoSuchMethodError());
+            result = renderBuiltin(method, false, fixture.help(false));
+            assertFalse("without the proof there is no text", //$NON-NLS-1$
+                result.contains("Always needed.") || result.contains("May be omitted.")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -367,13 +380,13 @@ public class PlatformDocumentationServiceTest
             PlatformDocTreeNode member = mock(PlatformDocTreeNode.class);
             PlatformDocTree tree = mock(PlatformDocTree.class);
             when(tree.getRootNode()).thenReturn(root);
-            when(root.getChildren()).thenReturn(java.util.List.of(global));
+            when(root.getChildren()).thenReturn(List.of(global));
             when(global.getName("en")).thenReturn("Global context"); //$NON-NLS-1$ //$NON-NLS-2$
             when(global.getName("ru")).thenReturn("Глобальный контекст"); //$NON-NLS-1$ //$NON-NLS-2$
             when(global.getPath()).thenReturn("SyntaxHelperContext/objects/Global context.html"); //$NON-NLS-1$
             when(global.hasChildren()).thenReturn(true);
-            when(global.getChildren()).thenReturn(java.util.List.of(catalog));
-            when(catalog.getChildren()).thenReturn(java.util.List.of(member));
+            when(global.getChildren()).thenReturn(List.of(catalog));
+            when(catalog.getChildren()).thenReturn(List.of(member));
             when(catalog.getIsCatalog()).thenReturn(true);
             String name = method.getName();
             String nameRu = method.getNameRu();
@@ -450,7 +463,7 @@ public class PlatformDocumentationServiceTest
     @SafeVarargs
     private static <T> EList<T> list(T... values)
     {
-        return new BasicEList<>(java.util.List.of(values));
+        return new BasicEList<>(List.of(values));
     }
 
     private static String renderParameter(Parameter param, boolean useRussian) throws Exception

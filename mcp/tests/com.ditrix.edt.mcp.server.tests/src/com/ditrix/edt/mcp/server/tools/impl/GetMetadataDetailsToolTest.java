@@ -276,6 +276,22 @@ public class GetMetadataDetailsToolTest
      * lower-cased, between the fixed prefix and the {@code .md} extension.
      */
     @Test
+    public void testOnlyAnAbsentLimitLeavesThePageSizeToTheDefault()
+    {
+        assertEquals(0, GetMetadataDetailsTool.pageLimit(Map.of()));
+        for (String unusable : new String[] {"", "abc", "1.5"})
+        {
+            assertEquals(unusable, 0, GetMetadataDetailsTool.pageLimit(Map.of("limit", unusable)));
+        }
+        for (String least : new String[] {"-2147483648", "-2.147483648E9", "-1", "0", "1", "1.0"})
+        {
+            assertEquals(least, 1, GetMetadataDetailsTool.pageLimit(Map.of("limit", least)));
+        }
+        assertEquals(2, GetMetadataDetailsTool.pageLimit(Map.of("limit", "2")));
+        assertEquals(Integer.MAX_VALUE, GetMetadataDetailsTool.pageLimit(Map.of("limit", "2147483647")));
+    }
+
+    @Test
     public void testResultFileNameIncludesLowerCasedProject()
     {
         Map<String, String> params = new HashMap<>();

@@ -14,6 +14,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead.RenderContext;
 import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormKindTokens;
 import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -110,6 +111,12 @@ final class AssignableView
     private static void appendMember(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
         String normFqn, FormElementWriter.FormMemberRef memberRef)
     {
+        if (FormKindTokens.isHandlerToken(memberRef.kindToken))
+        {
+            failures.add(new String[] { fqn, "an event handler has no settable schema: read the binding without " //$NON-NLS-1$
+                + "assignable, set its procedure with modify_metadata" }); //$NON-NLS-1$
+            return;
+        }
         // The resolution is kind-aware (issue #343), so a wrong / misspelt kind segment is a MISS
         // here too; the advice (read inside the transaction) names the kind the same-named element
         // really has, so the reason is not "does not exist" about something the caller can see.

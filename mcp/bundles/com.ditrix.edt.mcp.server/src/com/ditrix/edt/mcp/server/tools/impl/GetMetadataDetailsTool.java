@@ -52,7 +52,8 @@ public class GetMetadataDetailsTool implements IMcpTool
                 "EDT project name (required)", true) //$NON-NLS-1$
             .stringArrayProperty("objectFqns", //$NON-NLS-1$
                 "Required. FQNs as Type.Name, e.g. ['Catalog.Products', 'Document.SalesOrder'], or " + //$NON-NLS-1$
-                "'Configuration' for the configuration root itself; " + //$NON-NLS-1$
+                "'Configuration' for the configuration root itself; a form, one of its elements " + //$NON-NLS-1$
+                "('CommonForm.Main.Group.Header') or a handler ('...Field.Price.Handler.OnChange') by its own FQN; " + //$NON-NLS-1$
                 "Russian type tokens also work (e.g. '\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A.Products').", //$NON-NLS-1$
                 true)
             .booleanProperty("full", //$NON-NLS-1$
@@ -85,9 +86,10 @@ public class GetMetadataDetailsTool implements IMcpTool
             .booleanProperty("controlledMismatches",
                 "Compare adopted objects and nested members with the base project (extension only, excludes full and assignable).")
             .integerProperty(McpKeys.LIMIT,
-                "Rows per controlledMismatches or XDTO page (default 100, max 1000).") //$NON-NLS-1$
+                "Page of one object's content, max 1000: a form's elements (default: as many as fit), " //$NON-NLS-1$
+                    + "controlledMismatches or XDTO rows (default 100).") //$NON-NLS-1$
             .integerProperty("offset", //$NON-NLS-1$
-                "Zero-based offset for controlledMismatches or XDTO contents (default 0).") //$NON-NLS-1$
+                "Rows of that content to skip; a cut form names the next offset.") //$NON-NLS-1$
             .build();
     }
 
@@ -119,7 +121,7 @@ public class GetMetadataDetailsTool implements IMcpTool
         // request is clamped to 0 downstream. Ignored in full mode.
         int roleObjectOffset = JsonUtils.extractIntArgument(params, "roleObjectOffset", 0); //$NON-NLS-1$
         boolean controlledMismatches = JsonUtils.extractBooleanArgument(params, "controlledMismatches", false);
-        int limit = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, Pagination.DEFAULT_LIMIT);
+        int limit = pageLimit(params);
         int offset = JsonUtils.extractIntArgument(params, "offset", 0);
 
         // Validate required parameters
@@ -140,7 +142,8 @@ public class GetMetadataDetailsTool implements IMcpTool
             return ToolResult.error("controlledMismatches:true requires full and assignable to be false or omitted.").toJson();
         }
         MismatchPage page = controlledMismatches
-            ? new MismatchPage(Pagination.clampLimit(limit, Pagination.MAX_LIMIT), Math.max(0, offset)) : null;
+            ? new MismatchPage(Pagination.clampLimit(limit == 0 ? Pagination.DEFAULT_LIMIT : limit, Pagination.MAX_LIMIT),
+                Math.max(0, offset)) : null;
 
         // Preserve windowed dispatch; headless reads stay on the calling thread.
         final List<String> fqns = objectFqns;
@@ -150,5 +153,13 @@ public class GetMetadataDetailsTool implements IMcpTool
         return ReadToolExecution.dispatchReadTool(projectName, "Error getting metadata details", //$NON-NLS-1$
             () -> MetadataDetailsRead.getMetadataDetailsInternal(projectName, fqns, options, page),
             e -> ToolResult.error(PlatformFailures.describe(e)).toJson());
+    }
+
+    /** The given page size, at least one row, or 0 when none is given. */
+    static int pageLimit(Map<String, String> params)
+    {
+        // Only an absent or unusable value follows the default, so two defaults tell it from any given one.
+        int given = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 1);
+        return given == JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 2) ? Math.max(1, given) : 0;
     }
 }

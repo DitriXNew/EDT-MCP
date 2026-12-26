@@ -6,65 +6,131 @@
 
 package com.ditrix.edt.mcp.server.tools.metadata.details;
 
+import java.util.List;
+import java.util.function.Function;
+
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead.RenderContext;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FormAddressAdvice;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
+import com.ditrix.edt.mcp.server.utils.FormHandlerSummary;
+import com.ditrix.edt.mcp.server.utils.FormHandlerWriter;
 import com.ditrix.edt.mcp.server.utils.FormKindTokens;
 import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormMemberLookup;
+import com.ditrix.edt.mcp.server.utils.FormStructurePages;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.Pagination;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 /** Reads form structure and assignable properties from the form content model. */
 public final class FormDetails
 {
+    /** How many bound events a missing handler's refusal names. */
+    private static final int MAX_LISTED_EVENTS = 25;
+
     private FormDetails()
     {
     }
 
     /**
-     * Renders a form's structure (items / attributes / commands) for a form FQN, reusing
-     * {@code FormStructureReader}'s resolver + renderer: resolve the {@code BasicForm}, then inside a
-     * BM READ transaction reach its editable {@code Form} content and render it to markdown (the
-     * EObjects must not escape the read task). Returns {@code null} when the form has no editable
-     * content model (empty / legacy / not built) or the BM model is unavailable.
+     * Renders a form's structure for a form FQN, whole or by pages (see {@link FormStructurePages}).
+     * Returns {@code null} when the form has no editable content model (empty / legacy / not built) or the
+     * BM model is unavailable.
      */
-    static String renderFormStructure(MetadataScope scope, IBmModel bmModel, String formPath,
-        String language)
+    static String renderFormStructure(RenderContext ctx, String formPath)
     {
-        if (bmModel == null)
+        String normalized = MetadataTypeUtils.normalizeFqn(formPath);
+        return readForm(ctx.scope, ctx.bmModel, formPath, "GetMetadataDetailsForm", //$NON-NLS-1$
+            formModel -> FormStructurePages.form(normalized, formModel, ctx.effectiveLanguage, ctx.formPage()));
+    }
+
+    /**
+     * Renders ONE form member - an element with everything inside it, an attribute, a command, a parameter,
+     * a column - or the handler bound to one event.
+     *
+     * @param ctx the request's context
+     * @param normFqn the normalized address
+     * @param ref the parsed address
+     * @param refusal a one-slot out-parameter: why nothing is rendered, when the form itself could be read
+     * @return the Markdown document, or {@code null}
+     */
+    static String renderFormMember(RenderContext ctx, String normFqn, FormElementWriter.FormMemberRef ref,
+        String[] refusal)
+    {
+        Version version = ProjectContext.platformVersion(ctx.project);
+        return readForm(ctx.scope, ctx.bmModel, ref.formPath, "GetMetadataDetailsFormMember", formModel -> //$NON-NLS-1$
         {
+            if (FormKindTokens.isHandlerToken(ref.kindToken))
+            {
+                return renderHandler(ctx, normFqn, ref, formModel, version, refusal);
+            }
+            EObject member = FormMemberLookup.resolveFormMember(formModel, ref);
+            if (member == null)
+            {
+                refusal[0] = notInForm(ref.formPath, ref.name)
+                    + FormAddressAdvice.kindMismatchAdvice(formModel, ref, normFqn);
+                return null;
+            }
+            return FormStructurePages.member(normFqn, member, AssignableProperties.setPropertiesTable(member),
+                ctx.effectiveLanguage, ctx.formPage());
+        });
+    }
+
+    private static String renderHandler(RenderContext ctx, String normFqn, FormElementWriter.FormMemberRef ref,
+        EObject formModel, Version version, String[] refusal)
+    {
+        EObject container = FormHandlerWriter.resolveHandlerContainer(formModel, ref);
+        if (container == null)
+        {
+            refusal[0] = notInForm(ref.formPath, ref.itemName)
+                + FormAddressAdvice.handlerOwnerKindMismatchAdvice(formModel, ref, normFqn, version);
             return null;
         }
-        MdObject mdForm = FormStructureReader.resolveMdForm(scope, formPath);
+        String rendered = FormStructurePages.handler(normFqn, container, !ref.isItemLevel(), ref.name,
+            ctx.effectiveLanguage);
+        if (rendered == null)
+        {
+            List<String> bound = FormHandlerSummary.boundHandlers(container).stream()
+                .map(handler -> handler[0]).distinct().toList();
+            refusal[0] = "no handler is bound to '" + ref.name + "' here. Bound events: " //$NON-NLS-1$ //$NON-NLS-2$
+                + (bound.isEmpty() ? "none" : Pagination.boundedListing(bound, MAX_LISTED_EVENTS)) //$NON-NLS-1$
+                + ". create_metadata on this address binds one."; //$NON-NLS-1$
+        }
+        return rendered;
+    }
+
+    private static String notInForm(String formPath, String name)
+    {
+        return "no such member '" + name + "' in " + MetadataTypeUtils.toCanonicalEnglishFqn(formPath); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Runs {@code read} on a form's editable content inside a BM read; {@code null} when it has none. */
+    private static String readForm(MetadataScope scope, IBmModel bmModel, String formPath, String task,
+        Function<EObject, String> read)
+    {
+        MdObject mdForm = bmModel == null ? null : FormStructureReader.resolveMdForm(scope, formPath);
         if (!(mdForm instanceof IBmObject))
         {
             return null;
         }
         final long mdFormBmId = ((IBmObject)mdForm).bmGetId();
-        final String normalized = MetadataTypeUtils.normalizeFqn(formPath);
-        return BmTransactions.read(bmModel, "GetMetadataDetailsForm", (tx, monitor) -> //$NON-NLS-1$
+        return BmTransactions.read(bmModel, task, (tx, monitor) ->
         {
             EObject txMdForm = tx.getObjectById(mdFormBmId);
-            if (txMdForm == null)
-            {
-                return null;
-            }
-            EObject formModel = FormElementWriter.getEditableForm(txMdForm);
-            if (formModel == null)
-            {
-                return null;
-            }
-            return FormStructureReader.render(normalized, formModel, language);
+            EObject formModel = txMdForm == null ? null : FormElementWriter.getEditableForm(txMdForm);
+            return formModel == null ? null : read.apply(formModel);
         });
     }
 
@@ -141,37 +207,12 @@ public final class FormDetails
     static String renderFormMemberAssignable(MetadataScope scope, IBmModel bmModel,
         String normFqn, FormElementWriter.FormMemberRef ref, String[] kindAdviceOut)
     {
-        if (bmModel == null)
+        return readForm(scope, bmModel, ref.formPath, "GetMetadataDetailsFormMember", formModel -> //$NON-NLS-1$
         {
-            return null;
-        }
-        MdObject mdForm = FormStructureReader.resolveMdForm(scope, ref.formPath);
-        if (!(mdForm instanceof IBmObject))
-        {
-            return null;
-        }
-        final long mdFormBmId = ((IBmObject)mdForm).bmGetId();
-        return BmTransactions.read(bmModel, "GetMetadataDetailsFormMember", (tx, monitor) -> //$NON-NLS-1$
-        {
-            EObject txMdForm = tx.getObjectById(mdFormBmId);
-            if (txMdForm == null)
-            {
-                return null;
-            }
-            EObject formModel = FormElementWriter.getEditableForm(txMdForm);
-            if (formModel == null)
-            {
-                return null;
-            }
             EObject member = FormMemberLookup.resolveFormMember(formModel, ref);
             if (member == null)
             {
-                // A handler FQN has no element kind segment at its leaf (the leaf is the EVENT), and
-                // this view never renders handlers anyway - only a MEMBER address gets kind advice.
-                if (!FormKindTokens.isHandlerToken(ref.kindToken))
-                {
-                    kindAdviceOut[0] = FormAddressAdvice.kindMismatchAdvice(formModel, ref, normFqn);
-                }
+                kindAdviceOut[0] = FormAddressAdvice.kindMismatchAdvice(formModel, ref, normFqn);
                 return null;
             }
             return AssignableProperties.formatAssignable(normFqn, member);

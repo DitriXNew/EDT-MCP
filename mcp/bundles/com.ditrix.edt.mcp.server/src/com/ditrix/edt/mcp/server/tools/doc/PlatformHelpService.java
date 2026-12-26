@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.doc;
 
+import java.io.FileNotFoundException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
@@ -18,6 +19,7 @@ import com._1c.g5.v8.dt.platform.doc.PlatformDocProvider;
 import com._1c.g5.v8.dt.platform.doc.PlatformDocTreeNode;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.tools.doc.PlatformHelpTree.MemberKind;
 import com.google.inject.Injector;
 
 /**
@@ -25,7 +27,7 @@ import com.google.inject.Injector;
  * members. Issue #299.
  *
  * <p>Why this exists: the {@code mcore} model a platform type is built from carries names,
- * parameter lists and flags, but NOT the prose - and not even the return value of every method
+ * parameter lists and flags, but NOT the prose, the keys of a filter structure included - and not even the return value of every method
  * ({@code Chart.GetValue} is documented as returning "the chart value at the given point and
  * series", which the model renders as a bare type). Everything this class adds - what a method
  * returns, and the DESCRIPTION of a type, method or property - exists only in the syntax helper.
@@ -40,17 +42,11 @@ import com.google.inject.Injector;
  * export ({@code com._1c.g5.v8.dt.bsl.ui.internal}). So the injector is reached REFLECTIVELY and
  * everything after that is normal typed code. Every failure - a renamed activator, a missing
  * binding, a headless workbench with no UI plugin started - is swallowed and simply yields "no
- * documentation": the caller then renders exactly what it rendered before. This must never turn a
- * working doc lookup into an error.
+ * documentation": the caller then renders the model alone and says that the help could not be read
+ * ({@link #readFailed()}). This must never turn a working doc lookup into an error.
  */
 public final class PlatformHelpService
 {
-    /** The page section holding a type's / member's prose. Mirrors {@code PlatformDocPage.DESCRIPTION}. */
-    private static final String DESCRIPTION_SECTION = "description"; //$NON-NLS-1$
-
-    /** The page section holding what a method returns. Mirrors {@code PlatformDocPage.RETURN}. */
-    private static final String RETURN_SECTION = "return"; //$NON-NLS-1$
-
     /** The BSL language id whose Guice injector binds the platform doc provider. */
     private static final String BSL_LANGUAGE_ID = "com._1c.g5.v8.dt.bsl.Bsl"; //$NON-NLS-1$
 
@@ -67,7 +63,12 @@ public final class PlatformHelpService
     private static boolean providerResolved;
 
     /** Cache of node path to the parsed page, for the same reason: one page, one parse. */
-    private final Map<String, PlatformDocPage> pages = new HashMap<>();
+    private final Map<String, PlatformHelpPage> pages = new HashMap<>();
+
+    /** The tree could not be read, so nothing else can be looked up. */
+    private boolean treeFailed;
+
+    private boolean readFailed;
 
     final Version version;
 
@@ -130,69 +131,39 @@ public final class PlatformHelpService
      */
     public boolean documents(String typeName)
     {
-        return !off && tree.findTypeNode(typeName) != null;
+        return nodeOf(typeName, null, null, null, 0) != null;
     }
 
     /**
      * The documentation of a TYPE itself.
      *
      * @param typeName the English or Russian type name
-     * @return the type's description, or {@code null} when the helper has none
+     * @return the type's description as Markdown, or {@code null} when the helper has none
      */
     public String typeDescription(String typeName)
     {
-        return read(typeName, null, DESCRIPTION_SECTION);
+        return pageOf(nodeOf(typeName, null, null, null, 0)).description();
     }
 
     /**
-     * The documentation of one MEMBER of a type - a method, property or event.
+     * The page of one member of a type, or of a global function, which the help files as a method of "Global
+     * context". See {@link PlatformHelpTree#findMemberNode} for the matching.
      *
-     * @param typeName the owning type's name
-     * @param memberName the member's English or Russian name
-     * @return the member's description, or {@code null} when the helper has none
+     * @return the page; {@link PlatformHelpPage#NONE} when the help has none or it cannot be read
      */
-    public String memberDescription(String typeName, String memberName)
+    PlatformHelpPage memberPage(String typeName, MemberKind kind, String name, String nameRu, int code)
     {
-        return read(typeName, memberName, DESCRIPTION_SECTION);
+        return pageOf(nodeOf(typeName, kind, name, nameRu, code));
+    }
+
+    /** @return whether a text may be missing because the help could not be read, not because it has none */
+    boolean readFailed()
+    {
+        return readFailed;
     }
 
     /**
-     * What a METHOD returns, as the syntax helper states it - the wording the {@code mcore} model
-     * does not carry, and for some methods the only place a return is recorded at all. {@code null}
-     * for a method the documentation describes as a procedure.
-     *
-     * @param typeName the owning type's name
-     * @param methodName the method's English or Russian name
-     * @return the documented return value, or {@code null} when the helper has none
-     */
-    public String methodReturnValue(String typeName, String methodName)
-    {
-        return read(typeName, methodName, RETURN_SECTION);
-    }
-
-    /**
-     * Reads parameter prose only when its documented name matches the model parameter at that
-     * position. A mismatched signature must not attach another parameter's description.
-     *
-     * @param typeName the owning type, including "Global context" for builtins
-     * @param methodName the method's English name
-     * @param overloadIndex zero-based syntax variant, or -1 for a single signature
-     * @param parameterIndex zero-based parameter position
-     * @param parameterName the model parameter name in the documentation language
-     * @return plain parameter prose, or null for absent/mismatched documentation
-     */
-    public String methodParameterDescription(String typeName, String methodName, int overloadIndex,
-        int parameterIndex, String parameterName)
-    {
-        String prefix = overloadIndex < 0 ? "" : "sv-" + overloadIndex + "-"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String key = prefix + "parameter-" + parameterIndex; //$NON-NLS-1$
-        String documentedName = read(typeName, methodName, key);
-        return parameterName != null && parameterName.equalsIgnoreCase(documentedName)
-            ? read(typeName, methodName, key + "-description") : null; //$NON-NLS-1$
-    }
-
-    /**
-     * The single entry point every lookup goes through, and the single place a failure is absorbed.
+     * The single entry point every lookup goes through, and with {@link #pageOf} the only place a failure is absorbed.
      * <p>
      * It catches {@link LinkageError} as well as {@link Exception}: the {@code platform.doc} package
      * is an OPTIONAL import, so on an EDT that does not ship it the first touch of a helper type
@@ -200,71 +171,79 @@ public final class PlatformHelpService
      * {@code catch (Exception)} and fail the whole documentation request instead of quietly
      * degrading to the model-only view.
      *
-     * @param typeName the owning type
-     * @param memberName the member, or {@code null} to read the TYPE's own page
-     * @param section the page section to read
-     * @return the section text, or {@code null} when there is none
+     * @param kind the kind of the member, or {@code null} for the TYPE's own page
+     * @return the node, or {@code null} when there is none
      */
-    private String read(String typeName, String memberName, String section)
+    private PlatformDocTreeNode nodeOf(String typeName, MemberKind kind, String name, String nameRu, int code)
     {
-        if (off)
+        if (off || treeFailed)
         {
             return null;
         }
         try
         {
-            PlatformDocTreeNode node =
-                memberName == null ? tree.findTypeNode(typeName) : tree.findMemberNode(typeName, memberName);
-            return valueOf(node, section);
+            return kind == null ? tree.findTypeNode(typeName) : tree.findMemberNode(typeName, kind, name, nameRu, code);
         }
         catch (Exception | LinkageError e) // NOSONAR optional enrichment: never fail the caller's lookup
         {
-            Log.info("Platform help lookup failed (" + e.getClass().getSimpleName() //$NON-NLS-1$
-                + "): documentation falls back to the model-only view"); //$NON-NLS-1$
+            treeFailed = true;
+            failed(e);
             return null;
         }
     }
 
-    /**
-     * Loads the page a doc node points at and reads one of its sections.
-     *
-     * @return the section text, or {@code null} when the node/page/section is absent
-     */
-    private String valueOf(PlatformDocTreeNode node, String section)
+    /** Loads the page a doc node points at, once. */
+    private PlatformHelpPage pageOf(PlatformDocTreeNode node)
     {
-        if (off)
+        if (node == null)
         {
-            return null;
+            return PlatformHelpPage.NONE;
         }
-        PlatformDocProvider docProvider = docProvider();
-        if (node == null || docProvider == null)
+        String path = node.getPath();
+        PlatformHelpPage page = pages.get(path);
+        if (page == null)
         {
-            return null;
+            page = load(path);
+            pages.put(path, page);
         }
+        return page;
+    }
+
+    private PlatformHelpPage load(String path)
+    {
         try
         {
-            String path = node.getPath();
-            PlatformDocPage page;
-            if (pages.containsKey(path))
-            {
-                page = pages.get(path);
-            }
-            else
-            {
-                page = docProvider.loadPage(path, version, language);
-                pages.put(path, page);
-            }
-            if (page == null)
-            {
-                return null;
-            }
-            return toPlainText(page.getValue(section));
+            PlatformDocPage page = docProvider().loadPage(path, version, language);
+            return page == null ? PlatformHelpPage.NONE : new PlatformHelpPage(page::getValue, id -> optional(page, id));
         }
-        catch (Exception e) // NOSONAR the syntax helper is an optional enrichment: never fail the lookup
+        catch (FileNotFoundException e)
         {
-            Log.info("Platform help page could not be read: " + e); //$NON-NLS-1$
-            return null;
+            // The tree lists a few pages that are not written in every language: an absent text, not a failed read.
+            return PlatformHelpPage.NONE;
         }
+        catch (Exception | LinkageError e) // NOSONAR the syntax helper is an optional enrichment: never fail the lookup
+        {
+            failed(e);
+            return PlatformHelpPage.NONE;
+        }
+    }
+
+    private static Boolean optional(PlatformDocPage page, String id)
+    {
+        try
+        {
+            return page.isOptional(id);
+        }
+        catch (LinkageError e) // NOSONAR EDT 2026.1 does not tell it
+        {
+            return null; // NOSONAR unknown is neither yes nor no
+        }
+    }
+
+    private void failed(Throwable e)
+    {
+        readFailed = true;
+        Log.info("Platform help could not be read: " + e); //$NON-NLS-1$
     }
 
     /**

@@ -130,13 +130,14 @@ final class PlatformBuiltinLookup
     /**
      * Iterates the provider's descriptions looking for a global method named {@code functionName}
      * (case-insensitive, by last segment), feeding the names it sees into {@code index} for the
-     * not-found banner.
+     * not-found banner. The model may keep a deprecated twin of a function, without its parameters; the current one
+     * wins.
      *
      * @param resourceSet resource set used to resolve a matched proxy (may be {@code null})
      * @param index collects the names seen, for the not-found banner
      * @return the resolved (non-proxy) {@link Method}, or {@code null} when not found
      */
-    private static Method findBuiltinMethod(IEObjectProvider methodProvider, String functionName,
+    static Method findBuiltinMethod(IEObjectProvider methodProvider, String functionName,
                                      ResourceSet resourceSet, PlatformNameIndex index)
     {
         Iterable<IEObjectDescription> descriptions = methodProvider.getEObjectDescriptions(null);
@@ -144,6 +145,7 @@ final class PlatformBuiltinLookup
         {
             return null;
         }
+        Method deprecated = null;
         for (IEObjectDescription desc : descriptions)
         {
             String methodName = desc.getName().getLastSegment();
@@ -156,16 +158,17 @@ final class PlatformBuiltinLookup
             if (methodName.equalsIgnoreCase(functionName))
             {
                 Method resolvedMethod = resolveDescriptionAsMethod(desc, resourceSet);
-                if (resolvedMethod != null)
+                if (resolvedMethod != null && resolvedMethod.getDeprecatedSince() == null)
                 {
                     return resolvedMethod;
                 }
+                deprecated = deprecated == null ? resolvedMethod : deprecated;
                 // Matched and resolved nothing: never offer the caller its own query back.
                 continue;
             }
             index.accept(methodName);
         }
-        return null;
+        return deprecated;
     }
 
     /**

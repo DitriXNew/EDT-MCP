@@ -20,7 +20,6 @@ import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
-import com.ditrix.edt.mcp.server.utils.FormKindTokens;
 import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormStructureReader;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
@@ -93,9 +92,7 @@ final class MetadataDetailsView
         }
 
         // A FQN that addresses a FORM ITSELF (Type.Object.Form.FormName or CommonForm.FormName)
-        // renders the form's STRUCTURE (items / attributes / commands) via the cross-model hop
-        // (FormStructureReader). Form MEMBERS use their own create/modify/delete FQNs; this branch
-        // is for the whole form.
+        // renders the form's STRUCTURE; its members and handlers render from their own FQNs below.
         String formPath = FormMemberAddress.parseFormPath(MetadataTypeUtils.normalizeFqn(fqn));
         if (formPath != null)
         {
@@ -137,18 +134,41 @@ final class MetadataDetailsView
     private static void appendForm(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
         String formPath)
     {
-        String formStructure = FormDetails.renderFormStructure(ctx.scope, ctx.bmModel, formPath, ctx.effectiveLanguage);
+        String formStructure = FormDetails.renderFormStructure(ctx, formPath);
         if (formStructure == null)
         {
-            // A form that is not there (never created, or deleted) says so; only a form that exists
-            // without a content model gets the content-model reason (#1149).
-            boolean absent = ctx.scope != null && FormStructureReader.resolveMdForm(ctx.scope, formPath) == null;
-            failures.add(new String[] { fqn, absent ? FormDetails.formRootNotFoundReason(formPath)
-                : "the form has no editable content model (it may " //$NON-NLS-1$
-                    + "be empty, an ordinary/legacy form, or not yet built)" }); //$NON-NLS-1$
+            failures.add(new String[] { fqn, unreadableFormReason(ctx, formPath) });
             return;
         }
         sb.append(formStructure);
+        sb.append(SECTION_SEPARATOR);
+    }
+
+    /**
+     * A form that is not there (never created, or deleted) says so; only a form that exists without a
+     * content model gets the content-model reason (#1149).
+     */
+    private static String unreadableFormReason(RenderContext ctx, String formPath)
+    {
+        boolean absent = ctx.scope != null && FormStructureReader.resolveMdForm(ctx.scope, formPath) == null;
+        return absent ? FormDetails.formRootNotFoundReason(formPath)
+            : "the form has no editable content model (it may " //$NON-NLS-1$
+                + "be empty, an ordinary/legacy form, or not yet built)"; //$NON-NLS-1$
+    }
+
+    /** Renders a form member or a handler; its miss is a failure row, never the owning object's details (#343). */
+    private static void appendFormMember(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
+        String normFqn, FormElementWriter.FormMemberRef ref)
+    {
+        String[] refusal = new String[1];
+        String rendered = FormDetails.renderFormMember(ctx, normFqn, ref, refusal);
+        if (rendered == null)
+        {
+            failures.add(new String[] { fqn,
+                refusal[0] != null ? refusal[0] : unreadableFormReason(ctx, ref.formPath) });
+            return;
+        }
+        sb.append(rendered);
         sb.append(SECTION_SEPARATOR);
     }
 
@@ -168,27 +188,12 @@ final class MetadataDetailsView
             return;
         }
 
-        // A FORM MEMBER FQN must not fall through to resolveObject either: like the predefined-item
-        // branch above, resolveObject reads only the first two segments, so it would silently render
-        // the OWNING object's details for an address the caller meant as a member - and would do so
-        // whatever the kind segment said, which is the very thing issue #343 is about. The member view
-        // lives behind assignable=true, so say that instead of answering about something else.
-        FormElementWriter.FormMemberRef defaultMemberRef =
-            FormMemberAddress.parse(MetadataTypeUtils.normalizeFqn(fqn));
-        if (defaultMemberRef != null)
+        // A FORM MEMBER FQN must not fall through to resolveObject either: that reads only the first two
+        // segments, so it would render the OWNING object for the member's address (issue #343).
+        FormElementWriter.FormMemberRef memberRef = FormMemberAddress.parse(normFqnForPredefined);
+        if (memberRef != null)
         {
-            // A HANDLER address is not renderable by either view (the assignable view never renders
-            // handlers), so it must not be told to retry there - the form's structure is what lists
-            // handlers.
-            boolean handlerRef = FormKindTokens.isHandlerToken(defaultMemberRef.kindToken);
-            failures.add(new String[] { fqn, "this addresses a form " //$NON-NLS-1$
-                + (handlerRef ? "event HANDLER, which this tool renders as part of the form's " //$NON-NLS-1$
-                    + "structure - read the form's own FQN ('" + defaultMemberRef.formPath + "')" //$NON-NLS-1$ //$NON-NLS-2$
-                    : "MEMBER, whose properties render with assignable=true (which also names the " //$NON-NLS-1$
-                        + "kind when the FQN's kind segment is wrong); the whole form's structure " //$NON-NLS-1$
-                        + "renders from the form's own FQN ('" + defaultMemberRef.formPath + "')") //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Rendering the owning object's details instead would answer about something " //$NON-NLS-1$
-                + "else." }); //$NON-NLS-1$
+            appendFormMember(fqn, sb, failures, ctx, normFqnForPredefined, memberRef);
             return;
         }
         appendResolvedObject(fqn, sb, failures, ctx, content);

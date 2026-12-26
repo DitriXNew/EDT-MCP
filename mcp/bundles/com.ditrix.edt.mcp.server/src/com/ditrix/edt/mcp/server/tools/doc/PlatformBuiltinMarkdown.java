@@ -6,13 +6,15 @@
 
 package com.ditrix.edt.mcp.server.tools.doc;
 
+import java.util.List;
+
 import org.eclipse.emf.common.util.EList;
 
 import com._1c.g5.v8.dt.mcore.Method;
 import com._1c.g5.v8.dt.mcore.ParamSet;
 import com._1c.g5.v8.dt.mcore.Parameter;
 import com._1c.g5.v8.dt.mcore.TypeItem;
-import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.tools.doc.PlatformHelpTree.MemberKind;
 
 /** Renders a global method and its documented overloads. */
 final class PlatformBuiltinMarkdown
@@ -32,30 +34,33 @@ final class PlatformBuiltinMarkdown
         StringBuilder sb = new StringBuilder();
 
         appendBuiltinMethodHeader(sb, method, useRussian);
-        PlatformMemberMarkdown.appendDescription(sb, help.memberDescription(GLOBAL_CONTEXT_HELP_NAME, method.getName()));
+        PlatformHelpPage page = help.memberPage(GLOBAL_CONTEXT_HELP_NAME, MemberKind.METHOD, method.getName(),
+            method.getNameRu(), method.getCode());
+        PlatformMemberMarkdown.appendDescription(sb, page.description());
 
         // Parameter sets (overloads)
         EList<ParamSet> paramSets = method.getParamSet();
-        appendBuiltinParamSets(sb, paramSets, useRussian, help, method.getName());
+        appendBuiltinParamSets(sb, paramSets, useRussian, page);
 
         // Use the same syntax-helper page as the method and parameter descriptions.
         EList<TypeItem> retValTypes = method.getRetValType();
-        String documentedReturn = help.methodReturnValue(GLOBAL_CONTEXT_HELP_NAME, method.getName());
+        String documentedReturn = page.returnValue();
         if (retValTypes != null && !retValTypes.isEmpty())
         {
             sb.append("## Return Type\n\n"); //$NON-NLS-1$
             sb.append("**Returns:** ").append(PlatformParameters.joinTypeNames(retValTypes, useRussian)); //$NON-NLS-1$
             if (documentedReturn != null)
             {
-                sb.append(" - ").append(MarkdownUtils.escapeMarkdown(documentedReturn)); //$NON-NLS-1$
+                sb.append(" - ").append(documentedReturn); //$NON-NLS-1$
             }
             sb.append("\n\n"); //$NON-NLS-1$
         }
         else if (documentedReturn != null)
         {
             sb.append("## Return Type\n\n**Returns (from the platform documentation):** ") //$NON-NLS-1$
-                .append(MarkdownUtils.escapeMarkdown(documentedReturn)).append("\n\n"); //$NON-NLS-1$
+                .append(documentedReturn).append("\n\n"); //$NON-NLS-1$
         }
+        PlatformMemberMarkdown.appendReadFailure(sb, help);
 
         return sb.toString();
     }
@@ -95,48 +100,25 @@ final class PlatformBuiltinMarkdown
      * note when the method has none.
      */
     private static void appendBuiltinParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian,
-        PlatformHelpService help, String methodName)
+        PlatformHelpPage page)
     {
-        if (paramSets != null && !paramSets.isEmpty())
+        List<List<Parameter>> signatures = PlatformParameters.signatures(paramSets);
+        if (!signatures.isEmpty())
         {
             sb.append("## Parameters\n\n"); //$NON-NLS-1$
-            for (int i = 0; i < paramSets.size(); i++)
+            for (int i = 0; i < signatures.size(); i++)
             {
-                ParamSet ps = paramSets.get(i);
-                if (paramSets.size() > 1)
+                if (signatures.size() > 1)
                 {
                     sb.append("### Overload ").append(i + 1).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
-                appendBuiltinParamSet(sb, ps, useRussian, help, methodName, paramSets.size() > 1 ? i : -1);
+                PlatformParameters.appendParameters(sb, signatures, i, useRussian, page, null);
                 sb.append("\n"); //$NON-NLS-1$
             }
         }
         else
         {
             sb.append("## Parameters\n\n*No parameters*\n\n"); //$NON-NLS-1$
-        }
-    }
-
-    /** Appends one builtin signature, keeping each parameter's optional help prose beside it. */
-    private static void appendBuiltinParamSet(StringBuilder sb, ParamSet paramSet, boolean useRussian,
-        PlatformHelpService help, String methodName, int overloadIndex)
-    {
-        EList<Parameter> parameters = paramSet.getParams();
-        if (parameters == null)
-        {
-            return;
-        }
-        for (int i = 0; i < parameters.size(); i++)
-        {
-            Parameter parameter = parameters.get(i);
-            PlatformParameters.appendParameterDocumentation(sb, parameter, useRussian);
-            String parameterName = useRussian ? parameter.getNameRu() : parameter.getName();
-            String description = help.methodParameterDescription(GLOBAL_CONTEXT_HELP_NAME, methodName,
-                overloadIndex, i, parameterName);
-            if (description != null)
-            {
-                sb.append("  ").append(MarkdownUtils.escapeMarkdown(description)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
         }
     }
 }

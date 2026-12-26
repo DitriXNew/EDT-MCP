@@ -47,6 +47,17 @@ final class PlatformMemberFilter
         return false;
     }
 
+    /** Whether the query is this member's whole name rather than a part of it. */
+    boolean names(String en, String ru)
+    {
+        return active() && (folded.equals(fold(en)) || folded.equals(fold(ru)));
+    }
+
+    private static String fold(String name)
+    {
+        return name == null ? null : name.toLowerCase(Locale.ROOT);
+    }
+
     private boolean contains(String name)
     {
         return name != null && name.toLowerCase(Locale.ROOT).contains(folded);

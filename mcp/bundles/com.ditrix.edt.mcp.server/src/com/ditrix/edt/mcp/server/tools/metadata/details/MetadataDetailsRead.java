@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedPropertyStates;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com.ditrix.edt.mcp.server.utils.FormStructurePages;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -38,15 +39,16 @@ public final class MetadataDetailsRead
     static final String NAME = "get_metadata_details"; //$NON-NLS-1$
 
     /**
-     * How the details render: full or assignable view, the synonym language, the Role matrix offset and the XDTO
-     * window.
+     * How the details render: full or assignable view, the synonym language, the Role matrix offset and the
+     * window of a form's elements or of XDTO contents.
      *
      * @param full whether to render the full view
      * @param assignable whether to render the assignable view
      * @param language the requested synonym language, or {@code null}
      * @param roleObjectOffset the 0-based object offset of a Role's rights matrix
-     * @param limit the XDTO page size
-     * @param offset the XDTO page offset
+     * @param limit the page size, or 0 for the default: as many form elements as fit, {@link Pagination#DEFAULT_LIMIT}
+     *            XDTO rows
+     * @param offset the page offset
      */
     public record ReadOptions(boolean full, boolean assignable, String language, int roleObjectOffset, int limit,
         int offset)
@@ -83,28 +85,41 @@ public final class MetadataDetailsRead
                         : ControlledMetadataProperties.differences(ctx.project, object, version));
             });
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append("# Metadata Details: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        List<String[]> failures = new ArrayList<>();
-        String xdtoReadAddress = null;
+        return readAll(projectName, objectFqns, ctx);
+    }
 
-        // Process each FQN
+    /** Renders every address of the call into one answer under the size cap. */
+    static String readAll(String projectName, List<String> objectFqns, RenderContext ctx)
+    {
+        String head = "# Metadata Details: " + projectName + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        // What a form has when it is asked for alone: its pages are split by it in every call.
+        int alone = OutputSizeGuard.MAX_CONTENT_CHARS - head.length() - MetadataDetailsView.SECTION_SEPARATOR.length();
+        List<String[]> failures = new ArrayList<>();
+        List<DetailsAnswer.Part> parts = new ArrayList<>();
         for (String fqn : objectFqns)
         {
-            String address = processFqnWithReadAddress(fqn, sb, failures, ctx);
-            if (xdtoReadAddress == null) { xdtoReadAddress = address; }
+            parts.add(readPart(fqn, failures, ctx.withFormRoom(alone, alone)));
         }
+        return DetailsAnswer.join(head, parts, failures,
+            (fqn, room) -> readPart(fqn, new ArrayList<>(), ctx.withFormRoom(alone,
+                room - MetadataDetailsView.SECTION_SEPARATOR.length())));
+    }
 
-        if (!failures.isEmpty())
-        {
-            sb.append(MetadataResolution.formatFailures(failures));
-        }
-
-        return capDetailsResult(sb.toString(), xdtoReadAddress);
+    private static DetailsAnswer.Part readPart(String fqn, List<String[]> failures, RenderContext ctx)
+    {
+        StringBuilder sb = new StringBuilder();
+        String readAddress = processFqnWithReadAddress(fqn, sb, failures, ctx);
+        return new DetailsAnswer.Part(fqn, sb.toString(), readAddress,
+            !ctx.assignable && DetailsAnswer.isPagedAddress(fqn));
     }
 
     /** The generic guard's fqn/modulePath advice does not match this tool's batch-address contract. */
     public static String capDetailsResult(String text, String xdtoReadAddress)
+    {
+        return OutputSizeGuard.cap(text, OutputSizeGuard.MAX_CONTENT_CHARS, narrowingAdvice(xdtoReadAddress));
+    }
+
+    static String narrowingAdvice(String xdtoReadAddress)
     {
         String advice = "request fewer addresses in 'objectFqns'; for XDTO, lower 'limit' and retry " //$NON-NLS-1$
             + "the same 'offset' before advancing. Read a type's properties or enumerations separately"; //$NON-NLS-1$
@@ -117,7 +132,7 @@ public final class MetadataDetailsRead
         {
             advice += "."; //$NON-NLS-1$
         }
-        return OutputSizeGuard.cap(text, OutputSizeGuard.MAX_CONTENT_CHARS, advice);
+        return advice;
     }
 
     private static record ReadSetup(RenderContext context, String error) { }
@@ -195,20 +210,24 @@ public final class MetadataDetailsRead
         /** 0-based object offset for a Role FQN's paginated rights matrix (ignored in {@code full} mode). */
         final int roleObjectOffset;
 
-        final int xdtoLimit;
-        final int xdtoOffset;
+        /** The page size of a form's elements or of XDTO contents; 0 for the default. */
+        final int limit;
+        final int offset;
+        /** The characters a form's document has alone in an answer, and in this one. */
+        private int formPageChars = OutputSizeGuard.MAX_CONTENT_CHARS;
+        private int formRoom = OutputSizeGuard.MAX_CONTENT_CHARS;
 
         public RenderContext(IProject project, MetadataScope scope, IBmModel bmModel, // NOSONAR established render contract
             String effectiveLanguage, boolean full, boolean assignable, boolean isExtensionProject,
             int roleObjectOffset)
         {
             this(project, scope, bmModel, effectiveLanguage, full, assignable, isExtensionProject,
-                roleObjectOffset, Pagination.DEFAULT_LIMIT, 0);
+                roleObjectOffset, 0, 0);
         }
 
         public RenderContext(IProject project, MetadataScope scope, IBmModel bmModel, // NOSONAR established render contract
             String effectiveLanguage, boolean full, boolean assignable, boolean isExtensionProject,
-            int roleObjectOffset, int xdtoLimit, int xdtoOffset)
+            int roleObjectOffset, int limit, int offset)
         {
             this.project = project;
             this.scope = scope;
@@ -218,8 +237,24 @@ public final class MetadataDetailsRead
             this.assignable = assignable;
             this.isExtensionProject = isExtensionProject;
             this.roleObjectOffset = roleObjectOffset;
-            this.xdtoLimit = xdtoLimit;
-            this.xdtoOffset = xdtoOffset;
+            this.limit = limit;
+            this.offset = offset;
+        }
+
+        /** The same request with the characters a form may take. */
+        RenderContext withFormRoom(int pageChars, int room)
+        {
+            RenderContext copy = new RenderContext(project, scope, bmModel, effectiveLanguage, full, assignable,
+                isExtensionProject, roleObjectOffset, limit, offset);
+            copy.formPageChars = pageChars;
+            copy.formRoom = room;
+            return copy;
+        }
+
+        FormStructurePages.Page formPage()
+        {
+            return new FormStructurePages.Page(limit == 0 ? 0 : Pagination.clampLimit(limit, Pagination.MAX_LIMIT),
+                Math.max(0, offset), formPageChars, formRoom);
         }
     }
 }

@@ -34,7 +34,8 @@ final class PlatformMemberSections
      * running item limit. Returns the updated running item count.
      */
     static int appendConstructorsSection(StringBuilder sb, Type type, String memberType,
-                                          int limit, int count, boolean useRussian)
+                                          int limit, int count, boolean useRussian,
+                                          PlatformHelpService help, String typeName)
     {
         if (!shouldIncludeMemberType(memberType, MEMBER_CONSTRUCTOR))
         {
@@ -48,10 +49,10 @@ final class PlatformMemberSections
         sb.append("## Constructors\n\n"); //$NON-NLS-1$
         for (int i = 0; i < ctors.size(); i++)
         {
-            Ctor ctor = ctors.get(i);
             if (count >= limit)
                 break;
-            PlatformMemberMarkdown.appendCtorDocumentation(sb, ctor, i + 1, useRussian);
+            PlatformMemberMarkdown.appendCtorDocumentation(sb, ctors, i, useRussian, help, typeName,
+                MEMBER_CONSTRUCTOR.equalsIgnoreCase(memberType));
             count++;
         }
         sb.append("\n"); //$NON-NLS-1$
@@ -86,7 +87,8 @@ final class PlatformMemberSections
                 {
                     sb.append("## Methods\n\n"); //$NON-NLS-1$
                 }
-                PlatformMemberMarkdown.appendMethodDocumentation(sb, method, useRussian, help, typeName);
+                PlatformMemberMarkdown.appendMethodDocumentation(sb, method, useRussian, help, typeName,
+                    filter.names(method.getName(), method.getNameRu()));
                 count++;
             }
         }
@@ -135,7 +137,8 @@ final class PlatformMemberSections
      * running item limit. Returns the updated running item count.
      */
     static int appendEventsSection(StringBuilder sb, Type type, PlatformMemberFilter filter,
-                                    String memberType, int limit, int count, boolean useRussian)
+                                    String memberType, int limit, int count, boolean useRussian,
+                                    PlatformHelpService help, String typeName)
     {
         if (!shouldIncludeMemberType(memberType, MEMBER_EVENT))
         {
@@ -157,7 +160,8 @@ final class PlatformMemberSections
                 {
                     sb.append("## Events\n\n"); //$NON-NLS-1$
                 }
-                PlatformMemberMarkdown.appendEventDocumentation(sb, event, useRussian);
+                PlatformMemberMarkdown.appendEventDocumentation(sb, event, useRussian, help, typeName,
+                    filter.names(event.getName(), event.getNameRu()));
                 count++;
             }
         }
