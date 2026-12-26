@@ -104,7 +104,7 @@ final class PlatformHelpPage
         List<Parameter> own = signatures.get(index);
         if (signatures.size() == 1 && variants().size() == 1)
         {
-            // Nothing to confuse: a parameter that one side spells differently or lacks does not spoil the others.
+            // Nothing to confuse: one side may spell a parameter or its type wrongly or lack it, the texts are right.
             return describesAnother(own) ? List.of() : variants;
         }
         List<Variant> possible =
@@ -118,10 +118,6 @@ final class PlatformHelpPage
                 rivals.add(signatures.get(other));
             }
         }
-        if (possible.size() <= 1 && rivals.isEmpty())
-        {
-            return possible;
-        }
         // The same names: the types decide, then the order and what is optional. The place of a variant and the
         // page's codes are often wrong.
         List<Variant> typed = possible.stream().filter(variant -> variant.hasTypesOf(own)).toList();
@@ -130,6 +126,11 @@ final class PlatformHelpPage
             return typed;
         }
         List<Variant> equal = typed.stream().filter(variant -> variant.isEqualTo(own)).toList();
+        if (rivals.isEmpty())
+        {
+            // No other signature can claim these variants, so the closest ones need no proof.
+            return !equal.isEmpty() ? equal : !typed.isEmpty() ? typed : possible;
+        }
         // Of signatures equal in everything, one may be undocumented unless there is a variant for each.
         long twins = rivals.stream().filter(rival -> equal.stream().anyMatch(variant -> variant.isEqualTo(rival))).count();
         return equal.size() > twins ? equal : List.of();

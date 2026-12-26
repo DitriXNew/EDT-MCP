@@ -92,6 +92,31 @@ public class PlatformHelpPageTest
         assertTexts(NUMBER, List.of(NUMBER, STRING), (String)null);
     }
 
+    @Test
+    public void theOnlySignatureNeedsNoProof()
+    {
+        optional = null; // an EDT that does not tell what is optional
+        variant(0, "Value", "String", "A text.");
+        variant(1, "Value", "String", "A text.");
+        assertTexts(STRING, List.of(STRING), "A text.");
+        variant(0, "Значение", "Строка", "Текст.");
+        variant(1, "Значение", "Строка", "Текст.");
+        assertTexts(STRING, List.of(STRING), "Текст.");
+
+        variant(1, "Value", "String", "Another text.");
+        assertTexts("the variants differ", STRING, List.of(STRING), (String)null);
+        variant(1, "Value", "Number", "A number.");
+        assertTexts("a variant of another type does not count", STRING, List.of(STRING), "Текст.");
+    }
+
+    @Test
+    public void theOnlyVariantOfTheOnlySignatureMayNameAWrongType()
+    {
+        // The help does so for StandardProcessing of the URLGetProcessing event, whose text is right.
+        variant(0, "Value", "String", "A sign.");
+        assertTexts(NUMBER, List.of(NUMBER), "A sign.");
+    }
+
     /** A documented variant from the name, the type and the text of each parameter. */
     private void variant(int number, String... parameters)
     {
@@ -106,9 +131,14 @@ public class PlatformHelpPageTest
 
     private void assertTexts(ParamSet signature, List<ParamSet> all, String... texts)
     {
+        assertTexts(null, signature, all, texts);
+    }
+
+    private void assertTexts(String message, ParamSet signature, List<ParamSet> all, String... texts)
+    {
         List<List<Parameter>> signatures =
             Stream.of(all.toArray(new ParamSet[0])).<List<Parameter>> map(ParamSet::getParams).toList();
-        assertEquals(Arrays.asList(texts), new PlatformHelpPage(sections::get, id -> optional)
+        assertEquals(message, Arrays.asList(texts), new PlatformHelpPage(sections::get, id -> optional)
             .parameterDescriptions(signatures, all.indexOf(signature)));
     }
 }
