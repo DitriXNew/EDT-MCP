@@ -963,7 +963,7 @@ class Effects(unittest.TestCase):
         from scanner.effects import passes
         data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
         stats = effect("get_mcp_history", "includeStats")
-        self.assertTrue(passes(stats, data({"records": [], "stats": [{"tool": "t"}]}), data({"records": []})))
+        self.assertTrue(passes(stats, data({"records": [], "stats": {"summary": {"totalCalls": 1}, "rows": [{"tool": "t", "calls": 1}]}}), data({"records": []})))
         self.assertFalse(passes(stats, data({"records": [{"tool": "t", "note": "x" * 500}]}), data({"records": []})), "longer, but no summary")
         docs = effect("get_content_assist", "extendedDocumentation")
         plain = data({"proposals": [{"displayString": "Курс(Валюта)"}]})
@@ -972,6 +972,30 @@ class Effects(unittest.TestCase):
         bm = effect("get_bm_activity", "maxFrames")
         self.assertTrue(passes(bm, data({"verdict": "idle", "uiThread": {"topFrames": ["a"]}}), data({"verdict": "idle"})))
         self.assertFalse(passes(bm, data({"verdict": "idle", "uiThread": {"topFrames": ["a", "b", "c"]}}), data({"verdict": "idle", "uiThread": {"topFrames": ["a", "b", "c", "d"]}})), "shorter, but three frames")
+
+    def test_negatives_named_in_review_fail(self) -> None:
+        from scanner.effects import passes
+        top = effect("get_problem_summary", "top")
+        head = "| Check code | Severity | Count | Fix registered | Modules |\n| --- | --- | --- | --- | --- |\n"
+        g = [f"| `c{i}` | MINOR | {9 - i} |  | 1 |\n" for i in range(3)]
+        b = md("**Total:** 24 problems in 3 groups\n\n" + head + "".join(g))
+        self.assertTrue(passes(top, md("**Total:** 24 problems in 3 groups (showing top 2)\n\n" + head + g[0] + g[1] + "| *(1 other groups)* |  | 7 |  |  |\n"), b))
+        self.assertFalse(passes(top, b, b), "three named groups reused unchanged for top=2")
+        ctx = effect("search_in_dcs", "contextLines")
+        full = "**Line 4:**\n```xml\n2: <a>\n3: <b>\n4: ВЫБРАТЬ Т.Ссылка\n5: <c>\n```\n\n"
+        self.assertTrue(passes(ctx, md("**Line 4:**\n```xml\n4: ВЫБРАТЬ Т.Ссылка\n```\n"), md(full)))
+        self.assertFalse(passes(ctx, md(full.rstrip("\n")), md(full)), "the whole context, only shortened outside the block")
+        guide = effect("get_tool_guide", "mode")
+        whole = md("# modify_metadata\n\n## Parameters\n\nlong text " * 20 + "\n## Guide\n\n## Setting the data type\n")
+        sections = "## Sections\n\n| Section | Anchor |\n| --- | --- |\n"
+        self.assertTrue(passes(guide, md("# modify_metadata\n\n" + sections + "| Parameters | #parameters |\n| Guide | #guide |\n| Setting the data type | #setting-the-data-type |\n"), whole))
+        self.assertFalse(passes(guide, md("# modify_metadata\n\n" + sections), whole), "a contents table with no rows")
+        stats = effect("get_mcp_history", "includeStats")
+        data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
+        ok = {"summary": {"totalCalls": 3}, "rows": [{"tool": "a", "calls": 2}, {"tool": "b", "calls": 1}]}
+        self.assertTrue(passes(stats, data({"matched": 9, "stats": ok}), data({"matched": 9})))
+        self.assertFalse(passes(stats, data({"matched": 10, "records": [{"tool": "a"}]}), data({"matched": 9})), "a counter grew, no stats")
+        self.assertFalse(passes(stats, data({"matched": 9, "stats": {"summary": {"totalCalls": 5}, "rows": ok["rows"]}}), data({"matched": 9})), "rows that do not add up")
 
     def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
         e = effect("search_in_code", "limit")

@@ -116,6 +116,24 @@ def png(a: Answer) -> bytes:
     return base64.b64decode(a.image) if a.image else base64.b64decode((a.d.get("selected") or {}).get("pngBase64") or "")
 
 
+def numbered(a: Answer) -> list[str]:
+    """Line numbers shown in the code blocks of a search answer (a match and its context lines)."""
+    return [x.split(":", 1)[0] for x in code(a) if re.match(r"\d+: ", x)]
+
+
+def groups(a: Answer) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Named groups of a grouped summary and its folded remainder, whose code cell reads like *(N other groups)*."""
+    rs = rows(a.t, "Check code")
+    return [r for r in rs if not r["Check code"].startswith("*")], [r for r in rs if r["Check code"].startswith("*")]
+
+
+def stats(a: Answer) -> bool:
+    """A history summary by tool: rows with a tool and calls, adding up to the summary's total."""
+    st = a.d.get("stats") if isinstance(a.d.get("stats"), dict) else {}
+    rs = st.get("rows") or []
+    return bool(rs) and all(r.get("tool") and (r.get("calls") or 0) > 0 for r in rs) and (st.get("summary") or {}).get("totalCalls") == sum(r["calls"] for r in rs)
+
+
 def sev(a: Answer, name: str) -> int:
     return next(int(r["Count"]) for r in rows(a.t, "Severity") if r["Severity"] == name)
 
@@ -246,7 +264,7 @@ EFFECTS = [
     P("search_in_dcs", "caseSensitive", {"query": "справочник.номенклатура", "outputMode": "count"}, True, lambda a, b: n(a) == 0 and n(b) == 1, "no matches in lower case"),
     P("search_in_dcs", "isRegex", {"query": "ВЫБРАТЬ\\s+Т", "outputMode": "count"}, True, lambda a, b: n(a) == 1 and n(b) == 0, "a match of the expression"),
     P("search_in_dcs", "outputMode", {"query": "Номенклатура"}, "files", lambda a, b: SCHEMA in a.text and "```" not in a.text, "a table of files"),
-    P("search_in_dcs", "contextLines", {"query": "Т.Ссылка"}, 0, lambda a, b: "Т.Ссылка" in a.text and less(a, b), "the matching line without its neighbours"),
+    P("search_in_dcs", "contextLines", {"query": "Т.Ссылка"}, 0, lambda a, b: "Т.Ссылка" in a.text and len(numbered(a)) == 1 < len(numbered(b)) and set(numbered(a)) < set(numbered(b)), "the matching line without its neighbours"),
     P("search_in_dcs", "limit", {"query": "name", "outputMode": "lines"}, 1, lambda a, b: len(code(a)) == 1 < len(code(b)) and not Counter(code(a)) - Counter(code(b)) and n(a) == n(b) == len(code(b)), "one of the lines and the total number"),
     P("search_in_dcs", "offset", {"query": "name", "outputMode": "files"}, 1, lambda a, b: SCHEMA not in a.text and SCHEMA in b.text and n(a) == n(b) > 0, "nothing after the last file, the total number kept"),
     P("search_in_dcs", "objects", {"query": "Номенклатура", "outputMode": "count"}, ["Missing"], lambda a, b: n(a) == 0 and n(b) == 1, "no files"),
@@ -316,7 +334,7 @@ EFFECTS = [
     P("get_project_errors", "offset", {"limit": 4}, 2, lambda a, b: rows(a.t, "Check code")[:2] == rows(b.t, "Check code")[2:4] != [] and n(a) == n(b), "the third and fourth rows"),
     P("get_project_errors", "responseFormat", {"limit": 5}, "detailed", lambda a, b: "Has docs" in a.text and "Has docs" not in b.text, "the Has docs column"),
     P("get_problem_summary", "groupBy", {}, "check", lambda a, b: "common-module-type" in a.text and "common-module-type" not in b.text, "counts by check"),
-    P("get_problem_summary", "top", {"groupBy": "check"}, 2, lambda a, b: "top 2" in a.text or len(rows(a.text, "Check code")) <= 3, "two groups"),
+    P("get_problem_summary", "top", {"groupBy": "check"}, 2, lambda a, b: len(groups(a)[0]) == 2 and within(groups(a)[0], groups(b)[0]) and len(groups(a)[1]) == 1 and int(groups(a)[1][0]["Count"]) == n(a) - sum(int(r["Count"]) for r in groups(a)[0]), "two groups and the rest folded into one row"),
     P("get_problem_summary", "severity", {}, "ERRORS", lambda a, b: severities(a) == sev(a, "ERRORS") == sev(b, "ERRORS") > 0, "counts of errors only"),
     P("get_problem_summary", "checkId", {}, "undefined-function", lambda a, b: severities(a) == 1 < severities(b), "one issue"),
     P("get_problem_summary", "modules", {}, [{"fqn": TRICKY}], lambda a, b: 0 < severities(a) < severities(b), "counts for the module"),
@@ -341,7 +359,7 @@ EFFECTS = [
     P("get_platform_documentation", "responseFormat", {"typeName": "Array"}, "detailed", lambda a, b: "Parameters" in a.text and "Parameters" not in b.text, "method parameters"),
     P("get_platform_documentation", "projectName", {"typeName": "Array"}, DEMO, lambda a, b: "Array" in a.text, "documentation for the project version"),
     P("get_tool_guide", "toolName", {}, "find_references", lambda a, b: "find_references" in a.text, "the guide of the tool"),
-    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b), "the list of sections"),
+    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b) and len(rows(a.t, "Anchor")) >= 3 and {r["Section"] for r in rows(a.t, "Anchor")} <= set(re.findall(r"^#+ (.+?) *$", b.text, re.M)), "the list of the guide's sections"),
     P("get_tool_guide", "section", {"toolName": "list_modules"}, "Examples", lambda a, b: re.findall(r"^## (.+?) *$", a.text, re.M) == ["Examples"] and less(a, b), "one section"),
     P("get_tool_guide", "query", {"toolName": "list_modules"}, "truncation", lambda a, b: "truncation" in a.text.lower() and less(a, b), "places with this word"),
     P("get_mcp_history", "limit", {}, 1, lambda a, b: len(a.d["records"]) == a.d["returned"] == 1 < a.d["matched"], "one record of those matched"),
@@ -351,7 +369,7 @@ EFFECTS = [
     P("get_mcp_history", "sinceMs", {}, 4 * 10 ** 12, lambda a, b: a.d["matched"] == 0, "no records from the future"),
     P("get_mcp_history", "untilMs", {}, 1, lambda a, b: a.d["matched"] == 0, "no records before 1970"),
     P("get_mcp_history", "includeBodies", {"limit": 1}, True, lambda a, b: "requestJson" in a.full() and "requestJson" not in b.full(), "request texts"),
-    P("get_mcp_history", "includeStats", {"limit": 1}, True, lambda a, b: bool(a.d.get("stats")) and not b.d.get("stats"), "a summary by tool"),
+    P("get_mcp_history", "includeStats", {"limit": 1}, True, lambda a, b: bool(stats(a)) and not b.d.get("stats"), "a summary by tool whose rows add up to its total"),
     P("get_bm_activity", "sampleMs", {}, 0, lambda a, b: a.d["sampleMs"] == 0, "without waiting"),
     P("get_bm_activity", "maxFrames", {"sampleMs": 0}, 1, lambda a, b: "verdict" in a.d and all(len(f) <= 1 for f in frames(a.d)), "at most one frame in every stack", "minor"),
     P("edt_dialog", "action", {}, "list", lambda a, b: a.d["dialogs"] == [], "no open dialogs"),
