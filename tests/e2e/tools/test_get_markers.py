@@ -83,6 +83,7 @@ def test_markerkind_bookmark_yields_empty_report():
     assert_ok(r, "get_markers markerKind=bookmark")
     assert_contains(r.text, "**Found:** 0 markers",
                     "empty fixture must report exactly zero bookmark markers")
+    assert_not_contains(r.text, "Could not read bookmarks", "successful bookmark scan")
     assert_contains(r.text, "*No markers found.*",
                     "empty result must render the explicit no-markers notice")
     assert_not_contains(r.text, "| Kind | Type | Priority | Message | Project | fqn | moduleType | Line |",

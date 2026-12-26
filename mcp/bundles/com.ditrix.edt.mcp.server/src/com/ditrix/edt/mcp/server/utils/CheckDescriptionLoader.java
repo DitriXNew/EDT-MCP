@@ -116,6 +116,15 @@ public final class CheckDescriptionLoader
      */
     public static String load(String checkId)
     {
+        Description description = description(checkId);
+        return description == null ? null : description.body();
+    }
+
+    /** Operator overrides keep their own layout and content. */
+    public record Description(String body, boolean shipped) { }
+
+    public static Description description(String checkId)
+    {
         String id = sanitize(checkId);
         if (id == null)
         {
@@ -127,7 +136,7 @@ public final class CheckDescriptionLoader
             String overridden = readOverride(override, id);
             if (overridden != null)
             {
-                return overridden;
+                return new Description(overridden, false);
             }
             // Not returned: an override that cannot be READ must not hide the description the
             // plugin ships. Failing here instead would turn a stray unreadable file into a hole
@@ -143,7 +152,7 @@ public final class CheckDescriptionLoader
             }
             try (InputStream in = url.openStream())
             {
-                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                return new Description(new String(in.readAllBytes(), StandardCharsets.UTF_8), true);
             }
         }
         catch (IOException | RuntimeException e)

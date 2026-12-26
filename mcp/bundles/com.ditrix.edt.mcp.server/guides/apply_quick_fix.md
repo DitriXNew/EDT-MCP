@@ -1,7 +1,7 @@
 Applies EDT's **official quick-fix** (auto-fix) to a single validation marker — the headless
 counterpart of the **Quick Fix** action in the EDT *Problems* view. It runs the platform's own fix
-through `IFixManager` (prepare → list applicable variants → select → execute → finish), so the result
-is exactly what the IDE would produce.
+through `IFixManager` (prepare → list applicable variants → select → execute → finish).
+EDT does not report which files or model objects a variant changed.
 
 ## When to use
 - After `get_project_errors` flags a problem whose **Fix registered** column says `yes` — apply the
@@ -43,10 +43,14 @@ Public region" vs "Private"), the error lists those — re-call adding `variant=
 
 ## What you get
 A JSON result:
-- `success` — `true` when the fix was applied.
+- A module marker returns `success: true, verified: true` and `Applied quick-fix` when the saved module text changed and the editor has no unsaved changes. Save the editor before calling.
+- An object-level marker without a module position returns `success: true, verified: false` and `Executed quick-fix`. EDT does not report what it changed. After revalidation, confirm with `get_project_errors` that the marker is gone and inspect the object with `get_metadata_details`. Check before trying another fix.
+- For a module, `Cannot verify the effect` is an error. No saved edit was observed, the editor has unsaved changes, or read-back failed. Check open editors, the project diff, `get_project_errors` and `read_module_source` before retrying. The tool never saves the editor for you.
+- Object executions and unverified module edits wait for the project's export queue. An error after execution carries `mutationOutcomeUnknown: true` unless a commit was observed (`mutationCommitted: true`). If export is pending or unobservable, check `list_projects` and `resync_to_disk` before committing files.
+- A fix marked `interactive` requires the IDE and is refused here.
 - `checkId` — the marker's check.
-- `fqn` + `moduleType` + `line` — the module the fixed marker was in (a base form's module: `file` +
-  `outsideMetadata`); `object` — the target (e.g. `Catalog.Products`) of an object-level marker.
+- `fqn` + `moduleType` + `line` — the marker's module position (a base form's module: `file` +
+  `outsideMetadata`); `object` — the target of an object-level marker when available (e.g. `Catalog.Products`).
 - `appliedVariant` — the fix variant that ran, named the same way the ambiguity listing names it
   (its description, plus its details when those are what tell two variants apart).
 - `message` — a human-readable summary.
@@ -67,7 +71,7 @@ A JSON result:
   via `modify_metadata`.
 - **No match** → "No marker matches check '…'": the locator hit nothing. Re-read `get_project_errors`
   (responseFormat=detailed); line numbers and the marker set change after each edit/rebuild.
-- The fix **mutates the source** through the platform's own change processor; re-validate afterwards to
+- The fix **can change the source or model** through the platform's own change processor; re-validate afterwards to
   see the updated marker list. There is no dry-run — inspect the marker (and `get_check_description`)
   first if unsure.
 - **Excluded from the read-only presets.** The *Analysis Only* and *Code Review* Tools-tab presets

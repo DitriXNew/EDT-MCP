@@ -700,7 +700,7 @@ public class GoToDefinitionTool implements IMcpTool
      * Formats a metadata object definition result.
      * Includes the object type and its available modules.
      */
-    private String formatMetadataDefinition(IProject project, String projectName,
+    String formatMetadataDefinition(IProject project, String projectName,
                                              MdObject mdObject, String typeName)
     {
         String collectionFolder = getCollectionFolder(typeName);
@@ -717,7 +717,16 @@ public class GoToDefinitionTool implements IMcpTool
         if (collectionFolder != null)
         {
             String basePath = collectionFolder + "/" + mdObject.getName(); //$NON-NLS-1$
-            List<String> modules = collectAvailableBslModules(project, basePath);
+            List<String> modules;
+            try
+            {
+                modules = collectAvailableBslModules(project, basePath);
+            }
+            catch (org.eclipse.core.runtime.CoreException e)
+            {
+                return ToolResult.error("Could not list BSL modules for " + typeName + "." + mdObject.getName()
+                    + " in " + projectName + ". Check that the project is open and retry.").toJson();
+            }
 
             if (!modules.isEmpty())
             {
@@ -743,28 +752,17 @@ public class GoToDefinitionTool implements IMcpTool
      * Collects all .bsl modules under a metadata object directory.
      */
     private List<String> collectAvailableBslModules(IProject project, String basePath)
+        throws org.eclipse.core.runtime.CoreException
     {
         List<String> modules = new ArrayList<>();
         org.eclipse.core.resources.IContainer folder = project.getFolder(new Path("src").append(basePath)); //$NON-NLS-1$
-        if (!folder.exists())
-        {
-            return modules;
-        }
-
-        try
-        {
-            collectBslFilesRecursive(folder, modules, basePath);
-        }
-        catch (Exception e)
-        {
-            Log.error("Error collecting BSL modules: " + basePath, e); //$NON-NLS-1$
-        }
+        collectBslFilesRecursive(folder, modules);
         return modules;
     }
 
     private void collectBslFilesRecursive(org.eclipse.core.resources.IContainer container,
-                                           List<String> modules, String basePath)
-        throws Exception
+                                           List<String> modules)
+        throws org.eclipse.core.runtime.CoreException
     {
         for (org.eclipse.core.resources.IResource member : container.members())
         {
@@ -778,7 +776,7 @@ public class GoToDefinitionTool implements IMcpTool
             }
             else if (member instanceof org.eclipse.core.resources.IContainer)
             {
-                collectBslFilesRecursive((org.eclipse.core.resources.IContainer) member, modules, basePath);
+                collectBslFilesRecursive((org.eclipse.core.resources.IContainer) member, modules);
             }
         }
     }

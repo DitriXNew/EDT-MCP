@@ -534,6 +534,20 @@ def _fail(msg):
     raise E2EAssertion(msg)
 
 
+def dirty_calc_address():
+    """Attended windowed run: append an unsaved comment to fixture Calc, keeping its positions."""
+    if os.environ.get("EDT_MCP_DIRTY_CALC") != "1":
+        raise E2ESkip("requires the Calc editor with a trailing unsaved comment (EDT_MCP_DIRTY_CALC=1)")
+    address = {"projectName": PROJECT, "fqn": "CommonModule.Calc"}
+    saved = call("get_module_structure", address)
+    assert_ok(saved, "verify dirty editor precondition")
+    prefix = "> **Unsaved editor changes:** An open editor has unsaved changes in "
+    dirty = [path for line in saved.text.splitlines() if line.startswith(prefix)
+             for path in line[len(prefix):].partition("; this answer shows the saved file.")[0].split(", ")]
+    assert f"/{PROJECT}/src/CommonModules/Calc/Module.bsl" in dirty, saved.text
+    return address
+
+
 def requires_live_infobase(reason=""):
     """Gate an ATTENDED live-infobase test. Raises E2ESkip unless EDT_MCP_LIVE_INFOBASE
     is set, so the test is skipped (not failed) in a normal headless run. Call this as
@@ -4123,6 +4137,20 @@ def assert_error_quality(err, names=None, suggests=None, ctx=""):
             _fail("error must be actionable / mention %r [%s]: %s" % (s, ctx, e[:300]))
 
 
+def assert_unknown_project_refusal(result, project, *result_keys):
+    """The guide pointer names the tool, so check for result fields and rendered output separately."""
+    message = assert_error(result, "unknown project")
+    assert_error_quality(message, names=[project], suggests=["list_projects"])
+    assert_contains(message, f"Project not found: {project}. Use list_projects to see available projects.")
+    data = result.structured
+    if data is not None and (not isinstance(data, dict) or data.get("success") is not False
+                             or set(result_keys).intersection(data)):
+        _fail("expected a refusal without result fields: %r" % data)
+    for line in result.text.splitlines():
+        if split_markdown_row(line) or re.match(r"\s*(?:#{1,6}\s|OK - )", line):
+            _fail("unknown project returned result text: " + result.text)
+
+
 def languagetool_unavailable_sentinel(r):
     """The server's own "LanguageTool I...Api is not available. Install ..." answer, not a relayed
     LanguageTool error that happens to contain the phrase."""
@@ -4537,6 +4565,47 @@ def is_module_problem_row(row):
     if module_type == "outsideMetadata":
         return row.get("fqn", "").endswith(".bsl")
     return bool(module_type)
+
+
+def assert_object_fix_execution(result, check_id):
+    """Object-level execution is successful without claiming EDT verified a change."""
+    assert_ok(result, "object quick-fix execution")
+    data = result.structured
+    assert isinstance(data, dict) and data.get("success") is True and data.get("verified") is False, data
+    assert data.get("checkId") == check_id and data.get("appliedVariant"), data
+    location = data.get("object") or check_id
+    assert data.get("message") == (
+        f"Executed quick-fix '{data['appliedVariant']}' at {location}. EDT does not report what it changed."
+        " After revalidation, confirm with get_project_errors that the marker is gone"
+        " and inspect the object with get_metadata_details."), data
+    assert not {"error", "mutationCommitted", "mutationOutcomeUnknown", "writtenProjects",
+                "fqn", "moduleType", "line", "file", "outsideMetadata"}.intersection(data), data
+
+
+def seed_quick_fix_marker(fqn, module_type, source, check_id, line):
+    """Create a module in an empty fixture slot and require its exact diagnostic before testing a fix."""
+    address = {"projectName": PROJECT, "fqn": fqn, "moduleType": module_type}
+    written = follow_pending(call("write_module_source", dict(address, mode="create", source=source,
+                                                               rejectOnNewMarkers="none")))
+    assert_ok(written, "seed " + check_id)
+    deadline = time.monotonic() + 90
+    while True:
+        report = call("get_project_errors", {"projectName": PROJECT, "checkId": check_id,
+                                             "responseFormat": "detailed"})
+        assert_ok(report, "look for " + check_id)
+        for row in problem_table_rows(report.text):
+            if (row["fqn"], row["moduleType"], row["Check code"], row["Line"]) == (
+                    fqn, module_type, "`" + check_id + "`", str(line)):
+                return row
+        if time.monotonic() >= deadline:
+            _fail("missing %s at %s %s:%s: %s" % (check_id, fqn, module_type, line, report.text[:600]))
+        time.sleep(1)
+
+
+def seed_interactive_fix():
+    return seed_quick_fix_marker("CommonModule.OK", "Module",
+                                 "// Calculates a price.\nFunction Price(Rate) Export\n    Return Rate;\nEndFunction\n",
+                                 "doc-comment-parameter-section", 2)
 
 
 def poll_project_error_check(fqn, check_id, timeout=60, project=PROJECT):

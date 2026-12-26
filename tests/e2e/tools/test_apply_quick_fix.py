@@ -7,7 +7,7 @@ markers carry no stable per-marker id. JSON-response tool: success lands in
 Result.structured, errors in structured.error.
 
 The happy path is DISCOVERY-based: it scans the extension project's detailed problems
-for a row whose 'Fix registered' column says 'yes' (the doc-comment checks reliably
+for a row with a registered fix (the doc-comment checks reliably
 expose fixes), reads that row's Check code / fqn / moduleType / Line, and applies it; a
 locator that still matches several markers (or a multi-variant fix) is disambiguated with
 index / variant. It then RE-SCANS get_project_errors and requires the marker COUNT for
@@ -31,9 +31,9 @@ Negative matrix (real error paths from ApplyQuickFixTool):
 import re
 
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality, e2e_test,
+    call, assert_ok, assert_error, assert_error_quality, e2e_test, assert_object_fix_execution, is_module_problem_row,
     PROJECT, TESTS_PROJECT, E2ESkip, restore_extension_fixture, wait_for_project_ready,
-    problem_table_rows,
+    problem_table_rows, seed_quick_fix_marker, read_disk, assert_contains, follow_pending, outcome_unknown,
 )
 
 _INDEX_RANGE_RE = re.compile(r"index=<1\.\.(\d+)>")
@@ -41,8 +41,8 @@ _VARIANT_RANGE_RE = re.compile(r"variant=<1\.\.(\d+)>")
 # Either ambiguity prompt: the tool is asking for a selector, not reporting a failure.
 _AMBIGUITY_RE = re.compile(r"(?:index|variant)=<1\.\.\d+>")
 
-# The three per-marker refusal reasons ApplyQuickFixTool documents (see noFixAvailableError,
-# the interactiveFixBundle guard, and the getSelectedFixVariant==null guard in
+# The per-marker refusal reasons ApplyQuickFixTool documents (see noFixAvailableError,
+# the interactiveBundle guard, and the getSelectedFixVariant==null guard in
 # ApplyQuickFixTool.java) - the only refusals that mean "this candidate genuinely has no
 # headless fix", as opposed to a service/environment failure that happens to also produce an
 # error message.
@@ -65,6 +65,36 @@ def _is_acceptable_refusal(error_text):
     return any(marker in error_text for marker in _ACCEPTABLE_REFUSAL_MARKERS)
 
 
+def _module_location(data):
+    if data.get("outsideMetadata") is True:
+        assert data.get("file"), data
+        module = f"{data['file']} (outsideMetadata)"
+    else:
+        assert data.get("fqn") and data.get("moduleType"), data
+        module = f"{data['fqn']} {data['moduleType']}"
+    return f"{module}:{data['line']}" if "line" in data else module
+
+
+def _unverified(result):
+    """Stop trying variants after EDT ran a fix whose effects cannot be verified."""
+    message = result.error_text()
+    if not result.is_error or not message.startswith("Cannot verify the effect of quick-fix '"):
+        return False
+    data = result.structured
+    assert isinstance(data, dict) and data.get("success") is False and data.get("checkId"), data or message
+    assert "verified" not in data and "appliedVariant" not in data and "writtenProjects" not in data, data
+    prefix = f"Cannot verify the effect of quick-fix '{data['checkId']}' at {_module_location(data)}. "
+    dirty = "The editor has unsaved changes. Inspect the buffer and read_module_source."
+    reasons = ("No saved edit was observed in this module. Check read_module_source, open editors and the project diff.",
+               dirty, "Saved text changed. " + dirty)
+    suffix = " Other files or metadata may have changed. Review get_project_errors before retrying."
+    assert any(message.startswith(prefix + reason + suffix) for reason in reasons), message
+    assert (outcome_unknown(result) and "mutationCommitted" not in data) or (
+        data.get("mutationCommitted") is True and "mutationOutcomeUnknown" not in data), data
+    assert "exportState" not in data, data
+    return True
+
+
 def _attempt(args):
     """The ONE place these tests call apply_quick_fix while resolving ambiguity.
 
@@ -81,7 +111,7 @@ def _attempt(args):
     function rejects, so they call `call()` directly.
     """
     r = call("apply_quick_fix", args)
-    if r.is_error:
+    if r.is_error and not _unverified(r):
         err = r.error_text() or ""
         if not (_AMBIGUITY_RE.search(err) or _is_acceptable_refusal(err)):
             raise AssertionError(
@@ -105,7 +135,7 @@ def _resolve_variant_ambiguity(args, r):
     last = r
     for variant in range(1, variant_count + 1):
         last = _attempt(dict(args, variant=variant))
-        if not last.is_error:
+        if not last.is_error or _unverified(last):
             return last
     return last
 
@@ -127,6 +157,8 @@ def _apply_resolving_ambiguity(args):
     rather than being overwritten by a later candidate - see _attempt.
     """
     r = _attempt(args)
+    if _unverified(r):
+        return r
     if r.is_error and "variant=" in (r.error_text() or ""):
         return _resolve_variant_ambiguity(args, r)
     if not (r.is_error and "index=" in (r.error_text() or "")):
@@ -137,11 +169,11 @@ def _apply_resolving_ambiguity(args):
     last = r
     for index in range(1, index_count + 1):
         last = _attempt(dict(args, index=index))
-        if not last.is_error:
+        if not last.is_error or _unverified(last):
             return last
         if "variant=" in (last.error_text() or ""):
             last = _resolve_variant_ambiguity(dict(args, index=index), last)
-            if not last.is_error:
+            if not last.is_error or _unverified(last):
                 return last
     return last
 
@@ -177,14 +209,14 @@ def _scan_detailed_rows(project):
     for row in problem_table_rows(text):
         yield {"desc": row["Description"], "loc": row["Location"], "module": (row["fqn"], row["moduleType"]),
                "line": row["Line"], "checkId": row["Check code"].strip("`"), "fix": row["Fix registered"],
-               "hasDocs": row["Has docs"]}
+               "hasDocs": row["Has docs"], "isModule": is_module_problem_row(row)}
 
 
 def _find_fixable(project):
-    """Scan a project's DETAILED problems for rows flagged fixable (Fix registered == 'yes').
-    Returns a list of {checkId, module, line}."""
-    return [{"checkId": row["checkId"], "module": row["module"], "line": row["line"]}
-            for row in _scan_detailed_rows(project) if row["fix"].lower() == "yes"]
+    """Scan a project's DETAILED problems for rows with registered fixes (including interactive refusals).
+    Returns the check, position and kind of each candidate."""
+    return [{"checkId": row["checkId"], "module": row["module"], "line": row["line"], "isModule": row["isModule"]}
+            for row in _scan_detailed_rows(project) if row["fix"] in ("yes", "interactive")]
 
 
 def _locator(candidate):
@@ -196,6 +228,17 @@ def _locator(candidate):
     if candidate["line"]:
         args["line"] = int(candidate["line"])
     return args
+
+
+def _assert_success_shape(result, candidate):
+    if not candidate["isModule"]:
+        assert_object_fix_execution(result, candidate["checkId"])
+        return
+    data = result.structured
+    assert isinstance(data, dict) and data.get("success") is True and data.get("verified") is True, data
+    assert data.get("checkId") == candidate["checkId"] and data.get("appliedVariant"), data
+    assert data.get("message") == f"Applied quick-fix '{data['appliedVariant']}' at {_module_location(data)}", data
+    assert "object" not in data, data
 
 
 def _count_markers(project, check_id, module):
@@ -220,9 +263,8 @@ def _count_markers(project, check_id, module):
 
 @e2e_test(tool="apply_quick_fix", kind="write-metadata")
 def test_never_reports_success_without_actually_changing_anything():
-    """NO FALSE SUCCESS: for every marker 'Fix registered' advertises, the tool must either
-    genuinely change something, or say plainly that it did not - never answer
-    "Applied quick-fix ..." while the code is untouched.
+    """Check verified module edits and unverified object executions independently.
+    A module without a saved edit must never answer "Applied quick-fix ...".
 
     This is the invariant a stub cannot fake, and it is deliberately NOT tied to any
     particular fix working: a registered fix is not always an automated edit. EDT's
@@ -231,10 +273,8 @@ def test_never_reports_success_without_actually_changing_anything():
     nothing, so headlessly it legitimately cannot apply. The tool must refuse those with a
     clear reason instead of reporting a success it did not achieve.
 
-    So each candidate must land in exactly one of two acceptable outcomes:
-      - refused, with a reason naming why it could not be applied; or
-      - applied, AND the marker count for that locator actually dropped.
-    Anything else - success claimed with no effect - fails here.
+    Refusals must explain the failure. A successful answer must distinguish a saved
+    edit from an object execution. For both, recheck the marker after validation.
 
     Mandatory, not skippable: it asserts over whatever fixable markers the fixture has, and
     only an EMPTY fixable set (nothing to assert about) skips.
@@ -256,6 +296,10 @@ def test_never_reports_success_without_actually_changing_anything():
             before = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
             r = _apply_resolving_ambiguity(_locator(c))
 
+            if _unverified(r):
+                if position < len(candidates) - 1:
+                    restore_extension_fixture("unverified quick fix")
+                continue
             if r.is_error:
                 # Acceptable outcome 1: refused for one of the tool's documented per-marker
                 # reasons (no fix available, interactive-only, or the engine silently refusing
@@ -270,7 +314,8 @@ def test_never_reports_success_without_actually_changing_anything():
                         "error for %s in %s: %r" % (c["checkId"], c["module"], err))
                 continue
 
-            # Acceptable outcome 2: claimed applied -> the effect must be real.
+            _assert_success_shape(r, c)
+            # Independently confirm the effect after revalidation for either success shape.
             # #408: this is the ONE tool that cannot say where it wrote - EDT's fix extension
             # point reports nothing about what the variant touched - so it must publish NO write
             # scope at all. An empty list here would be a claim ("I wrote nowhere") the tool is
@@ -334,6 +379,10 @@ def test_apply_a_discovered_fixable_marker():
             before = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
             r = _apply_resolving_ambiguity(_locator(c))
 
+            if _unverified(r):
+                restore_extension_fixture("unverified quick fix")
+                refusals.append(r.error_text())
+                continue
             if r.is_error:
                 # No headless path for THIS candidate (typically INTERACTIVE) - move on to
                 # the next discovered candidate rather than giving up on the whole test.
@@ -341,6 +390,7 @@ def test_apply_a_discovered_fixable_marker():
                                                     (r.error_text() or "")[:120]))
                 continue
 
+            _assert_success_shape(r, c)
             assert r.structured is not None, "apply_quick_fix must return structured content"
             if not r.structured.get("success"):
                 raise AssertionError("apply_quick_fix structured.success must be true: %r" % r.structured)
@@ -438,3 +488,39 @@ def test_an_unknown_module_owner_is_refused():
     r = call("apply_quick_fix", {"projectName": PROJECT, "checkId": "anything", "fqn": bad})
     err = assert_error(r, "unknown module owner")
     assert_error_quality(err, names=[bad], suggests=["get_metadata_objects"], ctx="unknown fqn names the owner")
+
+
+@e2e_test(tool="apply_quick_fix", kind="write-metadata")
+def test_remove_export_requires_a_saved_edit_in_commands_and_forms():
+    check = "export-method-in-command-form-module"
+    command = "CommonCommand.E2EFix"
+    assert_ok(follow_pending(call("create_metadata", {"projectName": PROJECT, "fqn": command})), "create command")
+    assert_contains(read_disk("src/CommonCommands/E2EFix/E2EFix.mdo"), "<name>E2EFix</name>", "command on disk")
+    for fqn, kind, path in ((command, "CommandModule", "src/CommonCommands/E2EFix/CommandModule.bsl"),
+                            ("CommonForm.Form", "Module", "src/CommonForms/Form/Module.bsl")):
+        row = seed_quick_fix_marker(fqn, kind, "Procedure Extra() Export\nEndProcedure\n", check, 1)
+        assert row["Fix registered"] == "yes", row
+        before = read_disk(path)
+        assert "Procedure Extra() Export" in before, before
+        result = call("apply_quick_fix", dict(projectName=PROJECT, checkId=check, fqn=fqn, moduleType=kind, line=1))
+        after = read_disk(path)
+        location = f"{fqn} {kind}:1"
+        data = result.structured
+        if before == after:
+            message = assert_error(result, "no saved edit")
+            assert_error_quality(message, names=[check, location], suggests=["read_module_source"])
+            assert _unverified(result), message
+            assert outcome_unknown(result), data
+            prefix = f"Cannot verify the effect of quick-fix '{check}' at {location}. "
+            assert message.startswith((prefix + "No saved edit was observed in this module.",
+                                       prefix + "The editor has unsaved changes.")), message
+        else:
+            assert "Procedure Extra()" in after and "Export" not in after, after
+            if _unverified(result):
+                assert data.get("mutationCommitted") is True, data
+                assert_contains(result.error_text(), f"at {location}. Saved text changed. The editor has unsaved changes.")
+            else:
+                assert_ok(result, "saved edit")
+                _assert_success_shape(result, {"checkId": check, "isModule": True})
+        assert data["checkId"] == check and data["fqn"] == fqn, data
+        assert data["moduleType"] == kind and data["line"] == 1, data

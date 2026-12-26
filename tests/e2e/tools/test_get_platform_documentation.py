@@ -44,7 +44,7 @@ version, so the happy paths do not depend on the (minimal) fixture content.
 """
 
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality,
+    call, assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
 )
 
@@ -895,4 +895,12 @@ def test_member_name_excludes_unnamed_constructors_and_filters_enum_values():
     enum_args = dict(args, typeName="DateFractions", memberName="DateTiem", memberType="property")
     error = assert_error(call("get_platform_documentation", enum_args))
     assert_error_quality(error, names=["DateTiem", "DateFractions"], suggests=["DateTime"])
+    assert_no_diff()
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_unknown_project_is_refused():
+    bad = "NoSuchProject_ZZZ_e2e"
+    result = call("get_platform_documentation", {"projectName": bad, "typeName": "Array"})
+    assert_unknown_project_refusal(result, bad)
     assert_no_diff()

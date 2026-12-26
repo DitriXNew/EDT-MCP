@@ -11,6 +11,7 @@ import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.doc.PlatformDocumentationService;
@@ -153,6 +154,9 @@ public class GetPlatformDocumentationTool implements IMcpTool
         limit = Pagination.clampLimit(limit, 200);
 
         boolean useRussian = "ru".equalsIgnoreCase(language); //$NON-NLS-1$
+
+        String projectError = ProjectContext.of(projectName).optionalProjectError();
+        if (projectError != null) return projectError;
 
         PlatformDocumentationService service = new PlatformDocumentationService();
 

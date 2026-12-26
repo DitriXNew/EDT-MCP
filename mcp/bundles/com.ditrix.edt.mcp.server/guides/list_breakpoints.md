@@ -5,7 +5,7 @@ Lists the line breakpoints and workspace-wide BSL exception breakpoints currentl
 - To find the `breakpointId` of a breakpoint you want to remove.
 
 ## Parameter details
-- `projectName` - optional filter for line breakpoints; omit to list them across all projects. Exception breakpoints are workspace-wide and are returned whatever this filter names.
+- `projectName` - optional filter for line breakpoints; omit to list them across all projects. A named project must exist and be open. Workspace-wide exception breakpoints are included for every valid filter.
 
 A breakpoint with no marker is NOT listed - the listing is built from markers - and the platform can recognise one by interface alone, which `set_error_breakpoint` reports as an entry it configured but cannot name by id. Read that call's own `configuredCount` and warning for it; EDT's Breakpoints view shows it too.
 

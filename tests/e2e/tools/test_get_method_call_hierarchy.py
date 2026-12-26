@@ -435,6 +435,8 @@ def test_outgoing_scoped():
                     "scoped outgoing heading must echo the module path and the method")
     assert_contains(r.text, "**Direction:** Outgoing calls (aggregated targets)",
                     "outgoing direction banner must be present")
+    assert_contains(r.text, "**Complete:** yes\n**Total distinct targets:**", "successful outgoing scan")
+    assert "**Distinct targets seen:**" not in r.text, r.text
     assert_contains(r.text, "**Total distinct targets:**",
                     "outgoing view must report a distinct-target total")
     # The exact aggregation table header (the frozen wire columns).

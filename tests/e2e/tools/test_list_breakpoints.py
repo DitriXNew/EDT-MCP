@@ -21,9 +21,8 @@ here, and it is FINE for this tool):
   in the Eclipse BREAKPOINT MANAGER (a workspace-level singleton), not inside the
   TestConfiguration project files and not inside a debug session. So the realistic
   HAPPY contract here is a genuine SUCCESS that reflects the breakpoint-manager
-  state — NOT a "no active debug session" sentinel. (The tool's ONLY error branch
-  is `DebugPlugin == null` -> "DebugPlugin not available", which is unreachable in
-  a live EDT workbench; there is no required parameter, no enum, no XOR.)
+  state. An unknown or closed project is refused before enumeration. The
+  refusal text may name list_breakpoints in the guide pointer.
 
   Because of that, the happy path is exercised for real: we SET a breakpoint with
   the sibling set_breakpoint tool (also session-less — it creates an Eclipse
@@ -35,15 +34,11 @@ here, and it is FINE for this tool):
 
 NEGATIVE / EDGE MATRIX for an argument-free read tool:
   There is no missing-required-param case (no required params), no enum, no XOR.
-  The meaningful edges are the FILTER semantics, which MUST be handled gracefully
-  (success), not errored or mis-applied:
-    - projectName filter that matches NO project -> success, our just-set line
-      breakpoint absent, workspace-wide exception breakpoints retained.
+  A named project must exist and be open.
     - projectName filter that matches -> our breakpoint present AND every
       non-workspace DTO belongs to that project (the filter really filters).
     - empty-string projectName -> treated as "no filter" (Java guards
       `!projectFilter.isEmpty()`), i.e. same as omitting it.
-  See the per-test AUDIT note on why there is no is_error negative to assert.
 
 Fixture inventory used (TestConfiguration, English Names):
   CommonModule.Calc (Function Add lines 1-3, Procedure Test lines 5-7); line 2 is
@@ -54,7 +49,7 @@ from harness import (
     E2ESkip,
     E2ECallTimeout,
     call,
-    assert_ok,
+    assert_ok, assert_unknown_project_refusal,
     assert_no_diff,
     e2e_test,
     PROJECT,
@@ -267,7 +262,7 @@ def test_returns_wellformed_json_envelope():
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# EDGE MATRIX — filter semantics (this tool has no is_error path from input).
+# Filter semantics for existing and omitted projects.
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="list_breakpoints", kind="read")
 def test_filter_matching_project_returns_only_that_project():
@@ -301,48 +296,6 @@ def test_filter_matching_project_returns_only_that_project():
 
 
 @e2e_test(tool="list_breakpoints", kind="read")
-def test_filter_matching_no_project_returns_only_workspace_wide_entries():
-    """EDGE (the closest thing to a 'negative' for an argument-free read tool):
-    a projectName that matches NO project must exclude every line breakpoint but
-    retain workspace-wide exception breakpoints — NOT error, NPE, or leak lines.
-
-    Mutation thinking: three ways the tool could be broken, all caught here —
-      (a) it errors on an unknown filter (we assert_ok),
-      (b) it ignores the filter and leaks ALL breakpoints (we assert our just-set
-          breakpoint is ABSENT and count == 0),
-      (c) it crashes resolving a non-existent project (assert_ok again).
-
-    AUDIT (negative-matrix shape): list_breakpoints has NO input that can produce
-    `is_error` — there is no required parameter, no enum, no mutually-exclusive
-    pair, and the projectName filter is intentionally lenient (an unknown project
-    is "matches nothing", not an error). So there is no actionable error message to
-    assert here; the audit obligation is satisfied by proving the LENIENT branch is
-    correct and safe (empty success), which is the realistic and correct contract.
-    A 'not found' error here would be a REGRESSION, not an improvement, since a
-    filter legitimately yields the empty set. No is_error assertion is appropriate.
-    """
-    bid = _set_probe()
-    bad_project = "NoSuchProject_ZZZ_e2e"
-    try:
-        r = call("list_breakpoints", {"projectName": bad_project})
-        # Must be a benign success, not an error sentinel.
-        assert_ok(r, "an unknown projectName filter must be a clean success, not an error")
-        sc, bps = _breakpoints(r)
-        non_workspace = [b for b in bps if not b.get("workspaceWide")]
-        if non_workspace:
-            raise AssertionError("unknown-project filter leaked line breakpoints: %r" % non_workspace)
-        if sc.get("count") != len(bps):
-            raise AssertionError("count must include the always-listed workspace entries: %r" % sc)
-        # Our breakpoint exists but belongs to TestConfiguration, so it must be filtered out.
-        ids = [b.get("breakpointId") for b in bps if isinstance(b, dict)]
-        if bid in ids:
-            raise AssertionError("filter leaked our breakpoint (id=%r) under a non-matching project" % bid)
-    finally:
-        _remove_probe(bid)
-    assert_no_diff("a filtered read must not touch project source")
-
-
-@e2e_test(tool="list_breakpoints", kind="read")
 def test_empty_filter_is_treated_as_no_filter():
     """Boundary: an EMPTY-string projectName. The Java guards the filter with
     `projectFilter != null && !projectFilter.isEmpty()`, so "" disables filtering
@@ -365,3 +318,11 @@ def test_empty_filter_is_treated_as_no_filter():
     finally:
         _remove_probe(bid)
     assert_no_diff("a read with an empty filter must not touch project source")
+
+
+@e2e_test(tool="list_breakpoints", kind="read")
+def test_unknown_project_is_refused():
+    bad = "NoSuchProject_ZZZ_e2e"
+    result = call("list_breakpoints", {"projectName": bad})
+    assert_unknown_project_refusal(result, bad, "breakpoints", "count")
+    assert_no_diff()

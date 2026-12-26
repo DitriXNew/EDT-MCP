@@ -73,13 +73,10 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Validated 2026‑06‑01:** PASS.
 
 ### get_check_description
-- **Type:** read (config‑dependent) · **Runnable on IRP:** needs prefs
-- **Cases:**
-  - `{checkId:"ql-temp-table-index"}` → check doc markdown **iff** the descriptions
-    folder is set in *Preferences → MCP Server*; otherwise a not‑configured message.
-  - missing `checkId` → validation error (`checkId` is required).
-- **Assert:** either valid markdown, or `**Error:** Check descriptions folder is not configured.`
-- **Validated 2026‑06‑01:** PASS (folder not configured → returned the not‑configured message).
+- **Type** · read · bundled checks work without a configured folder.
+- Compare `{checkId:"common-module-type"}` and `{checkId:"common-module-type", projectName:"TestConfiguration"}` with `project_checks(projectName="TestConfiguration", action="list", checkIds=["common-module-type"])`. Expect `Type` to match `type` in both. Expect `Severity` to match `defaultSeverity` in the first answer and `severity` in the second.
+- Repeat with the short UID and project. Unavailable settings yield `Unavailable` in both rows and a note pointing to `project_checks`. Operator overrides keep their own text.
+- A missing `checkId` is a validation error.
 
 ### revalidate_objects
 - **Type:** write (marker state; reversible) · **Runnable on IRP:** full (light)
@@ -122,6 +119,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Type:** read · **Runnable on IRP:** full
 - **Cases:**
   - `{projectName:"IRP"}` → markdown with overall totals + per‑project table by severity.
+  - `{projectName:"IRP", groupBy:"check"}` → compare `Fix registered` with `get_project_errors`. Expect `interactive` for IDE-only fixes and `yes` for a potentially automated fix.
   - `{}` → all projects.
 - **Assert:** table has rows ERRORS/BLOCKER/CRITICAL/MAJOR/MINOR/TRIVIAL + TOTAL; IRP TOTAL > 0.
 - **Validated 2026‑06‑01:** PASS — IRP TOTAL 976 (24 ERROR / 69 BLOCKER / 14 CRITICAL / 158 MAJOR / 711 MINOR).
@@ -129,7 +127,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### get_project_errors
 - **Type:** read · **Runnable on IRP:** full
 - **Cases:**
-  - `{projectName:"IRP", severity:"ERRORS", limit:3}` → table (Description/Location/Check code/Has docs).
+  - `{projectName:"IRP", severity:"ERRORS", limit:3}` → table with `Description`, `Location`, `fqn`, `moduleType`, `Line`, `Check code` and `Fix registered`. Use `responseFormat:"detailed"` for `Has docs`.
   - `{projectName:"IRP", checkId:"undefined-variable"}` → only that check.
   - `{projectName:"IRP", objects:["Catalog.Agreements"]}` → only that object's problems.
 - **Assert:** rows carry a `Check code`; severity filter narrows results; `limit` honoured.
@@ -138,7 +136,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### get_markers
 - **Type:** read · **Runnable on IRP:** full (empty result is valid) · consolidation of the former `get_bookmarks` + `get_tasks`
 - **Cases:**
-  - `{projectName:"IRP"}` → both families (Kind/Type/Priority/Message/Path/Line). IRP has no bookmarks.
+  - `{projectName:"IRP"}` → both families (Kind/Type/Priority/Message/Project/fqn/moduleType/Line). IRP has no bookmarks.
   - `{projectName:"IRP", markerKind:"bookmark"}` → bookmarks only (IRP has none → empty report).
   - `{projectName:"IRP", markerKind:"task", limit:5}` → TODO/FIXME rows.
   - `{projectName:"IRP", priority:"high"}` → task priority filter (bookmarks unaffected).
@@ -161,6 +159,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### get_platform_documentation
 - **Type:** read · **Runnable on IRP:** full (no project needed)
 - **Cases:**
+  - `{typeName:"ValueTable", projectName:"NoSuchProject"}` → project error pointing to `list_projects`.
   - `{typeName:"ValueTable", memberType:"method", limit:4}` → methods, bilingual headers.
   - `{typeName:"ТаблицаЗначений"}` → same type via Russian name.
   - `{typeName:"FindFiles", category:"builtin"}` → built‑in function.
@@ -288,12 +287,13 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### get_symbol_info
 - **Type:** read · **Runnable on IRP:** full
 - **Cases:** `{…, fqn:"CommonModule.AccountingClientServer", line:82, column:12}` (over a function name/param).
-- **Assert:** returns signature + inferred types (e.g. `String | Undefined`) and availability contexts.
+- Check `source: editor` for a windowed hover, including the localized types and availability contexts. Headless reads return `source: savedFile` with a symbol table. Compare `CommonModule.Calc` and `ОбщийМодуль.Вычисление` at line 1, column 2 with the host pins.
 - **Validated 2026‑06‑01:** PASS — GetDocumentMainTable signature with inferred return type.
 
 ### get_method_call_hierarchy
 - **Type:** read · **Runnable on IRP:** full
 - **Cases:**
+  - `{projectName:"TestConfiguration", fqn:"CommonModule.Calc", direction:"outgoing"}` → `**Complete:** yes` and `**Total distinct targets:** 1`. A failed walk reports `**Complete:** no` and `**Distinct targets seen:**`.
   - `{…, methodName:"UpdateAccountingTables", direction:"callees"}` → lists called methods.
   - `{…, methodName:"UpdateAccountingTables", direction:"callers"}` → caller sites (Module/Method/Line/Call Code).
   - `{…, fqn:"CommonModule.DocumentsServer", methodName:"GetAgreementByPartner", direction:"callers"}`.
@@ -308,7 +308,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
   - semantic error: `"SELECT Description FROM Catalog.Agreements"` → `valid:false`, "Field 'Description' not found" (IRP's Agreements has no Description field).
   - syntax error: `"SELECT FROM WHERE"` → `valid:false`, "Syntax error. Wrong token …".
   - **Russian dialect:** `{queryText:"ВЫБРАТЬ Ссылка ИЗ Справочник.Agreements ГДЕ НЕ ПометкаУдаления"}` → `valid:true` (RU keywords + RU field `Ссылка` + RU type token `Справочник` all parse; covers card `tests-validate-query-ru-keywords` / a8).
-  - `dcsMode:true` for DCS queries.
+  - `SELECT T.Ref FROM Catalog.Catalog AS T {WHERE T.Code AS Code}` in TestConfiguration → `validationState:"INVALID"` with `dcs-braces` at `{` in plain mode, valid with `dcsMode:true`.
 - **Assert:** `success:true` always; `valid` + `issues[]` (severity/message/line/column) reflect query.
 - **Validated 2026‑06‑01:** PASS — EN valid→true; bad field & bad syntax→correct errors; **RU query valid→true**. *Note:* issues sometimes duplicated (same error with/without `offset`).
 - **Automated:** `tests/e2e/tools/test_validate_query.py` (EN valid / RU valid / broken‑field) asserts this against `TestConfiguration` — closes card a8.
@@ -342,6 +342,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### list_configurations
 - **Type:** read · **Runnable on IRP:** full (empty result valid)
 - **Cases:** `{}`; `{type:"attach"}`; `{type:"client"}`; `{projectName:"IRP"}`.
+- An unknown `projectName` returns an error pointing to `list_projects`.
 - **Assert:** `success:true`, `configurations:[]` for IRP; each entry (when present) carries name/type/applicationId/running.
 - **Validated 2026‑06‑01:** PASS — 0 configurations.
 
@@ -382,13 +383,14 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### set_breakpoint
 - **Type:** write (marker; reversible) · **Runnable on IRP:** full
 - **Cases:** `{projectName:"IRP", fqn:"CommonModule.AccountingClientServer", lineNumber:3}`; unknown owner or moduleType → refused; bad line → error.
+- A line past the saved module end returns an error with `totalLines` and leaves the breakpoint list unchanged.
 - **Assert:** `success:true`, returns numeric `breakpointId` and the module `fqn` + `moduleType`.
 - **Validated 2026‑06‑01:** PASS — breakpointId 1793.
 
 ### list_breakpoints
 - **Type:** read · **Runnable on IRP:** full
 - **Cases:** `{projectName:"IRP"}`; `{}` (all).
-- **Assert:** array of {breakpointId, project, file, lineNumber, enabled, modelId}.
+- Check metadata line entries for `kind: "line"`, `breakpointId`, `project`, `fqn`, `moduleType`, `lineNumber`, `enabled` and `modelId`. An unknown `projectName` returns an error pointing to `list_projects`.
 - **Validated 2026‑06‑01:** PASS — showed bp 1793 at line 3.
 
 ### remove_breakpoint

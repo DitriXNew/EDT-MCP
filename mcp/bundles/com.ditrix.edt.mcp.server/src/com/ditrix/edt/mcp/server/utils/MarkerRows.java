@@ -83,8 +83,8 @@ public final class MarkerRows
         public Integer offset;
         /** Stored UTF-16 text length, or {@code null}; zero is a valid length. */
         public Integer length;
-        /** Whether this check has an EDT auto-fix (apply via apply_quick_fix). */
-        public boolean hasQuickFix;
+        /** Registration for this check, before per-marker applicability filtering. */
+        public QuickFixRegistration fix = QuickFixRegistration.NONE;
 
         /**
          * The two cells under {@link ModuleAddressAnswer#markdownHeaders()}: the module's pair, the file name and
@@ -210,25 +210,23 @@ public final class MarkerRows
     public static <R extends Row> R buildRow(Marker marker, Match match, ICheckRepository checkRepository,
         IFixRepository fixRepository, int[] unresolvedShown, boolean resolvePresentation, Supplier<R> newRow)
     {
-        // Resolve the check UID once; reused for the symbolic check id (display) AND for the
-        // hasQuickFix flag (does this check have a registered EDT auto-fix?). The checkId filter
-        // already resolved it when it needed it.
+        // The checkId filter may already have resolved the UID used for display and fix registration.
         CheckUid checkUid = match.checkUidResolved ? match.checkUid
             : resolveCheckUid(marker, match.shortUid, checkRepository);
         String symbolicCheckId = checkUid != null ? checkUid.getCheckId() : null;
         // Best-effort, like the object-presentation resolution: a repository hiccup on ONE
         // marker (stale registration, transient service state) must not abort the whole listing -
         // just leave this row's flag unset.
-        boolean hasQuickFix = false;
+        QuickFixRegistration fix = QuickFixRegistration.NONE;
         if (checkUid != null && fixRepository != null)
         {
             try
             {
-                hasQuickFix = fixRepository.hasFixes(checkUid);
+                fix = QuickFixRegistration.of(fixRepository.getFixes(checkUid));
             }
             catch (Exception e)
             {
-                hasQuickFix = false;
+                fix = QuickFixRegistration.NONE;
             }
         }
         if (resolvePresentation && !match.presentationRead)
@@ -245,7 +243,7 @@ public final class MarkerRows
         error.contributorId = checkUid != null ? checkUid.getContributorId() : null;
         error.hasDocumentation = symbolicCheckId != null && !symbolicCheckId.isEmpty()
             && CheckDescriptionLoader.has(symbolicCheckId);
-        error.hasQuickFix = hasQuickFix;
+        error.fix = fix;
         error.message = marker.getMessage() != null ? marker.getMessage() : ""; //$NON-NLS-1$
 
         // Copy saved text coordinates inside the same read boundary as the rest of the row.
@@ -446,7 +444,7 @@ public final class MarkerRows
     /**
      * Resolves a marker's full {@link CheckUid} (e.g. {@code semicolon-missing}) from its short UID
      * (e.g. {@code SU23}) via the check repository, or {@code null} when it cannot be resolved. The
-     * UID is the key both for the symbolic check id (display) and for {@code IFixRepository.hasFixes}
+     * UID is the key both for the symbolic check id (display) and for {@code IFixRepository.getFixes}
      * (the quick-fix flag), so it is resolved once and reused.
      */
     public static CheckUid resolveCheckUid(Marker marker, String shortUid, ICheckRepository checkRepository)

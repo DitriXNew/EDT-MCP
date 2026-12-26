@@ -144,4 +144,21 @@ public class GetPlatformDocumentationToolTest
         assertTrue(result.contains("method")); //$NON-NLS-1$
         assertTrue(result.contains("property")); //$NON-NLS-1$
     }
+
+    @Test
+    public void missingAndClosedProjectAreRefusedBeforeLookup() throws Exception
+    {
+        var tool = new GetPlatformDocumentationTool();
+        try (var fixture = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        {
+            String missing = fixture.name() + "Missing";
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Project not found: " + missing
+                + ". Use list_projects to see available projects.").toJson(),
+                tool.execute(Map.of("projectName", missing, "typeName", "Array")));
+            String closed = fixture.name();
+            fixture.project().close(null);
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Project is closed: " + closed
+                + ". Open it in EDT and retry.").toJson(), tool.execute(Map.of("projectName", closed, "typeName", "Array")));
+        }
+    }
 }

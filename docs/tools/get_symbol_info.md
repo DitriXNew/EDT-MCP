@@ -27,6 +27,21 @@ The "what is this?" tool for a point in BSL code - it gives you the same hover t
 - `line`, `column` (required) - 1-based position of the symbol you are asking about.
 
 ## What you get
+For example, the windowed hover for `CommonModule.Calc` starts with this front matter.
+
+```
+---
+projectName: TestConfiguration
+fqn: CommonModule.Calc
+moduleType: Module
+line: 1
+column: 2
+source: editor
+---
+```
+
+`source: editor` means positions refer to the editor buffer, even if the body is a table. If the answer warns of unsaved changes, save before comparing positions with `read_module_source`. The saved-file fallback, including headless EDT, has `source: savedFile` and a symbol table.
+
 Markdown describing the symbol at that position: inferred type(s), signature, and documentation when available - mirroring EDT's hover. If hover data isn't available it falls back to structural model analysis.
 
 ## Notes & gotchas

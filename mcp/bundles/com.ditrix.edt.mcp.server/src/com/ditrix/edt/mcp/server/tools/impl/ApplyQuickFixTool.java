@@ -14,14 +14,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.ecore.EObject;
-import org.osgi.framework.Bundle;
-import org.osgi.framework.FrameworkUtil;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -41,6 +40,9 @@ import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.QuickFixRegistration;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
@@ -91,10 +93,12 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
 
     private static final String KEY_PROJECT = "projectName"; //$NON-NLS-1$
     private static final String KEY_CHECK_ID = "checkId"; //$NON-NLS-1$
+    private static final String UNKNOWN_REACH = "EDT's quick-fix extension point does not report what the fix touched";
     private static final String FIXED = "fixed"; //$NON-NLS-1$
     private static final String KEY_LINE = "line"; //$NON-NLS-1$
     private static final String KEY_OBJECT = "object"; //$NON-NLS-1$
     private static final String KEY_INDEX = "index"; //$NON-NLS-1$
+    private static final String KEY_VERIFIED = "verified"; //$NON-NLS-1$
     private static final String KEY_VARIANT = "variant"; //$NON-NLS-1$
 
     @Override
@@ -148,24 +152,24 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         // The module the fixed marker WAS positioned in, as fqn + moduleType (or file + outsideMetadata):
         // where the problem was, not a statement about everything the fix touched.
         return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
-            .booleanProperty("success", "True when the fix was applied.", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("success", "True when the fix completed successfully.", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty(KEY_VERIFIED, "True for a verified saved module edit. False for an object-level execution. Absent from an error.")
             .stringProperty(KEY_CHECK_ID, "The marker's check id.")) //$NON-NLS-1$
-            .stringProperty(KEY_OBJECT, "The fixed marker's target object, when it had no module position.") //$NON-NLS-1$
+            .stringProperty(KEY_OBJECT, "The object-level marker's target, when available.") //$NON-NLS-1$
             .integerProperty(KEY_LINE, "The fixed marker's 1-based line in its module, when it had one.") //$NON-NLS-1$
-            .stringProperty("appliedVariant", "Description of the fix variant that was applied.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("appliedVariant", "Description of the fix variant that ran.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("message", "Human-readable summary.") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
     /**
-     * What to await for a fix whose reach the platform will not report.
+     * Only a verified source edit can skip the fallback export wait.
      * <p>
      * Package-visible so both branches can be pinned directly: the classification is the whole of
      * this tool's answer to "where did I write", and a test that could only reach it through a live
      * EDT fix run would not pin it at all.
      *
-     * @param modulePath the module position of the marker that was fixed, empty/{@code null} when it
-     *     had none
+     * @param modulePath the verified module edit, empty or null without one
      * @param projectName the project the call named
      * @return the projects to await
      */
@@ -287,7 +291,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         {
             return locked;
         }
-        return applyFix(fixManager, dtProject, chosen, variant, projectName);
+        return applyFix(fixManager, dtProject, chosen, variant, project);
     }
 
     /** The optional module locator ({@code fqn}/{@code moduleType}): a source-relative path, or a ready error. */
@@ -567,8 +571,14 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
      * select → execute → finish. {@code finishFix} always runs (cleanup), including on the early
      * returns where no change was applied.
      */
-    private static String applyFix(IFixManager fixManager, IDtProject dtProject, MarkerMatch chosen,
-        int variant, String projectName)
+    static String applyFix(IFixManager fixManager, IDtProject dtProject, MarkerMatch chosen,
+        int variant, IProject project)
+    {
+        return applyFix(fixManager, dtProject, chosen, variant, project, SavedModuleSource::dirtyForWrite);
+    }
+
+    static String applyFix(IFixManager fixManager, IDtProject dtProject, MarkerMatch chosen,
+        int variant, IProject project, Predicate<IFile> dirty)
     {
         FixProcessHandle handle = fixManager.prepareFix(chosen.marker, dtProject);
         if (handle == null)
@@ -618,7 +628,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                     + "changed since it was listed) and try again, or fix it manually via " //$NON-NLS-1$
                     + "write_module_source / modify_metadata.").toJson(); //$NON-NLS-1$
             }
-            String uiBundle = interactiveFixBundle(selected);
+            String uiBundle = QuickFixRegistration.interactiveBundle(selected);
             if (uiBundle != null)
             {
                 return ToolResult.error("The registered quick-fix for check '" + chosen.checkId //$NON-NLS-1$
@@ -627,55 +637,8 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                     + "nothing on its own, so it cannot be applied headlessly. Fix this one manually " //$NON-NLS-1$
                     + "via write_module_source / modify_metadata.").toJson(); //$NON-NLS-1$
             }
-            // The one write in this plugin whose scope cannot be stated: EDT's fix extension point
-            // reports NOTHING about what the variant touched, and the point does not forbid a fix on
-            // a module-positioned diagnostic from changing the model as well. So this stays a
-            // classification - but it is recorded here, at the call whose opacity is the reason,
-            // rather than re-derived afterwards from the response, and it publishes no write scope
-            // at all, because "I could not tell" must never reach the caller as "I wrote nowhere".
-            //
-            // The classification itself is unchanged and deliberately asymmetric. A MODULE marker is
-            // fixed by editing that module, which typically queues no .mdo export; waiting anyway
-            // would let unrelated metadata work in the same project refuse a successful edit. A
-            // marker with NO module position is usually an object-level one raised on the model, and
-            // its fix is overwhelmingly likely to queue the same export every metadata write queues -
-            // and it can also be a marker whose locator simply did not resolve, which is why that
-            // branch is the conservative one: waiting costs a pause, answering early costs a
-            // half-written tree. One answer for both was this defect's first shape, and its mirror.
-            WriteScope.recordUndeterminable(
-                "EDT's quick-fix extension point does not report what the fix touched", //$NON-NLS-1$
-                undeterminableFallback(chosen.modulePath, projectName));
-
-            // Record the opacity BEFORE entering the extension point. It may mutate and then throw;
-            // recording only after a normal return made precisely that post-mutation error look
-            // like an ordinary refusal.
-            fixManager.executeFix(handle, new NullProgressMonitor());
-            // A normal return proves the opaque mutation operation completed, even though its
-            // project reach remains undeterminable for the export barrier.
-            WriteScope.recordMutationCommitted();
-
-            ToolResult result = ToolResult.success()
-                .put("success", true) //$NON-NLS-1$
-                .put(KEY_CHECK_ID, chosen.checkId);
-            // Reported, not inferred: a module marker answers its pair (and line), an object-level
-            // one its target object, so a caller never has to guess which kind was fixed.
-            ModuleAddressAnswer module = chosen.module();
-            if (module != null)
-            {
-                module.toMap().forEach(result::put);
-                if (chosen.line != null)
-                {
-                    result.put(KEY_LINE, chosen.line);
-                }
-            }
-            else if (chosen.objectPresentation != null && !chosen.objectPresentation.isEmpty())
-            {
-                result.put(KEY_OBJECT, chosen.objectPresentation);
-            }
-            return result
-                .put("appliedVariant", describeForListing(chosenVariant)) //$NON-NLS-1$
-                .put("message", "Applied quick-fix '" + describeForListing(chosenVariant) + "' at " + chosen.location()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                .toJson();
+            return executeAndVerify(chosen, chosenVariant, project, dirty,
+                () -> fixManager.executeFix(handle, new NullProgressMonitor()));
         }
         finally
         {
@@ -696,35 +659,110 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
     }
 
-    /**
-     * Detects a quick-fix that is an INTERACTIVE IDE action rather than an automated edit.
-     * <p>
-     * Not every registered fix edits anything by itself. EDT's doc-comment checks, for instance,
-     * register {@code OpenBslDocCommentViewFix} - which lives in {@code com.e1c.v8codestyle.bsl.ui}
-     * and, as its name says, OPENS the doc-comment view for a human to fill in. Run headlessly it
-     * completes without error and changes nothing: no file, no model, and the marker stays. The
-     * engine reports nothing about this ({@code executeFix} returns {@code void}), so without this
-     * guard the tool would answer "Applied quick-fix ..." for a fix that demonstrably did nothing -
-     * the false success this tool must never produce.
-     * <p>
-     * The signal is the OSGi bundle the fix implementation ships in: an interactive fix lives in a
-     * {@code *.ui} bundle (it needs the workbench), an automated one in the core check bundle (e.g.
-     * {@code ConsecutiveEmptyLinesFix} / {@code RemoveExportFix} in {@code com.e1c.v8codestyle.bsl}).
-     * A conservative test - only a {@code .ui} bundle is refused, anything else proceeds - so a new
-     * automated fix is never wrongly rejected.
-     *
-     * @param fixVariant the variant the engine actually selected
-     * @return the UI bundle's symbolic name when the fix is interactive, else {@code null}
-     */
-    private static String interactiveFixBundle(IFixVariant<?> fixVariant)
+    private static String executeAndVerify(MarkerMatch chosen, FixVariantDescriptor variant, IProject project,
+        Predicate<IFile> dirty, Runnable execute)
     {
-        Bundle bundle = FrameworkUtil.getBundle(fixVariant.getClass());
-        String name = bundle != null ? bundle.getSymbolicName() : null;
-        if (name == null)
+        ModuleAddressAnswer module = chosen.module();
+        IFile file = null;
+        String before = null;
+        if (module != null)
         {
-            return null;
+            try
+            {
+                file = BslModuleFiles.resolveModuleFile(project, chosen.modulePath);
+                if (dirty.test(file))
+                {
+                    return ToolResult.error("An open editor has unsaved changes at " + chosen.location()
+                        + ". Save it and refresh get_project_errors before running the quick-fix.").toJson();
+                }
+                before = BslModuleText.readFileText(file, true);
+            }
+            catch (Exception e)
+            {
+                return ToolResult.error("Cannot read " + chosen.location() + " before the quick-fix for '"
+                    + chosen.checkId + "'. Check read_module_source and refresh the project before retrying.").toJson();
+            }
         }
-        return name.endsWith(".ui") || name.contains(".ui.") ? name : null; //$NON-NLS-1$ //$NON-NLS-2$
+
+        // A module position locates the problem. The variant can still edit the model or another file.
+        WriteScope.recordUndeterminable(UNKNOWN_REACH, undeterminableFallback(null, project.getName()));
+        boolean otherWrite;
+        try
+        {
+            execute.run();
+        }
+        finally
+        {
+            // executeFix returns void, even for an empty change set. A throw can also follow a write.
+            otherWrite = WriteScope.recordPossibleExport();
+        }
+
+        if (module == null)
+        {
+            // The marker index can still reflect the previous validation pass.
+            return completed(chosen, variant, false);
+        }
+        try
+        {
+            boolean savedEdit = !before.equals(BslModuleText.readFileText(file, true));
+            if (savedEdit) WriteScope.recordMutationCommitted();
+            if (dirty.test(file))
+            {
+                return unverified(chosen, (savedEdit ? "Saved text changed. " : "")
+                    + "The editor has unsaved changes. Inspect the buffer and read_module_source.");
+            }
+            if (!savedEdit)
+            {
+                return unverified(chosen, "No saved edit was observed in this module."
+                    + " Check read_module_source, open editors and the project diff.");
+            }
+        }
+        catch (Exception e)
+        {
+            return unverified(chosen, "Could not read back the module or editor state. Check read_module_source.");
+        }
+
+        // A verified source edit alone does not depend on unrelated metadata exports in the project.
+        if (!otherWrite)
+        {
+            WriteScope.recordUndeterminable(UNKNOWN_REACH, undeterminableFallback(chosen.modulePath, project.getName()));
+        }
+        return completed(chosen, variant, true);
+    }
+
+    private static String completed(MarkerMatch chosen, FixVariantDescriptor variant, boolean verified)
+    {
+        String label = describeForListing(variant);
+        String fix = " quick-fix '" + label + "' at " + chosen.location();
+        String message = verified ? "Applied" + fix
+            : "Executed" + fix + ". EDT does not report what it changed."
+                + " After revalidation, confirm with get_project_errors that the marker is gone"
+                + " and inspect the object with get_metadata_details.";
+        return atMarker(ToolResult.success(), chosen).put(KEY_VERIFIED, verified)
+            .put("appliedVariant", label).put("message", message).toJson();
+    }
+
+    private static String unverified(MarkerMatch chosen, String detail)
+    {
+        return atMarker(ToolResult.error("Cannot verify the effect of quick-fix '" + chosen.checkId + "' at "
+            + chosen.location() + ". " + detail + " Other files or metadata may have changed."
+            + " Review get_project_errors before retrying."), chosen).toJson();
+    }
+
+    private static ToolResult atMarker(ToolResult result, MarkerMatch chosen)
+    {
+        result.put(KEY_CHECK_ID, chosen.checkId);
+        ModuleAddressAnswer module = chosen.module();
+        if (module != null)
+        {
+            module.toMap().forEach(result::put);
+            if (chosen.line != null) result.put(KEY_LINE, chosen.line);
+        }
+        else if (chosen.objectPresentation != null && !chosen.objectPresentation.isEmpty())
+        {
+            result.put(KEY_OBJECT, chosen.objectPresentation);
+        }
+        return result;
     }
 
     /**

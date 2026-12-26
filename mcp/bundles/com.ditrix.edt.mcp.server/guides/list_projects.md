@@ -6,7 +6,7 @@ Every project in the EDT workspace, with the state and metadata you need to pick
 - To tell configuration projects from extension projects, or to see a project's natures.
 
 ## Parameter details
-- `format` (optional, default `md`) - the output format. `md` renders the human Markdown table; `json` returns the same rows as a machine payload in `structuredContent`, for a programmatic consumer that would otherwise have to scrape the table (this is what the multi-EDT proxy uses to build its routing).
+- `format` (optional, default `md`) - the output format. Unrecognized values use `md`. `md` renders the human Markdown table; `json` returns the same rows as a machine payload in `structuredContent`, for a programmatic consumer that would otherwise have to scrape the table (this is what the multi-EDT proxy uses to build its routing).
 
 It always lists the whole workspace - there is no filter.
 

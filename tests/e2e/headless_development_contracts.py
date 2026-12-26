@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from harness import (PENDING_PREFIX, assert_ok, assert_contains, poll_disk_contains_all, rooted,
+from harness import (PENDING_PREFIX, assert_ok, assert_contains, assert_object_fix_execution, poll_disk_contains_all, rooted,
                      wait_for_named_projects_ready)
 
 
@@ -48,6 +48,7 @@ def run_quick_fix(invoke, project):
         "checkId": "md-object-duplicate-uuid", "index": 1})
     after = [path.read_bytes() for path in files]
     assert before != after, "a real quick fix must reach disk before another MCP call"
+    assert_object_fix_execution(result, "md-object-duplicate-uuid")
     assert result.structured["appliedVariant"], result.structured
     assert all(_registered(project, "Catalog." + name) for name in ("HeadlessFixEnglish", "ИсправлениеБезОкна"))
 

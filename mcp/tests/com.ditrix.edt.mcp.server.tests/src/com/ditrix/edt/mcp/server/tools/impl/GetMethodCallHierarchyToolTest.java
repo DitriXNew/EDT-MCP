@@ -21,7 +21,11 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.OutgoingCalls;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.eclipse.core.runtime.ILogListener;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Platform;
 import org.junit.Test;
+import org.osgi.framework.FrameworkUtil;
 
 import com._1c.g5.v8.dt.bsl.model.BslFactory;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
@@ -1471,6 +1475,77 @@ public class GetMethodCallHierarchyToolTest
         finally
         {
             pluginField.set(null, savedPlugin);
+        }
+    }
+
+    @Test
+    public void failedOutgoingWalkNeverClaimsAnEmptyOrCompleteResult() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = org.mockito.Mockito.mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+            var failure = new IllegalStateException("private detail");
+            org.mockito.Mockito.when(module.eAllContents()).thenThrow(failure);
+            String answer = outgoingWithWarning(fixture, module, "CommonModule.EnglishName", failure);
+            assertTrue(answer, answer.contains("**Complete:** no - outgoing scan stopped (IllegalStateException)."));
+            assertTrue(answer, answer.contains("**Distinct targets seen:** 0"));
+            assertFalse(answer, answer.contains("No outgoing calls found"));
+            assertFalse(answer, answer.contains("Total distinct targets"));
+            assertFalse(answer, answer.contains("private detail"));
+        }
+    }
+
+    @Test
+    public void outgoingWalkKeepsTheTargetBeforeTheFailure() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = org.mockito.Mockito.mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+            var call = BslFactory.eINSTANCE.createInvocation();
+            var access = BslFactory.eINSTANCE.createStaticFeatureAccess();
+            access.setName("Calculate");
+            call.setMethodAccess(access);
+            @SuppressWarnings("unchecked")
+            org.eclipse.emf.common.util.TreeIterator<org.eclipse.emf.ecore.EObject> walk =
+                org.mockito.Mockito.mock(org.eclipse.emf.common.util.TreeIterator.class);
+            org.mockito.Mockito.when(module.eAllContents()).thenReturn(walk);
+            var failure = new IllegalStateException("private detail");
+            org.mockito.Mockito.when(walk.hasNext()).thenReturn(true).thenThrow(failure);
+            org.mockito.Mockito.when(walk.next()).thenReturn(call);
+            String answer = outgoingWithWarning(fixture, module, "ОбщийМодуль.Код", failure);
+            assertTrue(answer, answer.contains("**Complete:** no"));
+            assertTrue(answer, answer.contains("**Distinct targets seen:** 1"));
+            assertTrue(answer, answer.contains("| (local) | Calculate | 1 |"));
+            assertFalse(answer.contains("Total distinct targets"));
+        }
+    }
+
+    private static String outgoingWithWarning(HeadlessReadFixture fixture, com._1c.g5.v8.dt.bsl.model.Module module,
+        String fqn, Exception failure) throws Exception
+    {
+        var recorded = new java.util.ArrayList<IStatus>();
+        var log = Platform.getLog(FrameworkUtil.getBundle(OutgoingCalls.class));
+        ILogListener listener = (status, plugin) -> {
+            if (status.getException() == failure) recorded.add(status);
+        };
+        log.addLogListener(listener);
+        try
+        {
+            String answer = fixture.callWindowed(new GetMethodCallHierarchyTool((project, path) -> module),
+                Map.of("direction", "outgoing", "fqn", fqn));
+            assertFalse(answer, answer.contains("private detail"));
+            assertEquals("the partial answer must have exactly one matching diagnostic", 1, recorded.size());
+            IStatus warning = recorded.get(0);
+            assertEquals(IStatus.WARNING, warning.getSeverity());
+            assertEquals("Outgoing call scan stopped in " + fixture.name() + " at CommonModule."
+                + fqn.substring(fqn.indexOf('.') + 1) + " Module", warning.getMessage());
+            org.junit.Assert.assertSame(failure, warning.getException());
+            assertTrue(warning.getException().getStackTrace().length > 0);
+            return answer;
+        }
+        finally
+        {
+            log.removeLogListener(listener);
         }
     }
 }

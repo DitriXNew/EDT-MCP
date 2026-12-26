@@ -27,8 +27,11 @@ skills; do not broaden maintenance to the workspace or unrelated projects.
    `revalidate_objects`; use `apply_quick_fix`, `clean_project`, or
    `resync_to_disk` only when current evidence and help select that operation.
    Apply a quick fix only for an authorized exact marker and variant, then
-   inspect its diff. Before `clean_project`, prove the exact project has no
-   unsaved in-memory model edits; preserve any through the current supported,
+   inspect its diff. A fix marked `interactive` requires the IDE. For an
+   object-level `verified: false` success, use `get_project_errors` after
+   revalidation to confirm the marker is gone. Check `get_metadata_details`
+   before retrying. Before `clean_project`, prove the exact project has no
+   unsaved in-memory model edits. Preserve any through the current supported,
    authorized save/resync route, or stop if safety cannot be proved. Always pass
    the exact project; omission rebuilds every EDT project. After any clean,
    poll `list_projects` with `format=json` and bounded backoff for at most five

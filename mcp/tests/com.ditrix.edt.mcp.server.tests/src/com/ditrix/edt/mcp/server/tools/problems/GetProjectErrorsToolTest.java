@@ -74,6 +74,7 @@ import com.e1c.g5.v8.dt.check.settings.CheckUid;
 import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.ErrorInfo;
+import com.ditrix.edt.mcp.server.utils.QuickFixRegistration;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -323,7 +324,8 @@ public class GetProjectErrorsToolTest
         ICheckRepository checkRepository = mock(ICheckRepository.class);
         when(checkRepository.getUidForShortUid(eq("SU23"), any(IProject.class))).thenReturn(uid); //$NON-NLS-1$
         IFixRepository fixRepository = mock(IFixRepository.class);
-        when(fixRepository.hasFixes(uid)).thenReturn(true);
+        org.mockito.Mockito.doReturn(List.of(mock(com.e1c.g5.v8.dt.check.qfix.IFix.class)))
+            .when(fixRepository).getFixes(uid);
         int[] shown = {0};
         int[] filteredOut = {0};
 
@@ -331,7 +333,7 @@ public class GetProjectErrorsToolTest
             Collections.emptySet()), checkRepository, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
-        assertTrue(error.hasQuickFix);
+        assertEquals(QuickFixRegistration.AUTOMATED, error.fix);
     }
 
     @Test
@@ -343,7 +345,7 @@ public class GetProjectErrorsToolTest
         ICheckRepository checkRepository = mock(ICheckRepository.class);
         when(checkRepository.getUidForShortUid(eq("SU23"), any(IProject.class))).thenReturn(uid); //$NON-NLS-1$
         IFixRepository fixRepository = mock(IFixRepository.class);
-        when(fixRepository.hasFixes(uid)).thenReturn(false);
+        when(fixRepository.getFixes(uid)).thenReturn(Collections.emptyList());
         int[] shown = {0};
         int[] filteredOut = {0};
 
@@ -351,7 +353,7 @@ public class GetProjectErrorsToolTest
             Collections.emptySet()), checkRepository, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
-        assertFalse(error.hasQuickFix);
+        assertEquals(QuickFixRegistration.NONE, error.fix);
     }
 
     @Test
@@ -369,7 +371,7 @@ public class GetProjectErrorsToolTest
             Collections.emptySet()), checkRepository, null, shown, filteredOut);
 
         assertNotNull(error);
-        assertFalse(error.hasQuickFix);
+        assertEquals(QuickFixRegistration.NONE, error.fix);
     }
 
     @Test
@@ -386,7 +388,7 @@ public class GetProjectErrorsToolTest
             Collections.emptySet()), null, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
-        assertFalse(error.hasQuickFix);
+        assertEquals(QuickFixRegistration.NONE, error.fix);
     }
 
     @Test
@@ -401,7 +403,7 @@ public class GetProjectErrorsToolTest
         ICheckRepository checkRepository = mock(ICheckRepository.class);
         when(checkRepository.getUidForShortUid(eq("SU23"), any(IProject.class))).thenReturn(uid); //$NON-NLS-1$
         IFixRepository fixRepository = mock(IFixRepository.class);
-        when(fixRepository.hasFixes(uid)).thenThrow(new RuntimeException("repository unavailable")); //$NON-NLS-1$
+        when(fixRepository.getFixes(uid)).thenThrow(new RuntimeException("repository unavailable")); //$NON-NLS-1$
         int[] shown = {0};
         int[] filteredOut = {0};
 
@@ -409,7 +411,7 @@ public class GetProjectErrorsToolTest
             Collections.emptySet()), checkRepository, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
-        assertFalse(error.hasQuickFix);
+        assertEquals(QuickFixRegistration.NONE, error.fix);
     }
 
     // ========== buildIfMatches: filters ==========
@@ -3535,5 +3537,22 @@ public class GetProjectErrorsToolTest
     private static final class ExtraInfoMap extends HashMap<String, String> implements IExtraInfoMap
     {
         private static final long serialVersionUID = 1L;
+    }
+
+    @Test
+    public void interactiveRegistrationNeverPrintsYes()
+    {
+        ErrorInfo error = new ErrorInfo();
+        error.checkId = "doc-comment-parameter-section";
+        error.message = "Missing parameter";
+        error.objectPresentation = "CommonModule.Calc";
+        error.fix = QuickFixRegistration.INTERACTIVE;
+        for (boolean detailed : new boolean[] { true, false })
+        {
+            StringBuilder md = new StringBuilder();
+            assertEquals(1, ProblemTable.appendProblemsPage(md, List.of(error), 0, 1, detailed, 10000));
+            assertTrue(md.toString(), md.toString().contains("| `doc-comment-parameter-section` | interactive |"));
+            assertFalse(md.toString().contains("| yes |"));
+        }
     }
 }

@@ -172,50 +172,26 @@ public final class OutgoingCalls
         }
 
         String moduleLabel = CallerReport.moduleLabel(moduleFile);
-        Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, moduleLabel, projectName);
-
-        return formatOutgoingOutput(moduleLabel, scoped ? methodName : null,
-            new ArrayList<>(targets.values()), limit) + Objects.toString(footer, ""); //$NON-NLS-1$
-    }
-
-    /**
-     * Walks a scope's AST and aggregates every {@link Invocation} into distinct outgoing targets,
-     * keyed by {@code qualifier + "." + method} in first-seen order. A per-file parse failure never
-     * aborts the aggregation: it is logged and the targets collected so far are returned (mirroring
-     * the candidate-scan resilience of {@link CallHierarchyService#findCallers}). Extracted from {@link #findOutgoing}
-     * to keep that method's complexity in check.
-     *
-     * @param scope the AST root to walk (a single method or the whole module)
-     * @param extApiPrefix the literal external-API qualifier prefix (case-insensitive)
-     * @param moduleLabel the module's address, used only for the failure log message
-     * @param projectName the project whose restart evidence protects the partial-result catch
-     * @return the first-seen-ordered map of aggregated targets (possibly empty, never {@code null})
-     */
-    private static Map<String, OutgoingTarget> aggregateOutgoing(EObject scope, String extApiPrefix,
-        String moduleLabel, String projectName)
-    {
-        // First-seen-ordered aggregation keyed by qualifier + "." + method.
         Map<String, OutgoingTarget> targets = new LinkedHashMap<>();
+        String failure = null;
         try
         {
             for (Iterator<EObject> iter = scope.eAllContents(); iter.hasNext();)
             {
-                EObject obj = iter.next();
-                if (obj instanceof Invocation)
+                if (iter.next() instanceof Invocation invocation)
                 {
-                    accumulateOutgoing((Invocation)obj, extApiPrefix, targets);
+                    accumulateOutgoing(invocation, extApiPrefix, targets);
                 }
             }
         }
         catch (Exception e)
         {
             CandidateModules.rethrowIfContextRestart(e, projectName);
-            // Per-file parse failure must never abort the aggregation; log and continue with what
-            // was collected so far (mirrors the candidate-scan resilience of findCallers).
-            Log.warning("Failed to walk module for outgoing calls " + moduleLabel //$NON-NLS-1$
-                + ": " + e.getMessage()); //$NON-NLS-1$
+            Log.warning("Outgoing call scan stopped in " + projectName + " at " + moduleLabel, e);
+            failure = e.getClass().getSimpleName();
         }
-        return targets;
+        return formatOutgoingOutput(moduleLabel, scoped ? methodName : null,
+            new ArrayList<>(targets.values()), limit, failure) + Objects.toString(footer, ""); //$NON-NLS-1$
     }
 
     /**
@@ -273,10 +249,11 @@ public final class OutgoingCalls
      * @param methodName the scoping method name, or {@code null} for a module-wide scope
      * @param targets the aggregated distinct targets in first-seen order
      * @param limit the maximum number of rows to render
+     * @param failure exception type if the walk stopped early
      * @return the rendered Markdown
      */
     private static String formatOutgoingOutput(String moduleLabel, String methodName,
-        List<OutgoingTarget> targets, int limit)
+        List<OutgoingTarget> targets, int limit, String failure)
     {
         int totalDistinct = targets.size();
         int shown = Math.min(totalDistinct, limit);
@@ -289,13 +266,23 @@ public final class OutgoingCalls
         }
         sb.append("\n\n"); //$NON-NLS-1$
         sb.append("**Direction:** Outgoing calls (aggregated targets)\n"); //$NON-NLS-1$
-        sb.append("**Total distinct targets:** ").append(totalDistinct); //$NON-NLS-1$
+        if (failure != null)
+        {
+            sb.append("**Complete:** no - outgoing scan stopped (").append(failure)
+                .append("). Later calls may be missing. Retry or narrow with methodName.\n");
+            sb.append("**Distinct targets seen:** ");
+        }
+        else
+        {
+            sb.append("**Complete:** yes\n**Total distinct targets:** ");
+        }
+        sb.append(totalDistinct); //$NON-NLS-1$
         sb.append(Pagination.truncationNotice(shown, totalDistinct));
         sb.append("\n\n"); //$NON-NLS-1$
 
         if (targets.isEmpty())
         {
-            sb.append("No outgoing calls found.\n"); //$NON-NLS-1$
+            if (failure == null) sb.append("No outgoing calls found.\n"); //$NON-NLS-1$
             return sb.toString();
         }
 

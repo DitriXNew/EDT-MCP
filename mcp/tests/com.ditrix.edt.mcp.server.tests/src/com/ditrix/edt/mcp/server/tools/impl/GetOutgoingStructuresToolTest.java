@@ -429,10 +429,11 @@ public class GetOutgoingStructuresToolTest
         method.getStatements().add(insertStatement("П", "Сумма")); //$NON-NLS-1$ //$NON-NLS-2$
         method.getStatements().add(outgoingCallStatement("Модуль", "Метод", "П")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        JsonArray records = new JsonArray();
-        boolean truncated = new GetOutgoingStructuresTool().collectMethodRecords(method, null, 100, records);
-
-        assertFalse(truncated);
+        JsonObject page = JsonParser.parseString(new GetOutgoingStructuresTool()
+            .page(java.util.List.of(method), null, 1, 0)).getAsJsonObject();
+        JsonArray records = page.getAsJsonArray("structures");
+        assertFalse(page.get("truncated").getAsBoolean());
+        assertFalse(page.has("nextOffset"));
         // EXACTLY one structure: the two .Вставить calls are structure-building, not outgoing consumers.
         assertEquals(1, records.size());
         JsonObject rec = records.get(0).getAsJsonObject();
@@ -459,8 +460,8 @@ public class GetOutgoingStructuresToolTest
         method.getStatements().add(outgoingCallStatement("Обмен", "Записать", "Данные")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         method.getStatements().add(outgoingCallStatement("Обмен", "Учесть", "Число")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        JsonArray records = new JsonArray();
-        new GetOutgoingStructuresTool().collectMethodRecords(method, null, 100, records);
+        JsonArray records = JsonParser.parseString(new GetOutgoingStructuresTool()
+            .page(java.util.List.of(method), null, 100, 0)).getAsJsonObject().getAsJsonArray("structures");
 
         assertEquals(3, records.size());
         String[] called = {"Передать", "Записать", "Учесть"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -482,8 +483,8 @@ public class GetOutgoingStructuresToolTest
         method.setName("Метод"); //$NON-NLS-1$
         method.getStatements().add(outgoingCallStatement("Модуль", "Метод", "П")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        JsonArray records = new JsonArray();
-        new GetOutgoingStructuresTool().collectMethodRecords(method, "Other", 100, records); //$NON-NLS-1$
+        JsonArray records = JsonParser.parseString(new GetOutgoingStructuresTool()
+            .page(java.util.List.of(method), "Other", 100, 0)).getAsJsonObject().getAsJsonArray("structures"); //$NON-NLS-1$
         assertTrue("a non-matching qualifier filter drops the call", records.isEmpty()); //$NON-NLS-1$
     }
 
@@ -623,5 +624,28 @@ public class GetOutgoingStructuresToolTest
                 fixture.assertWindowedReadsStayedOnCaller(true);
             }
         }
+    }
+
+    @Test
+    public void pagingCountsMatchingRecordsAcrossMethodsOnly()
+    {
+        Procedure first = BslFactory.eINSTANCE.createProcedure();
+        first.setName("Start");
+        first.getStatements().add(outgoingCallStatement("Service", "Send", "Data"));
+        Procedure next = BslFactory.eINSTANCE.createProcedure();
+        next.setName("Далее");
+        next.getStatements().add(outgoingCallStatement("Other", "Ignore", "Data"));
+        next.getStatements().add(outgoingCallStatement("Service", "Принять", "Данные"));
+        var tool = new GetOutgoingStructuresTool();
+        var page = JsonParser.parseString(tool.page(java.util.List.of(first, next), "Service", 1, 0)).getAsJsonObject();
+        assertTrue(page.get("truncated").getAsBoolean());
+        assertEquals(1, page.get("nextOffset").getAsInt());
+        assertEquals("Далее", page.get("stoppedIn").getAsString());
+        assertEquals(0, page.get("unscannedMethods").getAsInt());
+        var last = JsonParser.parseString(tool.page(java.util.List.of(first, next), "Service", 1, 1)).getAsJsonObject();
+        assertFalse(last.get("truncated").getAsBoolean());
+        assertEquals("Принять", last.getAsJsonArray("structures").get(0).getAsJsonObject().get("calledMethod").getAsString());
+        assertFalse(JsonParser.parseString(tool.page(java.util.List.of(first, next), "Service", 2, 0))
+            .getAsJsonObject().get("truncated").getAsBoolean());
     }
 }

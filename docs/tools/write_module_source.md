@@ -164,6 +164,8 @@ For other source and target pairs, transfer the text in two calls.
 Both calls are all-or-nothing and refuse, before writing: a name not found, declared more than once (preprocessor branches) or without its terminator; a name given twice; `source` together with `fromFqn`; and, for a copy, the source module itself as the target, a name the target already declares (so a repeated copy is refused), a method inside or crossing an `#If` block (the copy would drop the condition) and a method with an interception annotation (`&Before`, `&After`, `&Around`, `&ChangeAndValidate`; it names a method of the extended module), except into the same module of another extension of the same configuration via `fromProjectName` - there a second interception of one base method that EDT reports as an error (the same kind twice, `&Around` with `&After`/`&Before`) is refused. Calls to the moved methods elsewhere are not rewritten: find them with `find_references`, qualify them (`NewModule.Method(`), then check `get_project_errors`.
 
 ## Lost-update guards
+If an open editor has unsaved changes in the target module, the tool refuses the write. Save the editor and call `read_module_source` again before retrying.
+
 
 Concurrent edits between your read and write are caught by:
 - `expectedHash` (ANY mode; REQUIRED for edits, the line modes, method-targeted modes, deleteMethods and deleteModule): pass the opaque `contentHash` from your last `read_module_source` / `read_method_source` / `write_module_source`. If the module changed, the write is rejected. Cheapest (a fixed-size token, not the whole file). Omit it when creating a new module, because there is no existing content to match.

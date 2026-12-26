@@ -77,6 +77,8 @@ A call on a module obtained by name (`Module = Common.CommonModule("Prices")`) i
 Each distinct pair reports the number of call sites (`Count`) and the smallest source line where it first appears (`First line`). The `ExtAPI` column is `yes` when the qualifier literally starts with `extApiPrefix` (case-insensitive); the synthetic `(local)` and `(expr)` tokens are always `-`.
 
 ## Output
+For `outgoing`, a finished scan reports `**Complete:** yes` and `**Total distinct targets:**` even when `limit` hides rows. A failed scan reports `**Complete:** no` with the exception type and `**Distinct targets seen:**`. Counts apply only to calls seen so far. Retry or narrow with `methodName`.
+
 Markdown table.
 - Callers, `depth=1` (default): # / fqn / moduleType / Method / Line / Call Code / Context.
 - Callers, `depth>1`: # / Level / fqn / moduleType / Method / Line / Via # / Flags (one row per unique caller) - see "Transitive callers" above.

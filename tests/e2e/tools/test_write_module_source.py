@@ -34,6 +34,7 @@ import tempfile
 import time
 
 from harness import (
+    dirty_calc_address, follow_pending,
     clean_call,
     export_call, export_output_settled,
     call, assert_ok, assert_error, assert_error_quality,
@@ -88,8 +89,21 @@ def _syntax_errors_edit(expected, selection=None, **edit):
         args["syntaxErrors"] = selection
     result = call("write_module_source", args)
     assert_ok(result, "edit module for synchronous parser report")
+    assert_not_contains(result.text, "An open editor has unsaved changes", "clean target")
     _assert_module_disk_text(expected, "synchronous syntax diagnostics keep the actual edit")
     return result
+
+
+@e2e_test(tool="write_module_source", kind="write")
+def test_dirty_editor_blocks_search_replace():
+    result = follow_pending(call("write_module_source", dict(dirty_calc_address(), mode="searchReplace",
+                                                             oldSource="Add(1, 2)", source="Add(2, 1)")))
+    message = assert_error(result, "dirty target")
+    assert_error_quality(message, names=["CommonModule.Calc Module"], suggests=["read_module_source"])
+    assert "An open editor has unsaved changes in CommonModule.Calc Module. Nothing was written." in message, message
+    assert "contentHash" not in (result.structured or {}), result.structured
+    assert_not_contains(result.text, "contentHash:", "refused write has no saved revision")
+    assert_no_diff()
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")

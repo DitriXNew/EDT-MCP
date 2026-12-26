@@ -6,6 +6,9 @@
 
 package com.ditrix.edt.mcp.server.tools.symbol;
 
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+
 import org.eclipse.core.resources.IFile;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
@@ -17,6 +20,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.xtext.ui.editor.XtextEditor;
+import org.eclipse.xtext.ui.editor.model.IXtextDocument;
 
 import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService.Outcome;
 
@@ -83,17 +87,23 @@ final class SymbolEditor
             return Outcome.failure("Could not get source viewer"); //$NON-NLS-1$
         }
 
+        return inspectViewer(sourceViewer, line, column, xtextEditor::getDocument, xtextEditor::isDirty);
+    }
+
+    Outcome inspectViewer(ISourceViewer sourceViewer, int line, int column, Supplier<IXtextDocument> model,
+        BooleanSupplier dirty) throws Exception
+    {
         IDocument document = sourceViewer.getDocument();
         if (document == null)
         {
             return Outcome.failure("Could not get document"); //$NON-NLS-1$
         }
 
-        return inspectPosition(xtextEditor, sourceViewer, document, line, column);
+        return inspectPosition(model, sourceViewer, document, line, column).fromEditor(dirty.getAsBoolean());
     }
 
-    private Outcome inspectPosition(XtextEditor xtextEditor, ISourceViewer sourceViewer, IDocument document,
-        int line, int column) throws Exception
+    private Outcome inspectPosition(Supplier<IXtextDocument> model, ISourceViewer sourceViewer,
+        IDocument document, int line, int column) throws Exception
     {
         // Calculate offset from line and column (1-based to 0-based)
         int offset;
@@ -129,7 +139,7 @@ final class SymbolEditor
         }
 
         // === Level 2: EObject analysis ===
-        String eobjectResult = SymbolModel.resolveEObjectInfoFromDocument(xtextEditor.getDocument(), offset);
+        String eobjectResult = SymbolModel.resolveEObjectInfoFromDocument(model.get(), offset);
         if (eobjectResult != null && !eobjectResult.isEmpty())
         {
             return Outcome.value(eobjectResult);

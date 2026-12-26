@@ -21,6 +21,7 @@ rubber-stamping.
 import xml.etree.ElementTree as ET
 
 from harness import (
+    dirty_calc_address,
     module_address,
     rewrite_module,
     module_file,
@@ -34,6 +35,17 @@ from harness import (
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy paths
 # ──────────────────────────────────────────────────────────────────────────────
+@e2e_test(tool="validate_query", kind="read")
+def test_dirty_editor_is_excluded_from_saved_queries():
+    result = follow_pending(call("validate_query", dirty_calc_address()))
+    assert_ok(result, "dirty Calc saved queries")
+    data = result.structured
+    assert data["foundCount"] == 0 and data["queries"] == [], data
+    assert data["note"] == (f"An open editor has unsaved changes in /{PROJECT}/src/CommonModules/Calc/Module.bsl"
+                            "; this answer shows the saved file. Save the editor to read its text."), data
+    assert_no_diff()
+
+
 @e2e_test(tool="validate_query", kind="read")
 def test_deep_function_nesting_is_refused_before_native_parsing_fast():
     for function, select in (("ISNULL", "SELECT"), ("ЕСТЬNULL", "ВЫБРАТЬ")):
@@ -604,6 +616,7 @@ def test_stored_module_queries_map_diagnostics_and_skip_dynamic_in_both_language
             r = call("validate_query", {"projectName": PROJECT, "fqn": address, **scope})
             assert_ok(r, "stored bilingual module queries")
             payload = r.structured
+            assert "note" not in payload, payload
             assert payload and payload["foundCount"] == 3 and payload["skippedCount"] == 2, payload
             assert payload["fqn"] == fqn and payload["moduleType"] == "Module", payload
             assert "modulePath" not in payload and ".bsl" not in r.text, payload
@@ -820,4 +833,27 @@ def test_fixture_query_corpus_does_not_produce_false_refusals():
         if r.structured.get("validationState") != "VALID":
             refusals.append((query, r.structured))
     assert not refusals, "false refusals in %d fixture queries: %r" % (len(corpus), refusals)
+    assert_no_diff()
+
+
+@e2e_test(tool="validate_query", kind="read")
+def test_plain_queries_reject_only_real_dcs_brace_tokens():
+    for prefix, clause in (("SELECT T.Ref FROM Catalog.Catalog AS T ", "{WHERE T.Code AS Code}"),
+                           ("ВЫБРАТЬ Т.Ссылка ИЗ Справочник.Catalog КАК Т ", "{ГДЕ Т.Код КАК Код}")):
+        args = dict(projectName=PROJECT, queryText=prefix + clause)
+        plain = follow_pending(call("validate_query", args))
+        assert_ok(plain, "plain query verdict")
+        data = plain.structured
+        assert data["dcsMode"] is False and data["valid"] is False and data["validationState"] == "INVALID", data
+        assert [issue for issue in data["issues"] if issue.get("code") == "dcs-braces"] == [
+            dict(severity="ERROR", origin="validator", code="dcs-braces", line=1, column=len(prefix) + 1,
+                 offset=len(prefix), message="DCS braces require dcsMode=true. Remove the braces for a plain query.")], data
+        dcs = follow_pending(call("validate_query", dict(args, dcsMode=True)))
+        assert_ok(dcs, "DCS query verdict")
+        verdict = dcs.structured
+        assert verdict["dcsMode"] is True and verdict["valid"] is True, verdict
+        assert all(issue.get("code") != "dcs-braces" for issue in verdict["issues"]), verdict
+    quoted = follow_pending(call("validate_query", dict(projectName=PROJECT, queryText='SELECT "{" AS Txt // {')))
+    assert_ok(quoted, "quoted and commented braces")
+    assert quoted.structured["valid"] is True and quoted.structured["errorCount"] == 0, quoted.structured
     assert_no_diff()

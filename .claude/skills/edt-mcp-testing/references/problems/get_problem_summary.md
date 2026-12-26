@@ -18,7 +18,7 @@ To summarize the whole workspace instead, call with no arguments:
 ```
 get_problem_summary()
 ```
-(`projectName` is the only parameter; the input schema is `{ projectName?: string }`.)
+Repeat with `groupBy="check"`. Expect `| Check code | Severity | Count | Fix registered | Modules |`. Compare `Fix registered` with `get_project_errors` for the same check. An `interactive` cell means every registered fix requires the IDE. A `yes` cell means a potentially automated fix is registered.
 
 **Result.** Markdown resource (`embedded://get_problem_summary.md`), not a JSON envelope. Real output captured from the live workspace:
 ```markdown

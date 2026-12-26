@@ -432,4 +432,35 @@ public class QueryValidationServiceTest
         assertEquals(3, issue.column());
         assertEquals(21, issue.offset());
     }
+
+    @Test
+    public void onlyPlainQueriesRejectAnOpeningBraceToken()
+    {
+        for (String select : List.of("SELECT", "ВЫБРАТЬ"))
+        {
+            String prefix = select + " \"{\" // {\r\n  ";
+            var builder = new org.eclipse.xtext.nodemodel.impl.NodeModelBuilder();
+            var root = builder.newRootNode(prefix + "{");
+            var node = builder.newCompositeNode(null, 0, root);
+            builder.newLeafNode(0, select.length() + 1, null, false, null, node);
+            builder.newLeafNode(select.length() + 1, 3, null, false, null, node);
+            builder.newLeafNode(select.length() + 4, prefix.length() - select.length() - 4, null, true, null, node);
+            var parsed = mock(org.eclipse.xtext.parser.IParseResult.class);
+            when(parsed.getRootNode()).thenReturn(root);
+            XtextResource resource = spy(resource());
+            doReturn(parsed).when(resource).getParseResult();
+            var computer = mock(DbViewFieldComputer.class);
+            assertEquals(QueryValidationService.State.VALID,
+                QueryValidationService.inspect(resource, validator(), computer, false).state());
+            builder.newLeafNode(prefix.length(), 1, null, false, null, node);
+            assertEquals(QueryValidationService.State.VALID,
+                QueryValidationService.inspect(resource, validator(), computer, true).state());
+            var result = QueryValidationService.inspect(resource, validator(), computer, false);
+            assertEquals(QueryValidationService.State.INVALID, result.state());
+            assertEquals(List.of(Map.of("line", 2, "column", 3, "offset", prefix.length(), "severity", "ERROR",
+                "origin", "validator", "code", "dcs-braces",
+                "message", "DCS braces require dcsMode=true. Remove the braces for a plain query.")),
+                result.values().get("issues"));
+        }
+    }
 }

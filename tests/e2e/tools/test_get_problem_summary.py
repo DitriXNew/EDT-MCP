@@ -40,7 +40,7 @@ import re
 import time
 
 from harness import (
-    module_address,
+    module_address, seed_interactive_fix,
     module_file,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, _fail,
@@ -293,3 +293,16 @@ def test_the_old_module_paths_parameter_is_refused():
                      "the retired modulePaths parameter")
     assert_error_quality(e, names=["modulePaths"], suggests=["fqn", "modules"], ctx="retired modulePaths")
     assert_no_diff("a refused call must not touch the project on disk")
+
+
+@e2e_test(tool="get_problem_summary", kind="write-metadata")
+def test_interactive_only_group_is_not_advertised_as_automated():
+    seed_interactive_fix()
+    check = "doc-comment-parameter-section"
+    result = call("get_problem_summary", dict(projectName=PROJECT, groupBy="check", checkId=check,
+                                               modules=[{"fqn": "CommonModule.OK"}]))
+    assert_ok(result, "interactive registration")
+    rows = [_cells(row) for row in _data_rows(result.text)]
+    assert len(rows) == 1 and rows[0][0] == "`" + check + "`", rows
+    assert rows[0][2:] == ["1", "interactive", "1"], rows
+    assert_not_contains(result.text, "| yes |", "no automated registration")

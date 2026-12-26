@@ -85,6 +85,7 @@ public class ValidateQueryModuleTest
             "/P/src/CommonModules/Saved/Module.bsl"); //$NON-NLS-1$
         when(project.getFile(any(org.eclipse.core.runtime.IPath.class))).thenReturn(file);
         when(file.exists()).thenReturn(true);
+        when(file.getFullPath()).thenReturn(new org.eclipse.core.runtime.Path("/P/src/CommonModules/Saved/Module.bsl"));
         when(file.getCharset()).thenReturn("UTF-8");
         when(file.getProjectRelativePath()).thenReturn(new org.eclipse.core.runtime.Path("src/CommonModules/Saved/Module.bsl"));
         when(file.getProject()).thenReturn(project);
@@ -143,5 +144,26 @@ public class ValidateQueryModuleTest
         assertEquals("PARTIAL", query.get("validationState").getAsString());
         assertFalse(query.get("validationComplete").getAsBoolean());
         assertTrue(query.get("incompleteReason").getAsString().contains("Wait for project loading"));
+    }
+
+    @Test
+    public void savedModuleQueryVerdictReportsAnUnsavedEditor() throws Exception
+    {
+        try (var fixture = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        {
+            var file = fixture.file("src/CommonModules/Цены/Module.bsl",
+                "Процедура Цены()\n Текст = \"ВЫБРАТЬ 1\";\nКонецПроцедуры\n");
+            var service = mock(QueryValidationService.class);
+            when(service.validate(fixture.project(), "ВЫБРАТЬ 1", false, CancelIndicator.NullImpl))
+                .thenReturn(QueryValidationFixture.result(false));
+            String answer = com.ditrix.edt.mcp.server.utils.SavedModuleSourceTest.withDirtyEditor(file,
+                () -> new ValidateQueryTool(service).doValidateModule(fixture.project(), file, "Цены", false,
+                    CancelIndicator.NullImpl));
+            var result = JsonParser.parseString(answer).getAsJsonObject();
+            assertEquals(answer, 1, result.get("foundCount").getAsInt());
+            assertEquals(2, result.getAsJsonArray("queries").get(0).getAsJsonObject().get("line").getAsInt());
+            assertEquals("An open editor has unsaved changes in " + file.getFullPath()
+                + "; this answer shows the saved file. Save the editor to read its text.", result.get("note").getAsString());
+        }
     }
 }

@@ -183,6 +183,16 @@ def test_each_record_names_the_called_method_and_the_enclosing_one():
             {"qualifier": "Обмен", "calledMethod": "Учесть", "method": "Отправить", "line": 7,
              "arg": "Номер", "keys": []},
         ], s["structures"]
+        args = {"projectName": PROJECT, "fqn": CALC, "method": "Отправить"}
+        exact = _validate_envelope(call("get_outgoing_structures", dict(args, limit=3)), "exact limit")
+        assert exact == dict(s, truncated=False) and "nextOffset" not in exact, exact
+        first = _validate_envelope(call("get_outgoing_structures", dict(args, limit=2)), "first page")
+        assert first == dict(success=True, structures=s["structures"][:2], structureCount=2, truncated=True,
+                             nextOffset=2, stoppedIn="Отправить", unscannedMethods=0,
+                             hint="Repeat with offset=nextOffset or narrow by method or qualifier."), first
+        last = _validate_envelope(call("get_outgoing_structures", dict(args, offset=first["nextOffset"], limit=1)),
+                                  "last page")
+        assert last == dict(success=True, structures=s["structures"][2:], structureCount=1, truncated=False), last
     finally:
         assert_ok(rewrite_module(module_address(CALC_FILE), original), "restore Calc")
     assert_no_diff("restored the original Calc module after reading its outgoing calls")

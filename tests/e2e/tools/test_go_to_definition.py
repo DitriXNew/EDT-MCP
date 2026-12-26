@@ -290,7 +290,8 @@ def test_metadata_fqn_resolves_object_definition():
     assert_contains(r.text, "name: Catalog",
                     "the resolved object name must be Catalog")
     # Fixture Catalog has only a form, no .bsl -> the explicit empty-modules marker.
-    assert_contains(r.text, "No BSL modules found",
+    assert_not_contains(r.text, "Could not list BSL modules", "the folder was readable")
+    assert_contains(r.text, "No BSL modules found for this object.",
                     "Catalog.Catalog has no .bsl modules -> the empty marker")
     # Mutation guard: a metadata object is not a method -> no method frontmatter.
     assert_not_contains(r.text, "method:",

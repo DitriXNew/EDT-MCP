@@ -80,7 +80,7 @@ public class GetCheckDescriptionToolTest
     @Test
     public void testProjectNameIsOptional()
     {
-        // Only checkId is required; projectName is opt-in (UID resolution only).
+        // Only checkId is required; projectName selects effective severity or resolves a short UID.
         String schema = new GetCheckDescriptionTool().getInputSchema();
         int requiredIdx = schema.indexOf("\"required\""); //$NON-NLS-1$
         assertTrue("schema must declare a required array", requiredIdx >= 0); //$NON-NLS-1$
@@ -243,5 +243,36 @@ public class GetCheckDescriptionToolTest
         assertNull(GetCheckDescriptionTool.resolveSymbolicCheckUid("", project, repo)); //$NON-NLS-1$
         assertNull(GetCheckDescriptionTool.resolveSymbolicCheckUid("SU23", null, repo)); //$NON-NLS-1$
         assertNull(GetCheckDescriptionTool.resolveSymbolicCheckUid("SU23", project, null)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void currentAndDefaultRowsReplaceTheStaleBundledValues()
+    {
+        String id = "common-module-type";
+        String body = com.ditrix.edt.mcp.server.utils.CheckDescriptionLoader.load(id);
+        var repo = mock(ICheckRepository.class);
+        var project = mock(IProject.class);
+        var uid = new CheckUid(id, "com.e1c.v8codestyle.md");
+        var description = mock(com.e1c.g5.v8.dt.check.settings.ICheckDescription.class);
+        var settings = mock(com.e1c.g5.v8.dt.check.settings.ICheckSettings.class);
+        when(repo.getChecksWithDescriptions()).thenReturn(Map.of(uid, description));
+        when(repo.getCheckUidForCheckId(id, project)).thenReturn(java.util.Set.of(uid));
+        when(repo.getUidForShortUid("SU201", project)).thenReturn(uid);
+        when(repo.getSettings(uid, project)).thenReturn(settings);
+        when(settings.getSeverity()).thenReturn(com.e1c.g5.v8.dt.check.settings.IssueSeverity.MINOR);
+        when(description.getSeverity()).thenReturn(com.e1c.g5.v8.dt.check.settings.IssueSeverity.BLOCKER);
+        when(description.getType()).thenReturn(com.e1c.g5.v8.dt.check.settings.IssueType.CODE_STYLE);
+        String defaults = body.replace("| **Severity** | `MAJOR` |", "| **Severity** | `BLOCKER` |")
+            .replace("| **Type** | `WARNING` |", "| **Type** | `CODE_STYLE` |");
+        assertTrue(defaults.contains("| **Severity** | `BLOCKER` |"));
+        assertTrue(defaults.contains("| **Type** | `CODE_STYLE` |"));
+        assertEquals(defaults, GetCheckDescriptionTool.withSettings(body, id, null, repo));
+        String active = defaults.replace("| **Severity** | `BLOCKER` |", "| **Severity** | `MINOR` |");
+        assertEquals(active, GetCheckDescriptionTool.withSettings(body, id, project, repo));
+        assertEquals(active, GetCheckDescriptionTool.withSettings(body, "SU201", project, repo));
+        String unavailable = GetCheckDescriptionTool.withSettings(body, id, null, null);
+        assertTrue(unavailable.contains("| **Severity** | Unavailable |"));
+        assertTrue(unavailable.contains("| **Type** | Unavailable |"));
+        assertFalse(unavailable.contains("| **Severity** | `MAJOR` |"));
     }
 }

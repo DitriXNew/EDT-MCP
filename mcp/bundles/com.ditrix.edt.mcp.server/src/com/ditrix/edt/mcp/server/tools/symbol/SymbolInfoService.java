@@ -18,6 +18,8 @@ import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -35,11 +37,20 @@ public class SymbolInfoService
      * Gets symbol info at the specified position.
      * Must run on UI thread to access editors.
      */
-    public record Outcome(String text, String error, boolean canFallback)
+    public record Outcome(String text, String error, boolean canFallback, boolean editorText)
     {
-        static Outcome value(String text) { return new Outcome(meaningfulOrNull(text), null, false); }
-        static Outcome failure(String message) { return new Outcome(null, message == null ? McpConstants.UNKNOWN_ERROR : message, false); }
-        static Outcome unavailable(String message) { return new Outcome(null, message, true); }
+        static Outcome value(String text) { return new Outcome(meaningfulOrNull(text), null, false, false); }
+        static Outcome failure(String message) { return new Outcome(null, message == null ? McpConstants.UNKNOWN_ERROR : message, false, false); }
+        static Outcome unavailable(String message) { return new Outcome(null, message, true, false); }
+
+        Outcome fromEditor(boolean dirty)
+        {
+            String note = dirty ? "An open editor has unsaved changes. Positions refer to the editor buffer."
+                + " Save it to align with read_module_source." : null;
+            if (error != null) return dirty ? failure(error + " " + note) : this;
+            String body = dirty && text != null ? text + "\n\n> **Unsaved editor changes:** " + note + "\n" : text;
+            return new Outcome(body, null, canFallback, true);
+        }
     }
 
     private final SymbolEditor editor = new SymbolEditor();
@@ -67,7 +78,11 @@ public class SymbolInfoService
                 + "'. Use list_modules to find the modules that exist."); //$NON-NLS-1$
         }
 
-        Outcome result = lookup(project, file, line, column);
+        return format(projectName, module, line, column, lookup(project, file, line, column));
+    }
+
+    static Outcome format(String projectName, ModuleAddressAnswer module, int line, int column, Outcome result)
+    {
         if (result == null || result.error() == null && result.text() == null)
         {
             return Outcome.failure("Could not get symbol info");
@@ -78,7 +93,8 @@ public class SymbolInfoService
             .put("projectName", projectName) //$NON-NLS-1$
             .putModule(module)
             .put("line", line) //$NON-NLS-1$
-            .put("column", column); //$NON-NLS-1$
+            .put("column", column)
+            .put("source", result.editorText() ? "editor" : "savedFile"); //$NON-NLS-1$
 
         return Outcome.value(fm.wrapContent(result.text()));
     }
@@ -168,23 +184,8 @@ public class SymbolInfoService
                 return null;
             }
 
-            // Read original file content to calculate correct offset
-            // (readFileLines strips line terminators, so we read raw content instead)
-            String content = null;
-            try (java.io.InputStream is = file.getContents())
-            {
-                content = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            }
-            // Strip UTF-8 BOM if present
-            if (content != null && !content.isEmpty() && content.charAt(0) == '\uFEFF')
-            {
-                content = content.substring(1);
-            }
-
-            if (content == null)
-            {
-                return null;
-            }
+            SavedModuleSource.readingSavedFile(file);
+            String content = BslModuleText.readFileText(file);
 
             // Calculate offset using actual line terminators from the file content
             int offset = SymbolFile.computeOffset(content, line, column);

@@ -605,4 +605,20 @@ public class SetBreakpointToolTest
         assertEquals("the union is what the caller is shown",
             Arrays.asList("setHitCondition"), applied.getMarkerFallbacks());
     }
+
+    @Test
+    public void lastLineIsInRangeButFinalNewlineDoesNotCreateAnotherLine() throws Exception
+    {
+        try (var fixture = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        {
+            for (String name : java.util.List.of("Prices", "Цены"))
+            {
+                var file = fixture.file("src/CommonModules/" + name + "/Module.bsl", "\uFEFFOne();\r\n\r\nTwo();\r\n");
+                org.junit.Assert.assertNull(SetBreakpointTool.lineRangeError(file, 3));
+                assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("lineNumber 4 is past the end of "
+                    + "CommonModule." + name + " Module (totalLines: 3). Choose an executable line with read_module_source."
+                    + " No breakpoint changed.").toJson(), SetBreakpointTool.lineRangeError(file, 4));
+            }
+        }
+    }
 }

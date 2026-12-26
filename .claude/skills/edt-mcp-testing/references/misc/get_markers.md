@@ -41,6 +41,7 @@ Key checks:
 ```
 
 **Gotchas.**
+- If EDT fails to read a marker family, require an error such as `Could not read tasks for TestConfiguration. Check that the project is open and retry.` The tool must withhold the partial report.
 - **Empty is informational, not an error.** `*No markers found.*` + `**Found:** 0 markers` stay Markdown with no `isError`. Don't treat zero as a failure — for tasks, verify the project is `ready` and contains TODO/FIXME comments; for bookmarks, the committed fixture has none, so empty is the correct happy state.
 - **Validation runs up front (headless-reachable).** `markerKind`/`priority` enum checks and the `priority + markerKind=bookmark` contradiction are validated before any workspace access, so they are deterministic negative cases. Genuine errors arrive via `ToolResult.error(...)` → `{success:false, error:"..."}` with `isError:true`, not Markdown. An unknown `projectName` gives the actionable `Project not found: <name>. Use list_projects ...` (via `ProjectContext.of`).
 - **`priority` is task-only.** With `markerKind` omitted, `priority` sub-filters tasks while bookmarks pass through; with `markerKind=task` it filters tasks; with `markerKind=bookmark` it is rejected. Most BSL TODOs are `normal`.
