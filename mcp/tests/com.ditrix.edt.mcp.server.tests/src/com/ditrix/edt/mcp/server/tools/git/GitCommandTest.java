@@ -1921,6 +1921,37 @@ public class GitCommandTest
     // ==================== #656 round 5: which commands move the branch, and the refresh after them ====================
 
     @Test
+    public void everyAllowedWorkTreeRewriteNeedsSavedModels() throws Exception
+    {
+        for (String command : List.of("checkout feature/x", "checkout -- file", "checkout HEAD -- file",
+            "switch -c x", "pull", "pull --rebase", "merge side", "merge --abort", "cherry-pick a12",
+            "cherry-pick --continue", "revert HEAD", "revert --abort", "stash", "stash push -u",
+            "stash save message", "stash apply", "stash pop", "stash branch x", "stash -- list",
+            "restore file", "restore -- file", "restore -- --staged", "restore -SW file",
+            "restore --staged --worktree file", "restore --source --staged file", "restore -S --workt file"))
+        {
+            assertTrue(command, GitRefresh.requiresSavedModels(GitCommand.parseCommand(command)));
+        }
+        for (String blocked : List.of("reset --hard", "rebase main", "clean -fd", "apply patch"))
+        {
+            assertRejected(blocked);
+        }
+    }
+
+    @Test
+    public void readsFetchAndIndexOrRefOnlyFormsDoNotRequireSavedModels() throws Exception
+    {
+        for (String command : List.of("status", "diff", "log", "show", "blame file", "ls-files", "rev-parse HEAD",
+            "describe", "fetch origin", "push", "remote -v", "tag -l", "branch -m old new", "add file",
+            "commit -m msg", "stash list", "stash show -p", "stash drop", "stash clear", "stash create",
+            "stash store hash", "restore --staged -- file", "restore -q -s HEAD -S file", "pull --dry-run origin",
+            "merge --quit", "cherry-pick --quit", "revert --quit"))
+        {
+            assertFalse(command, GitRefresh.requiresSavedModels(GitCommand.parseCommand(command)));
+        }
+    }
+
+    @Test
     public void testOnlyTheCommandsThatCanMoveTheCheckedOutBranchAreBranchChanging() throws Exception
     {
         for (String moving : new String[] {"checkout feature/x", "switch -c x", "branch -m renamed", "pull --rebase", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

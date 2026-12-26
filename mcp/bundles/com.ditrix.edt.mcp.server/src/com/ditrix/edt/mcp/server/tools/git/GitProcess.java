@@ -73,6 +73,8 @@ final class GitProcess
         GitOutput.OutputBuffer out = new GitOutput.OutputBuffer();
         try
         {
+            // Consent, queueing, the branch lock and even the environment probe can all take time.
+            GitRefresh.checkModels(argv, workTree);
             process = builder.start();
             if (watch != null)
             {

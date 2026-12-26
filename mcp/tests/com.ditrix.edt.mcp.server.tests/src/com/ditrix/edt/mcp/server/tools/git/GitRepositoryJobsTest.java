@@ -9,6 +9,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -122,6 +124,39 @@ public class GitRepositoryJobsTest
         assertTrue(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("git merge side", result.get("command").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("second", content()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void mergeRefusesIfProjectEnumerationFailsAfterTheJobRecheck() throws Exception
+    {
+        AtomicBoolean rechecked = new AtomicBoolean();
+        // Admission sees the real work tree. Make only the later project scan fail, without moving any files.
+        File tree = new File(repository.toString())
+        {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Path toPath()
+            {
+                if (rechecked.get())
+                {
+                    throw new IllegalStateException("private work tree detail");
+                }
+                return super.toPath();
+            }
+        };
+        JsonObject result = json(git.start(argv("merge side"), tree, PROJECT, 45, () -> {
+            rechecked.set(true);
+            return null;
+        }));
+        assertTrue(rechecked.get());
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.contains("Could not verify unsaved EDT model changes") && error.contains("Nothing ran."));
+        assertFalse(error, error.contains("private work tree detail"));
+        assertFalse(result.has("exitCode"));
+        assertUnmarked(result);
+        assertEquals("first", content());
     }
 
     @Test

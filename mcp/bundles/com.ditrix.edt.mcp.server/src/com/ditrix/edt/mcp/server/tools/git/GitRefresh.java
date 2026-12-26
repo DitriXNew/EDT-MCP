@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
+import com.ditrix.edt.mcp.server.utils.git.GitModelGuard;
 import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 
 /** Refreshes affected EDT projects under one shared wait budget. */
@@ -77,6 +78,65 @@ final class GitRefresh
             return false;
         }
         return WORKTREE_CHANGING.contains(argv.get(1));
+    }
+
+    /** Keep the existing refresh and job policies. Exempt only forms known to leave work tree files alone. */
+    static void checkModels(List<String> argv, File workTree)
+    {
+        if (requiresSavedModels(argv))
+        {
+            GitModelGuard.checkCommand(workTree);
+        }
+    }
+
+    static boolean requiresSavedModels(List<String> argv)
+    {
+        if (!changesWorkTree(argv))
+        {
+            return false;
+        }
+        if (argv.size() < 3)
+        {
+            return true;
+        }
+        String first = argv.get(2);
+        boolean leavesFilesAlone = switch (argv.get(1))
+        {
+            case STASH -> Set.of("list", "show", "create", "store", "drop", "clear", "export", "import").contains(first); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+            case "restore" -> indexOnlyRestore(argv); //$NON-NLS-1$
+            case "pull" -> "--dry-run".equals(first) && argv.stream().skip(3).noneMatch(s -> s.startsWith("-")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "merge", "cherry-pick", "revert" -> argv.size() == 3 && "--quit".equals(first); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            default -> false;
+        };
+        return !leavesFilesAlone;
+    }
+
+    /** A path or an option value named --staged proves nothing. Guard unknown options, including abbreviations. */
+    private static boolean indexOnlyRestore(List<String> argv)
+    {
+        boolean staged = false;
+        for (int i = 2; i < argv.size(); i++)
+        {
+            String token = argv.get(i);
+            if ("--".equals(token)) //$NON-NLS-1$
+            {
+                break;
+            }
+            if ("--staged".equals(token) || "-S".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                staged = true;
+            }
+            else if ("--source".equals(token) || "-s".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                i++;
+            }
+            else if (token.startsWith("-") && !token.startsWith("--source=") && !token.startsWith("-s") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                && !"-q".equals(token) && !"--quiet".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                return false;
+            }
+        }
+        return staged;
     }
 
     /**

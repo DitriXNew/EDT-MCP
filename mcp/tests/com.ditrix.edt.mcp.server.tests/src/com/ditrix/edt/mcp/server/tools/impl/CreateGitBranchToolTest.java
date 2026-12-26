@@ -59,12 +59,8 @@ import com.google.gson.JsonParser;
  * Tests for {@link CreateGitBranchTool}.
  * <p>
  * Covers tool metadata, the input/output schema contract, and the argument-validation
- * guards that fire BEFORE any repository access. The real creation path (the
- * {@code findRef} already-exists pre-check, {@code Git.branchCreate()}, the optional
- * checkout/binding) needs a live EDT workspace with a real git working tree and is
- * covered by the e2e suite - deliberately negatives-only there (a happy-path create
- * would litter the plugin's own git repository, which is the CI fixture's backing
- * repo - see {@code list_git_branches}/{@code switch_git_branch}'s test modules).
+ * guards that fire before repository access. CreateGitBranchRecheckTest and the
+ * switch_git_branch e2e test exercise creation in disposable repositories.
  */
 public class CreateGitBranchToolTest
 {

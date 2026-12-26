@@ -88,7 +88,8 @@ public final class GitCheckoutSupport
      * as running until it ends ({@link BranchBindingLock#awaitOrTrack});</li>
      * <li>{@link #interrupted()} - the waiting thread was interrupted (the interrupt
      * flag has already been restored on it); the Job may still be running, recorded as above;</li>
-     * <li>{@link #jobError()} - the checkout itself threw a {@link org.eclipse.core.runtime.CoreException};</li>
+     * <li>{@link #jobError()} - a {@link GitModelGuard.Refusal} before checkout or a
+     * {@link org.eclipse.core.runtime.CoreException} from EGit;</li>
      * <li>{@link #busy()} - another infobase-binding change or checkout held
      * {@link BranchBindingLock} for the whole wait, so nothing was checked out;</li>
      * <li>{@link #abandoned()} - the caller's {@link CheckoutSteps#beforeCheckout()} declined the checkout, so
@@ -295,7 +296,7 @@ public final class GitCheckoutSupport
     /** {@link #checkout} under {@link BranchBindingLock}, once the caller let the checkout run. */
     static CheckoutOutcome checkoutLocked(IProject project, Repository repo, String fullRef, CheckoutSteps steps)
     {
-        EGitCheckoutJob checkout = new EGitCheckoutJob(repo, fullRef);
+        EGitCheckoutJob checkout = new EGitCheckoutJob(project, repo, fullRef);
         // Registered BEFORE the checkout starts (#922): metadata writers do not take BranchBindingLock, so a write that
         // arrived between the checkout's end and a later registration would land in the previous branch's model.
         BranchChange change = BranchChange.begin(

@@ -23,7 +23,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
+import com.ditrix.edt.mcp.server.utils.git.GitModelGuard;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
 import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 
@@ -103,6 +105,7 @@ final class GitRepositoryCommand
             {
                 return refusal;
             }
+            GitRefresh.checkModels(argv, workTree);
             // Consent LAST, after every read-only check has passed: a stale project name or a command
             // this tool would refuse anyway must fail on its own error, not sit in front of a human
             // (or burn the consent timeout) for a call that could never run.
@@ -138,6 +141,10 @@ final class GitRepositoryCommand
                     GitRefresh.refreshWorkTree(workTree, GitRefresh.callWait(startedAt), change);
                 }
             });
+        }
+        catch (GitModelGuard.Refusal e)
+        {
+            return modelRefusal(argv, e);
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
@@ -311,9 +318,7 @@ final class GitRepositoryCommand
             {
                 return null;
             }
-            String output = process.get();
-            afterProcess.accept(null);
-            return output;
+            return runAndRefresh(argv, process, afterProcess, null);
         }
         if (!BranchBindingLock.tryLock())
         {
@@ -331,25 +336,48 @@ final class GitRepositoryCommand
             if (!GitRefresh.switchesWorkTree(argv))
             {
                 // Moves a ref without rewriting the work tree (git branch -f / -m): nothing for EDT to reload.
-                String output = process.get();
-                afterProcess.accept(null);
-                return output;
+                return runAndRefresh(argv, process, afterProcess, null);
             }
             // Only the projects this repository checks out: a nested clone or submodule is another repository,
             // whose files the command does not rewrite (#922).
             GitCheckoutSupport.BranchChange change =
                 GitCheckoutSupport.BranchChange.begin(WorkTreeProjects.checkedOutWith(workTree));
-            return change.run(() -> {
-                String output = process.get();
-                afterProcess.accept(change);
-                change.concludeWithoutRefresh();
-                return output;
-            });
+            return change.run(() -> runAndRefresh(argv, process, afterProcess, change));
         }
         finally
         {
             BranchBindingLock.unlock();
         }
+    }
+
+    private static String runAndRefresh(List<String> argv, Supplier<String> process,
+        Consumer<GitCheckoutSupport.BranchChange> afterProcess, GitCheckoutSupport.BranchChange change)
+    {
+        String output;
+        try
+        {
+            output = process.get();
+        }
+        catch (GitModelGuard.Refusal e)
+        {
+            // The final check ran after registration but before ProcessBuilder.start(). No refresh or stale hold.
+            if (change != null)
+            {
+                change.registration().release();
+            }
+            return modelRefusal(argv, e);
+        }
+        afterProcess.accept(change);
+        if (change != null)
+        {
+            change.concludeWithoutRefresh();
+        }
+        return output;
+    }
+
+    private static String modelRefusal(List<String> argv, GitModelGuard.Refusal refusal)
+    {
+        return GitCheckoutJobs.nothingChanged("git " + argv.get(1), refusal.getMessage()); //$NON-NLS-1$
     }
 
     /**

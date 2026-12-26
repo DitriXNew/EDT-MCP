@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils.git;
 
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -28,14 +29,16 @@ import com.ditrix.edt.mcp.server.host.Log;
 @SuppressWarnings("restriction")
 final class EGitCheckoutJob extends Job
 {
+    private final IProject project;
     private final Repository repository;
     private final BranchOperation operation;
     private volatile boolean entered;
-    private final AtomicReference<CoreException> failure = new AtomicReference<>();
+    private final AtomicReference<Exception> failure = new AtomicReference<>();
 
-    EGitCheckoutJob(Repository repository, String fullRef)
+    EGitCheckoutJob(IProject project, Repository repository, String fullRef)
     {
         super("Checkout git branch: " + fullRef); //$NON-NLS-1$
+        this.project = project;
         this.repository = repository;
         operation = new BranchOperation(repository, fullRef);
         setUser(false);
@@ -45,12 +48,14 @@ final class EGitCheckoutJob extends Job
     @Override
     protected IStatus run(IProgressMonitor monitor)
     {
-        entered = true;
         try
         {
+            // Re-enumerate after both the binding lock wait and this Job's own queue.
+            GitModelGuard.checkCheckout(project, repository.getWorkTree());
+            entered = true;
             operation.execute(monitor);
         }
-        catch (CoreException e)
+        catch (CoreException | GitModelGuard.Refusal e)
         {
             failure.set(e);
         }
@@ -62,14 +67,14 @@ final class EGitCheckoutJob extends Job
         return entered;
     }
 
-    CoreException failure()
+    Exception failure()
     {
         return failure.get();
     }
 
     CheckoutResult checkoutResult()
     {
-        return operation.getResult(repository);
+        return entered ? operation.getResult(repository) : null;
     }
 
     /** JGit's status after a late checkout, or {@code null} when it has none (or cannot be read). */

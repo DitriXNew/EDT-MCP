@@ -8,7 +8,10 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,8 +20,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.eclipse.core.resources.IProject;
 import org.eclipse.jgit.api.Git;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.google.gson.JsonParser;
 
 /**
  * #922 (Codex P2 on #928): {@code create_git_branch} re-reads the checked-out branch after work that ran outside the
@@ -26,6 +33,60 @@ import org.junit.Test;
  */
 public class CreateGitBranchRecheckTest
 {
+    @Test
+    public void unreadableModelStateRefusesBeforeRefCreationOrSwitchButAllowsCreationAlone() throws Exception
+    {
+        withRepository(git -> {
+            var repo = git.getRepository();
+            IProject project = mock(IProject.class);
+            when(project.getName()).thenReturn("Unreadable1592");
+            when(project.isOpen()).thenReturn(true);
+            when(project.getDescription()).thenThrow(new IllegalStateException("private detail"));
+            var create = new CreateGitBranchTool();
+            for (String answer : List.of(create.createBranch(project, repo, "blocked", null, 0, "app", false),
+                new SwitchGitBranchTool().switchBranch(project, repo, "feature", 0)))
+            {
+                var json = JsonParser.parseString(answer).getAsJsonObject();
+                assertFalse(answer, json.get("success").getAsBoolean());
+                assertTrue(answer, json.get("error").getAsString().contains("Could not verify unsaved EDT model "
+                    + "changes in 'Unreadable1592'"));
+                assertTrue(answer, answer.contains("list_projects"));
+                assertFalse(answer, answer.contains("private detail"));
+                assertFalse(answer, json.has("jobId"));
+                assertFalse(answer, json.has(ToolResult.KEY_MUTATION_COMMITTED));
+                assertFalse(answer, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+            }
+            assertNull(repo.exactRef("refs/heads/blocked"));
+            assertEquals("refs/heads/master", repo.getFullBranch());
+            String answer = create.createBranch(project, repo, "allowed", null, null, null, false);
+            assertTrue(answer, JsonParser.parseString(answer).getAsJsonObject().get("created").getAsBoolean());
+            assertEquals(repo.resolve("HEAD"), repo.resolve("refs/heads/allowed"));
+        });
+    }
+
+    @Test
+    public void shortStartPointUsesTheBranchAndFullTagRemainsExplicit() throws Exception
+    {
+        withRepository(git -> {
+            var repo = git.getRepository();
+            git.commit().setMessage("tag commit").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
+                .setCommitter("t", "t@example.invalid").call();
+            git.tag().setName("feature").setAnnotated(false).call();
+            var tool = new CreateGitBranchTool();
+            IProject project = mock(IProject.class);
+            String duplicate = tool.createBranch(project, repo, "feature", null, null, null, false);
+            assertTrue(duplicate, ToolResult.isErrorPayload(duplicate) && duplicate.contains("refs/heads/feature"));
+            for (String start : List.of("feature", "refs/tags/feature"))
+            {
+                String name = start.equals("feature") ? "from-branch" : "from-tag";
+                String answer = tool.createBranch(project, repo, name, start, null, null, false);
+                assertTrue(answer, JsonParser.parseString(answer).getAsJsonObject().get("created").getAsBoolean());
+            }
+            assertEquals(repo.resolve("refs/heads/feature"), repo.resolve("refs/heads/from-branch"));
+            assertEquals(repo.resolve("HEAD"), repo.resolve("refs/heads/from-tag"));
+        });
+    }
+
     @Test
     public void theNewBranchStillCheckedOutAddsNoWarning() throws Exception
     {

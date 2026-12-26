@@ -39,6 +39,9 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.tools.impl.SwitchGitBranchTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryBoundary;
@@ -849,6 +852,51 @@ public class GitToolProcessIntegrationTest
         {
             outer.delete(false, true, new org.eclipse.core.runtime.NullProgressMonitor());
             inner.delete(false, true, new org.eclipse.core.runtime.NullProgressMonitor());
+        }
+    }
+
+    @Test
+    public void switchChecksOutTheLocalBranchEvenWhenATagHasTheSameShortName() throws Exception
+    {
+        String target = gitOutput("rev-parse", "HEAD").trim();
+        git("branch", "release-1592");
+        Files.writeString(repository.resolve("tracked.txt"), "tag content\n");
+        git("commit", "-qam", "tag commit");
+        git("tag", "--no-sign", "release-1592");
+        String tag = gitOutput("rev-parse", "refs/tags/release-1592").trim();
+        assertFalse(tag.equals(target));
+        git("update-ref", "refs/remotes/origin/release-1592", tag);
+        var project = createProjectAt("GitSwitch1592", Files.createDirectory(repository.resolve("project")));
+        // The headless test workspace has no EDT project or infobase manager for a plain project.
+        try (var swap = ActivatorSwap.install(activator -> {}))
+        {
+            var tool = new SwitchGitBranchTool();
+            String refused = tool.execute(Map.of("projectName", project.getName(), "branch", "refs/tags/release-1592"));
+            assertTrue(refused, refused.contains("which is not a branch"));
+            String remote = tool.execute(Map.of("projectName", project.getName(), "branch", "origin/release-1592"));
+            assertTrue(remote, remote.contains("remote-tracking ref 'refs/remotes/origin/release-1592'"));
+            String hash = tool.execute(Map.of("projectName", project.getName(), "branch", target));
+            assertTrue(hash, hash.contains("Branch not found: '" + target + "'"));
+            assertEquals(tag, gitOutput("rev-parse", "HEAD").trim());
+            String answer = tool.execute(Map.of("projectName", project.getName(), "branch", "release-1592",
+                "waitSeconds", "0"));
+            JsonObject result = JsonParser.parseString(answer).getAsJsonObject();
+            assertTrue(answer, result.get("success").getAsBoolean());
+            var job = BackgroundJobs.shared().await(result.get("jobId").getAsString(), 120_000);
+            assertEquals(BackgroundJobs.Status.DONE, job.getStatus());
+            result = JsonParser.parseString((String)job.getResult()).getAsJsonObject();
+            assertTrue(result.toString(), result.get("success").getAsBoolean());
+            assertEquals("release-1592", result.get("branch").getAsString());
+            assertEquals("refs/heads/release-1592", gitOutput("symbolic-ref", "HEAD").trim());
+            assertEquals(target, gitOutput("rev-parse", "HEAD").trim());
+            assertEquals("first line", Files.readString(repository.resolve("tracked.txt")).trim());
+            assertEquals(tag, gitOutput("rev-parse", "refs/tags/release-1592").trim());
+            String already = tool.execute(Map.of("projectName", project.getName(), "branch", "refs/heads/release-1592"));
+            assertTrue(already, already.contains("Already on branch 'release-1592'"));
+        }
+        finally
+        {
+            project.delete(false, true, null);
         }
     }
 

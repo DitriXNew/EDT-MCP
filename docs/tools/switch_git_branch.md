@@ -17,9 +17,10 @@ Switch a project's git repository to another branch via a headless EGit checkout
 
 ## Pre-checks (before any mutation)
 Each has its own actionable error, checked in this order:
-1. **The branch must resolve** (`Repository.findRef`) - an unknown name is rejected, naming both the bad value and the currently checked-out branch.
+1. **The branch must resolve.** A short name such as `release` selects `refs/heads/release` even if a tag has the same name. An explicit `refs/tags/release` is still rejected. An unknown name is rejected with the requested name and the current branch.
 2. **Must not already be on it** - switching to the current branch is rejected rather than silently no-op-succeeding.
 3. **The working tree must have no uncommitted changes** (`git status`: staged or unstaged modifications, additions, removals). **Untracked files alone do NOT block** a switch - only tracked-file changes do, matching plain `git checkout` semantics.
+4. **Save or discard unsaved edits in EDT.** A clean Git status can hide unsaved changes in an editor. The tool checks the open EDT projects that share the checkout, including extensions and external objects. It checks again when the checkout job runs. If any model has unsaved changes or cannot be read, the switch stops before touching the work tree. For a project still loading, wait for `list_projects` to show it as ready and retry.
 
 ## What happens on success
 The checkout runs in a bounded background Job (up to 120 seconds) - never on the UI thread. It runs under the lock `set_branch_infobase`'s binding changes take, so it never lands between a detach's check and EDT's write: while one is running the switch waits for it (up to 60 s; past that it is refused with nothing changed - retry). A checkout that outlives its 120 s is reported as timed out but may still be finishing: until it ends, a `set_branch_infobase` detach of the projects in that repository is refused. On success the result is:
