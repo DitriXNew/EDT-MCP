@@ -303,7 +303,7 @@ public class AskWorkmateToolTest
         String result = executeWithFailure(GatewayException.noClientToken(
             "com.e1c.edt.ai.ISettings.hasClientToken() is false")); //$NON-NLS-1$
         assertJobFailedContains(result, "has no valid access key", "ISettings.hasClientToken", //$NON-NLS-1$ //$NON-NLS-2$
-            "1C ITS portal", "Preferences > 1C:Workmate > User Token", //$NON-NLS-1$ //$NON-NLS-2$
+            "1C ITS portal", "Preferences > 1C:Workmate > Access key (User Token in older builds)", //$NON-NLS-1$ //$NON-NLS-2$
             "retry ask_workmate"); //$NON-NLS-1$
     }
 
@@ -313,7 +313,7 @@ public class AskWorkmateToolTest
         String missing = "field 'com.e1c.edt.ai.ui.BaseActivator.injectorRef' was not found"; //$NON-NLS-1$
         String result = executeWithFailure(GatewayException.incompatible(missing));
         assertJobFailedContains(result, "Incompatible 1C:Workmate version or structure", //$NON-NLS-1$
-            missing, "1.0.5 or 1.0.7", "update EDT-MCP's Workmate adapter", //$NON-NLS-1$ //$NON-NLS-2$
+            missing, "1.0.5, 1.0.7 or 1.1.0", "update EDT-MCP's Workmate adapter", //$NON-NLS-1$ //$NON-NLS-2$
             "retry ask_workmate"); //$NON-NLS-1$
     }
 

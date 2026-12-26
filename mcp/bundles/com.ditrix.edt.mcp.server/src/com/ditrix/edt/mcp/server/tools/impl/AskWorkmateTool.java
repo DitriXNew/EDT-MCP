@@ -697,10 +697,11 @@ public class AskWorkmateTool implements IMcpTool
             case NO_CLIENT_TOKEN:
                 return "1C:Workmate has no valid access key: " + error.getDetail() //$NON-NLS-1$
                     + ". Generate a key on the 1C ITS portal and paste it into Window > " //$NON-NLS-1$
-                    + "Preferences > 1C:Workmate > User Token, then retry ask_workmate."; //$NON-NLS-1$
+                    + "Preferences > 1C:Workmate > Access key (User Token in older builds), " //$NON-NLS-1$
+                    + "then retry ask_workmate."; //$NON-NLS-1$
             case INCOMPATIBLE:
                 return "Incompatible 1C:Workmate version or structure: " + error.getDetail() //$NON-NLS-1$
-                    + ". Install a supported 1C:Workmate build (1.0.5 or 1.0.7) or update " //$NON-NLS-1$
+                    + ". Install a supported 1C:Workmate build (1.0.5, 1.0.7 or 1.1.0) or update " //$NON-NLS-1$
                     + "EDT-MCP's Workmate adapter, then retry ask_workmate."; //$NON-NLS-1$
             case PROJECT_REQUIRED:
                 return endSentence(error.getDetail())

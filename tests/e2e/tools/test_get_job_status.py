@@ -110,6 +110,12 @@ def test_get_job_status_polls_a_real_workmate_job_when_enabled():
 
     job_id = match.group(1).strip()
     polled = call("get_job_status", {"jobId": job_id, "waitSeconds": 5})
+    failed = failed_job(polled)
+    if failed:
+        # Workmate not signed in, switched off or absent: the poll is the owner's error.
+        assert failed["owningTool"] == "ask_workmate" and polled.structured["jobId"] == job_id, polled.structured
+        assert_no_diff()
+        return
     assert_ok(polled, "poll the real Workmate job")
     if "# Background job:" not in polled.text:
         raise AssertionError("missing shared job snapshot heading: " + polled.text)

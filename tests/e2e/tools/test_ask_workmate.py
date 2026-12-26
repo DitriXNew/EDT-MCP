@@ -148,13 +148,13 @@ def test_ask_workmate_real_answer_or_actionable_environment_error():
             assert_error_quality(
                 error,
                 names=["1C:Workmate", "ISettings.hasClientToken"],
-                suggests=["1C ITS portal", "User Token", "retry ask_workmate"],
+                suggests=["1C ITS portal", "1C:Workmate > Access key", "retry ask_workmate"],
             )
         elif "Incompatible 1C:Workmate version or structure" in error:
             assert_error_quality(
                 error,
                 names=["1C:Workmate"],
-                suggests=["1.0.5", "1.0.7", "update EDT-MCP", "retry ask_workmate"],
+                suggests=["1.0.5", "1.0.7", "1.1.0", "update EDT-MCP", "retry ask_workmate"],
             )
         elif "binds every conversation to an EDT project" in error:
             assert_error_quality(
