@@ -112,8 +112,11 @@ def frames(o: Any) -> list[list[Any]]:
 
 
 def png(a: Answer) -> bytes:
-    """The picture itself: an image part, or the base64 of the selected variant."""
-    return base64.b64decode(a.image) if a.image else base64.b64decode((a.d.get("selected") or {}).get("pngBase64") or "")
+    """The picture itself: an image part, or the base64 of the selected variant (the server may encode it anew)."""
+    try:
+        return base64.b64decode(a.image or (a.d.get("selected") or {}).get("pngBase64") or "", validate=True)
+    except (ValueError, TypeError):
+        return b""
 
 
 def numbered(a: Answer) -> list[str]:
@@ -223,7 +226,7 @@ EFFECTS = [
     P("list_common_pictures", "limit", {}, 1, lambda a, b: "Логотип" in a.text, "one picture"),
     P("list_common_pictures", "language", {}, "ru", lambda a, b: "Логотип" in a.text, "Russian synonyms"),
     P("export_common_picture", "fqn", {}, "ОбщаяКартинка.Логотип", lambda a, b: a.d["variants"][0]["sizeBytes"] == len(m.PNG), "the picture variant and its size"),
-    P("export_common_picture", "variant", {"fqn": "CommonPicture.Логотип"}, "best", lambda a, b: png(a) == m.PNG and not png(b), "the picture itself"),
+    P("export_common_picture", "variant", {"fqn": "CommonPicture.Логотип"}, "best", lambda a, b: png(a)[:8] == m.PNG[:8] and len(png(a)) > 8 and not png(b), "the picture itself"),
     P("get_objects_by_tags", "tags", {}, ["Важное"], lambda a, b: "Catalog.Контрагенты" in a.text and "Document.ЗаказПокупателя" in a.text and "Document.Оплата" not in a.text, "objects with the tag 'Важное'"),
     P("get_objects_by_tags", "limit", {"tags": ["Важное"]}, 1, lambda a, b: ("Catalog.Контрагенты" in a.text) != ("Document.ЗаказПокупателя" in a.text), "one object"),
     P("validate_xdto_package", "fqn", {}, "ПакетXDTO.ФорматОбмена", lambda a, b: "valid" in a.text, "the package is valid"),

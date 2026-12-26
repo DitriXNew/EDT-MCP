@@ -969,6 +969,13 @@ class Effects(unittest.TestCase):
         plain = data({"proposals": [{"displayString": "Курс(Валюта)"}]})
         self.assertTrue(passes(docs, data({"proposals": [{"displayString": "Курс(Валюта)", "documentation": "d"}]}), plain))
         self.assertFalse(passes(docs, data({"proposals": [{"displayString": "Курс(Валюта)"}, {"displayString": "Другое()"}]}), plain), "longer, but no descriptions")
+        import base64
+        from scanner import model as m
+        pic = effect("export_common_picture", "variant")
+        sel = lambda b64: data({"variants": [{"name": "Picture.png"}], "selected": {"name": "Picture.png", "pngBase64": b64}})
+        self.assertTrue(passes(pic, sel(base64.b64encode(m.PNG[:-2] + b"\0\0").decode()), data({"variants": [{"name": "Picture.png"}]})))
+        self.assertFalse(passes(pic, sel(""), data({"variants": [{"name": "Picture.png"}]})), "a selected variant with no bytes")
+        self.assertFalse(passes(pic, sel("not base64!"), data({"variants": [{"name": "Picture.png"}]})), "bytes that do not decode")
         bm = effect("get_bm_activity", "maxFrames")
         self.assertTrue(passes(bm, data({"verdict": "idle", "uiThread": {"topFrames": ["a"]}}), data({"verdict": "idle"})))
         self.assertFalse(passes(bm, data({"verdict": "idle", "uiThread": {"topFrames": ["a", "b", "c"]}}), data({"verdict": "idle", "uiThread": {"topFrames": ["a", "b", "c", "d"]}})), "shorter, but three frames")
