@@ -5,29 +5,9 @@ WHAT THE TOOL DOES
 ------------------
 get_check_description expands an EDT *check ID* (e.g. the dash-cased code seen in
 get_project_errors' "Check code" column, like "begin-transaction") into its
-human-readable documentation. It is NOT a model query: it reads a `<checkId>.md`
-file and returns the body verbatim. Since #31 those files SHIP WITH THE PLUGIN
-(bundle resource `checks/`), so the tool answers on a fresh install with nothing
-configured; PreferenceConstants.PREF_CHECKS_FOLDER is now an optional per-file
-OVERRIDE, consulted first when set.
-Source: GetCheckDescriptionTool.getCheckDescription(checkId) ->
-CheckDescriptionLoader.load(checkId).
-
-Parameters: `checkId` (string, required) and `projectName` (string, OPTIONAL). The
-checkId may be the symbolic dash-cased id OR a short UID code (e.g. "SU23") as shown
-by get_project_errors; when the direct `<checkId>.md` lookup misses AND projectName
-is supplied, the id is resolved UID->symbolic via ICheckRepository.getUidForShortUid
-(same mechanism as get_project_errors) and the lookup retried. projectName is read
-ONLY for that resolution — the tool still never mutates TestConfiguration or the EDT
-model, so EVERY test below ends with assert_no_diff() (a read tool that mutated the
-project would be a bug, and this is the guardrail that catches it).
-
-NOTE on validating the UID happy path: it needs a UID that BOTH resolves against the
-fixture's check repository AND whose symbolic id has a shipped .md. Which UIDs a given
-EDT build issues is not fixture-controlled, so the UID->doc resolution stays a
-verify-in-EDT path. The pure UID->symbolic mapping is unit-tested with a mocked
-ICheckRepository (GetCheckDescriptionToolTest.testResolveSymbolicCheckUid*). The test
-below proves the projectName param does not break the validation order or crash.
+human-readable documentation. Bundled descriptions use EDT's type and effective
+severity, or its default severity when the call omits projectName. An operator's
+per-file override is served as written. Short UIDs require a project.
 
 RESPONSE / ERROR CONTRACT (verified against current source, 2026-06-03)
 ----------------------------------------------------------------------
@@ -226,3 +206,22 @@ def test_uid_shaped_checkid_with_project_name_does_not_crash_or_mutate():
         assert len((r.text or "").strip()) > 100, \
             "a resolved UID must return a real description body, got %r" % (r.text or "")[:200]
     assert_no_diff("supplying projectName must not let a read tool mutate the project")
+
+
+@e2e_test(tool="get_check_description", kind="read")
+def test_check_description_matches_edt_for_defaults_project_and_short_uid():
+    check = "common-module-type"
+    listed = call("project_checks", dict(projectName=PROJECT, action="list", checkIds=[check]))
+    assert_ok(listed, "read the effective severity and the default")
+    row, = listed.structured["checks"]
+    assert row["checkId"] == check and row["shortUid"], row
+    for args, severity in ((dict(checkId=check), row["defaultSeverity"]),
+                           (dict(checkId=check, projectName=PROJECT), row["severity"]),
+                           (dict(checkId=row["shortUid"], projectName=PROJECT), row["severity"])):
+        result = call("get_check_description", args)
+        assert_ok(result, "check description")
+        lines = result.text.splitlines()
+        assert [line for line in lines if line.startswith("| **Severity** |")] == [f"| **Severity** | `{severity}` |"]
+        assert [line for line in lines if line.startswith("| **Type** |")] == [f"| **Type** | `{row['type']}` |"]
+        assert_contains(result.text, "| **Check ID** | `common-module-type` |", "same article")
+    assert_no_diff()

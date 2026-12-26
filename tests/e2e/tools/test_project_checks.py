@@ -489,3 +489,16 @@ def test_create_profile_refuses_traversal_without_creating_any_cset():
     assert not list(Path(PROJECT_DIR).glob("E2e757_escape_*.cset")), "profile escaped .settings"
     assert _snapshot(with_times=True) == before, "refused profile created or changed settings"
     assert_no_diff()
+
+
+@e2e_test(tool="project_checks", kind="action")
+def test_custom_severity_changes_only_the_project_description():
+    row = _one("common-module-type")
+    changed = "MINOR" if row["defaultSeverity"] != "MINOR" else "MAJOR"
+    with _temporary_set(row, severity=changed):
+        for extra, severity in (({"projectName": PROJECT}, changed), ({}, row["defaultSeverity"])):
+            result = call("get_check_description", {"checkId": row["checkId"], **extra})
+            assert_ok(result, "severity for requested scope")
+            assert [line for line in result.text.splitlines() if line.startswith("| **Severity** |")] == [
+                f"| **Severity** | `{severity}` |"], result
+    assert_no_diff()

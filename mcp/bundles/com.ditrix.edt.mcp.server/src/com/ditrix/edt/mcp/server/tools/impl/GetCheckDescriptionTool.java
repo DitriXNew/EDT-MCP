@@ -19,6 +19,9 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.CheckDescriptionLoader;
+import com.ditrix.edt.mcp.server.utils.CheckIdentifiers;
+import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectCheckSettingsSupport;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 /**
@@ -57,8 +60,7 @@ public class GetCheckDescriptionTool implements IMcpTool
                 + "'ql-temp-table-index') OR the short UID code from get_project_errors " //$NON-NLS-1$
                 + "(e.g. 'SU23'); a UID is resolved when projectName is also supplied.", true) //$NON-NLS-1$
             .stringProperty("projectName", //$NON-NLS-1$
-                "Optional EDT project name. Required only to resolve a short UID checkId " //$NON-NLS-1$
-                + "(e.g. 'SU23') to its symbolic id; ignored when checkId is already symbolic.") //$NON-NLS-1$
+                "Uses the project's severity instead of the EDT default. Required for a short UID.") //$NON-NLS-1$
             .build();
     }
     
@@ -113,7 +115,7 @@ public class GetCheckDescriptionTool implements IMcpTool
      * check repository (the same mechanism get_project_errors uses) before retrying.
      *
      * @param checkId the symbolic check ID or a short UID code
-     * @param projectName optional project name; required only to resolve a UID
+     * @param projectName project for effective severity and short UID lookup
      * @return Markdown string with check description or error
      */
     public static String getCheckDescription(String checkId, String projectName)
@@ -126,22 +128,27 @@ public class GetCheckDescriptionTool implements IMcpTool
 
         try
         {
-            // Direct lookup, checkId assumed symbolic.
-            String body = CheckDescriptionLoader.load(checkId);
+            ProjectContext context = ProjectContext.of(projectName);
+            String projectError = context.optionalProjectError();
+            if (projectError != null) return projectError;
+            IProject project = context.project();
+            var validation = EdtAccess.validation();
+            ICheckRepository repo = validation == null ? null : validation.getCheckRepository();
+            var description = CheckDescriptionLoader.description(checkId);
 
             // Missed: checkId may be a short UID (e.g. "SU23"). When a project is known,
             // resolve the UID to its symbolic id and retry, so the get_project_errors ->
             // get_check_description chain works for UID-only codes.
-            if (body == null && projectName != null && !projectName.isEmpty())
+            if (description == null && project != null)
             {
-                String symbolic = resolveSymbolicViaUid(checkId, projectName);
+                String symbolic = resolveSymbolicCheckUid(checkId, project, repo);
                 if (symbolic != null && !symbolic.equals(checkId))
                 {
-                    body = CheckDescriptionLoader.load(symbolic);
+                    description = CheckDescriptionLoader.description(symbolic);
                 }
             }
 
-            if (body == null)
+            if (description == null)
             {
                 // The descriptions ship with the plugin, so a miss is about THIS id and not
                 // about a setup step the operator skipped - name the id and the two ways to
@@ -153,8 +160,19 @@ public class GetCheckDescriptionTool implements IMcpTool
                     .toJson();
             }
 
-            // The body is already Markdown.
-            return body;
+            if (!description.shipped()) return description.body();
+            if (project != null && repo != null)
+            {
+                try
+                {
+                    ProjectCheckSettingsSupport.refreshSettingsBeforeRead(project);
+                }
+                catch (IllegalArgumentException e)
+                {
+                    return unavailable(description.body());
+                }
+            }
+            return withSettings(description.body(), checkId, project, repo);
         }
         catch (Exception e)
         {
@@ -163,24 +181,43 @@ public class GetCheckDescriptionTool implements IMcpTool
         }
     }
 
-    /**
-     * Resolves a short check UID to its symbolic id, fetching the project (by name)
-     * and the check repository from the runtime. Returns {@code null} when the
-     * project is not open, the repository is unavailable, or the UID does not resolve.
-     *
-     * @param checkId the short UID code (e.g. {@code "SU23"})
-     * @param projectName the EDT project to resolve against
-     * @return the symbolic check id, or {@code null}
-     */
-    private static String resolveSymbolicViaUid(String checkId, String projectName)
+    /** Only the two rows in the bundled information table are owned by EDT. */
+    static String withSettings(String body, String id, IProject project, ICheckRepository repo)
     {
-        ProjectContext ctx = ProjectContext.of(projectName);
-        if (!ctx.isOpen())
+        if (repo != null)
         {
-            return null;
+            try
+            {
+                CheckUid uid = CheckIdentifiers.resolveUid(repo, project, id);
+                var rule = repo.getChecksWithDescriptions().get(uid);
+                if (rule != null)
+                {
+                    String severity = project == null ? rule.getSeverity().name()
+                        : repo.getSettings(uid, project).getSeverity().name();
+                    return settingsRows(body, "`" + severity + "`", "`" + rule.getType().name() + "`");
+                }
+            }
+            catch (RuntimeException e)
+            {
+                // A bundled article can outlive its check or an installed contributor.
+                return unavailable(body);
+            }
         }
-        ICheckRepository repo = EdtAccess.validation().getCheckRepository();
-        return resolveSymbolicCheckUid(checkId, ctx.project(), repo);
+        return unavailable(body);
+    }
+
+    private static String unavailable(String body)
+    {
+        return settingsRows(body, "Unavailable", "Unavailable")
+            + "\n\n> EDT check settings unavailable. Check project_checks with the project name and check ID.\n";
+    }
+
+    private static String settingsRows(String body, String severity, String type)
+    {
+        return body.replaceFirst("(?m)^\\| \\*\\*Severity\\*\\* \\| [^\\r\\n]*",
+            MarkdownUtils.tableRow("**Severity**", severity).stripTrailing())
+            .replaceFirst("(?m)^\\| \\*\\*Type\\*\\* \\| [^\\r\\n]*",
+                MarkdownUtils.tableRow("**Type**", type).stripTrailing());
     }
 
     /**

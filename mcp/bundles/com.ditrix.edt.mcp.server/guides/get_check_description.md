@@ -6,7 +6,7 @@ Returns the full human-readable explanation of an EDT validation check - what it
 
 ## Parameter details
 - `checkId` (required) - either the symbolic dash-cased id (e.g. `begin-transaction`, `ql-temp-table-index`) or the short UID code shown by `get_project_errors` (e.g. `SU23`).
-- `projectName` - needed only to resolve a short UID to its symbolic id; ignored when `checkId` is already symbolic.
+- `projectName` - selects the project's current severity and is required for a short UID. Without it, severity uses the EDT default. Bundled descriptions take Type from EDT. If a check cannot be resolved uniquely or settings are unavailable, both rows say `Unavailable`. Operator overrides keep their own content.
 
 ## What you get
 The check's Markdown documentation (explanation, examples, how to fix), returned as-is.

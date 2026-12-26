@@ -29,7 +29,7 @@ public final class CheckIdentifiers
         return uid.getCheckId() + "|" + uid.getContributorId();
     }
 
-    /** Resolve a registered pipe key, symbolic id, or project-local short UID, in that order. */
+    /** Resolve a registered pipe key, symbolic id, or project-local short UID. Without a project use the global registry. */
     public static CheckUid resolveUid(ICheckRepository repo, IProject project, String id)
     {
         if (id == null || id.isBlank())
@@ -48,7 +48,9 @@ public final class CheckIdentifiers
     private static CheckUid resolveUnqualified(ICheckRepository repo, IProject project, String id,
         Map<CheckUid, ICheckDescription> descriptions)
     {
-        Set<CheckUid> candidates = repo.getCheckUidForCheckId(id, project);
+        Set<CheckUid> candidates = project == null
+            ? descriptions.keySet().stream().filter(uid -> uid.getCheckId().equalsIgnoreCase(id)).collect(Collectors.toSet())
+            : repo.getCheckUidForCheckId(id, project);
         if (candidates.size() > 1)
         {
             String choices = candidates.stream().map(CheckIdentifiers::key).sorted()
@@ -60,7 +62,7 @@ public final class CheckIdentifiers
         {
             return candidates.iterator().next();
         }
-        CheckUid shortUid = repo.getUidForShortUid(id, project);
+        CheckUid shortUid = project == null ? null : repo.getUidForShortUid(id, project);
         if (shortUid != null && descriptions.containsKey(shortUid))
         {
             return shortUid;
