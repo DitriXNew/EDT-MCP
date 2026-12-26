@@ -269,10 +269,18 @@ def test_characteristic_types_predefined_item():
     assert r.structured.get("kind") == "ChartOfCharacteristicTypesPredefinedItem", \
         "kind must be the concrete EClass: %r" % (r.structured,)
 
+    mdo = ET.fromstring(read_disk("src/ChartsOfCharacteristicTypes/%s/%s.mdo" % (types, types)))
+    assert mdo.findtext("hierarchical", "false") == "false"
+    assert mdo.findtext(".//items/name") == "Weight"
+    before = tree_snapshot()
+    _refuse_placement("create_metadata", owner, "E2EFlatGroup", "is not hierarchical", "plain item at the top level",
+                      isFolder=True)
+    assert_tree_unchanged(before, "flat characteristic chart refusal")
     details = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [owner]})
     assert_ok(details, "get_metadata_details on ChartOfCharacteristicTypes owner")
     assert_contains(details.text, "Weight", "must list the new item")
     assert_contains(details.text, "W1", "must show its code")
+    assert_not_contains(details.text, "E2EFlatGroup", "the refused folder must be absent")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -484,6 +492,29 @@ def test_predefined_hierarchy_of_items_nests_plain_items_only():
                       description="Changed")
     assert_tree_unchanged(before, "no folders in a hierarchy of items")
     _assert_catalog_tree(owner, expected)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_predefined_repair_after_catalog_becomes_subordinate():
+    owner = _seed_hierarchical_catalog("E2EOwnedPredefined", folders=("Root",))
+    nested = owner + ".Predefined.Nested"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": nested,
+                                       "properties": [{"name": "parent", "value": "Root"},
+                                                      {"name": "isFolder", "value": True}]}), "nested folder")
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": owner,
+                                       "content": [{"op": "add", "metadata": "Catalog.Catalog"}]}), "add owner")
+    wait_for_project_ready()
+    root = ("Root", "Root", "Yes", "-")
+    before = tree_snapshot()
+    _refuse_placement("modify_metadata", owner, "Nested", "subordinate catalog", "without owners", parent="")
+    assert_tree_unchanged(before, "a folder cannot move as a folder")
+    _assert_catalog_tree(owner, [root, ("Nested", "Nested", "Yes", "Root")])
+
+    moved = call("modify_metadata", {"projectName": PROJECT, "fqn": nested,
+                                     "properties": [{"name": "parent"}, {"name": "isFolder", "value": False}]})
+    assert_ok(moved, "move to the root and clear the folder flag together")
+    assert moved.structured["destination"] == "top level", moved.structured
+    _assert_catalog_tree(owner, [root, ("Nested", "Nested", "No", "-")])
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")

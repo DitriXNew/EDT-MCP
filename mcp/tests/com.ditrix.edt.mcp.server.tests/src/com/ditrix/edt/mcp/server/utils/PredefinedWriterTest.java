@@ -1916,6 +1916,69 @@ public class PredefinedWriterTest
     }
 
     @Test
+    public void testNestedItemsCanBeRepairedAfterNestingIsDisabled()
+    {
+        PredefinedWriter.ItemProps clear = parse(List.of(boolProp("isFolder", false)), true); //$NON-NLS-1$
+        PredefinedWriter.ItemProps flatten = parse(List.of(prop("parent", null), boolProp("isFolder", false)), true); //$NON-NLS-1$ //$NON-NLS-2$
+        for (boolean subordinate : new boolean[] { false, true })
+        {
+            Catalog catalog = newFolderCatalog("Contracts"); //$NON-NLS-1$
+            PredefinedItem group = add(catalog, "Group", null, true); //$NON-NLS-1$
+            PredefinedItem nested = add(catalog, "Nested", "Group", true); //$NON-NLS-1$ //$NON-NLS-2$
+            PredefinedItem leaf = add(catalog, "Leaf", "Nested", true); //$NON-NLS-1$ //$NON-NLS-2$
+            catalog.setHierarchyType(HierarchyType.HIERARCHY_OF_ITEMS);
+            if (subordinate)
+            {
+                catalog.getOwners().add(newCatalog("Partners")); //$NON-NLS-1$
+            }
+            else
+            {
+                catalog.setHierarchical(false);
+            }
+
+            assertTrue(PredefinedWriter.modify(catalog, "Nested", clear).isError()); //$NON-NLS-1$
+            assertTrue(PredefinedWriter.modify(catalog, "Nested", flatten).isError()); //$NON-NLS-1$
+            assertTrue(PredefinedContainers.isFolder(nested));
+            assertSame(group, nested.eContainer());
+            assertTrue(PredefinedWriter.modify(catalog, "Leaf", moveTo(null)).isError()); //$NON-NLS-1$
+            assertTrue(PredefinedContainers.isFolder(leaf));
+            assertSame(nested, leaf.eContainer());
+            assertFalse(PredefinedWriter.modify(catalog, "Leaf", clear).isError()); //$NON-NLS-1$
+            assertFalse(PredefinedContainers.isFolder(leaf));
+            assertSame(nested, leaf.eContainer());
+            assertFalse(PredefinedWriter.modify(catalog, "Leaf", moveTo(null)).isError()); //$NON-NLS-1$
+            assertSame(catalog.getPredefined(), leaf.eContainer());
+            assertFalse(PredefinedWriter.modify(catalog, "Nested", flatten).isError()); //$NON-NLS-1$
+            assertSame(catalog.getPredefined(), nested.eContainer());
+            assertFalse(PredefinedContainers.isFolder(nested));
+        }
+    }
+
+    @Test
+    public void testClearingFolderInPlaceCanRepairAnItemPastTheLevelLimit()
+    {
+        Catalog catalog = newFolderCatalog("Goods"); //$NON-NLS-1$
+        catalog.setLimitLevelCount(false);
+        add(catalog, "A", null, true); //$NON-NLS-1$
+        add(catalog, "B", "A", true); //$NON-NLS-1$ //$NON-NLS-2$
+        PredefinedItem parent = add(catalog, "C", "B", true); //$NON-NLS-1$ //$NON-NLS-2$
+        add(catalog, "Other", "B", true); //$NON-NLS-1$ //$NON-NLS-2$
+        PredefinedItem leaf = add(catalog, "D", "C", true); //$NON-NLS-1$ //$NON-NLS-2$
+        catalog.setLimitLevelCount(true);
+        catalog.setLevelCount(2);
+
+        PredefinedWriter.ItemProps move = parse(List.of(stringProp("parent", "Other"), //$NON-NLS-1$ //$NON-NLS-2$
+            boolProp("isFolder", false)), true); //$NON-NLS-1$
+        PredefinedWriter.WriteResult deep = PredefinedWriter.modify(catalog, "D", move); //$NON-NLS-1$
+        assertTrue(deep.error, deep.isError() && deep.error.contains("item 'D' at level 4")); //$NON-NLS-1$
+        assertTrue(PredefinedContainers.isFolder(leaf));
+        PredefinedWriter.ItemProps clear = parse(List.of(boolProp("isFolder", false)), true); //$NON-NLS-1$
+        assertFalse(PredefinedWriter.modify(catalog, "D", clear).isError()); //$NON-NLS-1$
+        assertFalse(PredefinedContainers.isFolder(leaf));
+        assertSame(parent, leaf.eContainer());
+    }
+
+    @Test
     public void testSubordinateCatalogRefusesNewFoldersAndNestedItems()
     {
         Catalog catalog = newFolderCatalog("Contracts"); //$NON-NLS-1$
@@ -1926,6 +1989,9 @@ public class PredefinedWriterTest
         PredefinedWriter.WriteResult result = PredefinedWriter.create(catalog, "Child", nested, false); //$NON-NLS-1$
         assertTrue(result.error, result.isError() && result.error.contains("subordinate catalog")); //$NON-NLS-1$
         assertNull(PredefinedLookup.findByName(catalog, "Child")); //$NON-NLS-1$
+        catalog.setHierarchical(false);
+        PredefinedWriter.WriteResult flat = PredefinedWriter.create(catalog, "Child", nested, false); //$NON-NLS-1$
+        assertTrue(flat.error, flat.isError() && flat.error.contains("without owners")); //$NON-NLS-1$
     }
 
     @Test
@@ -1962,8 +2028,13 @@ public class PredefinedWriterTest
         catalog.setLimitLevelCount(true);
         catalog.setLevelCount(2);
         assertFolderRefused(catalog, "hierarchy of items"); //$NON-NLS-1$
-        PredefinedItem second = add(catalog, "Узел", "Plain", false); //$NON-NLS-1$ //$NON-NLS-2$
-        PredefinedItem third = add(catalog, "Leaf", "Узел", false); //$NON-NLS-1$ //$NON-NLS-2$
+        String node = fromCp(0x0423, 0x0437, 0x0435, 0x043b);
+        PredefinedItem second = add(catalog, node, "Plain", false); //$NON-NLS-1$
+        PredefinedItem third = add(catalog, "Leaf", node, false); //$NON-NLS-1$
+        PredefinedContainers.setFolder(second, true);
+        PredefinedWriter.ItemProps clear = parse(List.of(boolProp("isFolder", false)), true); //$NON-NLS-1$
+        assertFalse(PredefinedWriter.modify(catalog, node, clear).isError());
+        assertFalse(PredefinedContainers.isFolder(second));
         assertSame(second, third.eContainer());
         PredefinedWriter.ItemProps nested = parse(List.of(stringProp("parent", "Leaf")), false); //$NON-NLS-1$ //$NON-NLS-2$
         PredefinedWriter.WriteResult fourth = PredefinedWriter.create(catalog, "Extra", nested, false); //$NON-NLS-1$

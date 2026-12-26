@@ -52,16 +52,28 @@ final class PredefinedHierarchy
         }
     }
 
-    /**
-     * A new item is detached. A conversion without a move keeps its actual container.
-     * Only an explicit move to the root needs a hierarchical owner for a top-level plain item.
-     */
+    /** A new item is detached. A conversion without a move keeps its actual container. */
     static WriteResultOrParent resolveTarget(EObject owner, PredefinedItem item, ItemProps props,
         boolean folderAfter)
     {
-        PredefinedItem parent = !props.parentSet && item.eContainer() instanceof PredefinedItem current
-            ? current : null;
-        if (props.parentSet || props.parentName != null || parent != null || folderAfter)
+        PredefinedItem current = item.eContainer() instanceof PredefinedItem parentItem ? parentItem : null;
+        if (!folderAfter && PredefinedContainers.isFolder(item))
+        {
+            if (!PredefinedContainers.childrenOf(item).isEmpty() && !hierarchyOfItems(owner))
+            {
+                return new WriteResultOrParent(null, "Cannot change '" + item.getName() //$NON-NLS-1$
+                    + PredefinedOwnerRules.ITEM_ON_OWNER + PredefinedOwnerRules.ownerLabel(owner)
+                    + " from a folder to a plain item. It has " + PredefinedContainers.childrenOf(item).size() //$NON-NLS-1$
+                    + " child item(s). Move or delete them first."); //$NON-NLS-1$
+            }
+            // Clearing the flag in place does not introduce nesting or increase the depth.
+            if (!props.parentSet)
+            {
+                return new WriteResultOrParent(current, null);
+            }
+        }
+        // A nested item can return to the root as a plain item even after nesting was disabled.
+        if (folderAfter || props.parentName != null || (props.parentSet && current == null))
         {
             WriteResultOrParent refusal = rejectUnsupportedPlacement(owner, folderAfter);
             if (refusal != null)
@@ -69,6 +81,7 @@ final class PredefinedHierarchy
                 return refusal;
             }
         }
+        PredefinedItem parent = props.parentSet ? null : current;
         if (props.parentName != null)
         {
             Located located = PredefinedLookup.locateYo(owner, props.parentName);
@@ -99,7 +112,8 @@ final class PredefinedHierarchy
 
     private static boolean hierarchyOfItems(EObject owner)
     {
-        return owner instanceof Catalog catalog && catalog.getHierarchyType() == HierarchyType.HIERARCHY_OF_ITEMS;
+        return owner instanceof Catalog catalog && catalog.isHierarchical() && catalog.getOwners().isEmpty()
+            && catalog.getHierarchyType() == HierarchyType.HIERARCHY_OF_ITEMS;
     }
 
     private static WriteResultOrParent rejectUnsupportedPlacement(EObject owner, boolean folderAfter)
@@ -109,6 +123,11 @@ final class PredefinedHierarchy
             return new WriteResultOrParent(null, "Property 'parent' is not supported for a " + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$
                 + " predefined item: calculation types are a flat list."); //$NON-NLS-1$
         }
+        if (owner instanceof Catalog catalog && !catalog.getOwners().isEmpty())
+        {
+            return new WriteResultOrParent(null, PredefinedOwnerRules.ownerLabel(owner)
+                + " is a subordinate catalog. Choose a hierarchical catalog without owners for folders or nesting."); //$NON-NLS-1$
+        }
         boolean hierarchical = owner instanceof ChartOfAccounts
             || (owner instanceof Catalog catalog && catalog.isHierarchical())
             || (owner instanceof ChartOfCharacteristicTypes types && types.isHierarchical());
@@ -116,11 +135,6 @@ final class PredefinedHierarchy
         {
             return new WriteResultOrParent(null, PredefinedOwnerRules.ownerLabel(owner)
                 + " is not hierarchical. Use a plain item at the top level without 'parent' or 'isFolder=true'."); //$NON-NLS-1$
-        }
-        if (owner instanceof Catalog catalog && !catalog.getOwners().isEmpty())
-        {
-            return new WriteResultOrParent(null, PredefinedOwnerRules.ownerLabel(owner)
-                + " is a subordinate catalog. Use a plain top-level item without 'parent' or 'isFolder=true'."); //$NON-NLS-1$
         }
         if (folderAfter && hierarchyOfItems(owner))
         {
@@ -148,13 +162,6 @@ final class PredefinedHierarchy
                 + PredefinedOwnerRules.ITEM_ON_OWNER + PredefinedOwnerRules.ownerLabel(owner)
                 + " is not a folder (isFolder=false); in a hierarchy of folders and items only a folder can " //$NON-NLS-1$
                 + "hold items."); //$NON-NLS-1$
-        }
-        if (!folderAfter && PredefinedContainers.isFolder(item) && !PredefinedContainers.childrenOf(item).isEmpty())
-        {
-            return new WriteResultOrParent(null, "Cannot change '" + item.getName() //$NON-NLS-1$
-                + PredefinedOwnerRules.ITEM_ON_OWNER + PredefinedOwnerRules.ownerLabel(owner)
-                + " from a folder to a plain item. It has " + PredefinedContainers.childrenOf(item).size() //$NON-NLS-1$
-                + " child item(s). Move or delete them first."); //$NON-NLS-1$
         }
         String depthErr = levelLimitError(owner, item, depthOf(parent), folderAfter);
         return new WriteResultOrParent(depthErr == null ? parent : null, depthErr);

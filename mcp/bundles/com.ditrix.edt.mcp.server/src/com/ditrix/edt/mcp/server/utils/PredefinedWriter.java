@@ -379,8 +379,8 @@ public final class PredefinedWriter
      * Modifies an existing predefined item's properties - {@code description} / {@code code} on
      * every owner, {@code isFolder} / {@code valueType} and the ChartOfAccounts /
      * ChartOfCalculationTypes owner-specific ones where they apply (see {@link PredefinedProperties#parseProperties}).
-     * A folder-&gt;item transition ({@code isFolder=false} on a folder that still has children) is
-     * rejected (remove/move the children first). {@code parent} MOVES the item, with its subtree,
+     * A folder can keep its children on conversion only in a hierarchy of items.
+     * {@code parent} MOVES the item, with its subtree,
      * under another item of the same owner or to the top level: the same object is re-contained, so
      * its UUID is kept. The target is checked before anything is changed.
      *
