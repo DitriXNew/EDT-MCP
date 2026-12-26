@@ -1727,6 +1727,17 @@ def test_base_card_identifies_adopters():
         assert_contains(result.text, "**Origin:** core")
         assert_contains(result.text, "**Adopted copies:** Read this object separately in " + TESTS_PROJECT + ".")
         assert_not_contains(result.text, "Extension coverage incomplete")
+    mixed = call("get_metadata_details", {"projectName": PROJECT,
+                 "objectFqns": ["CommonModule.Error", "Справочник.Catalog", "ОбщийМодуль.Calc"]})
+    assert_ok(mixed)
+    note = "**Adopted copies:** Read this object separately in " + TESTS_PROJECT + "."
+    assert mixed.text.count(note) == 2, mixed.text
+    before, between, _ = mixed.text.split(note)
+    assert_contains(before, "## CommonModule: Error")
+    assert_contains(before, "## Catalog: Catalog")
+    assert_contains(between, "## CommonModule: Calc")
+    assert_not_contains(mixed.text, "## Errors")
+    assert_not_contains(mixed.text, "Extension coverage incomplete")
     assert_no_diff()
 
 

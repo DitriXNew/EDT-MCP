@@ -8,9 +8,11 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,7 +35,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
  * object to its base object. A predefined item has no such owner link of its own, so its adopted
  * counterpart is found by exact Name within the already-matched adopted owner, matching EDT's own
  * {@code PredefinedItemAdopterParticipant}. Each extension is read through its own BM model and only
- * URIs escape the transaction. This target set is intentionally extension-only: external-object
+ * detached identifiers escape the transaction. This target set is intentionally extension-only: external-object
  * projects belong in the BSL SOURCE scope because they can reference base objects, but they do not
  * adopt configuration objects and therefore cannot contribute adopted TARGET URIs. Not having an
  * adopted owner or predefined child is a successful empty result. An unavailable model,
@@ -44,6 +46,9 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
 public final class AdoptedReferenceTargets
 {
     private static final String EXTENSION = "extension '"; //$NON-NLS-1$
+    private static final String UNREADY = "search dependencies or readiness could not be determined";
+    private static final String NO_IDENTITY = "base target identity could not be determined";
+    private static final String NO_COLLECTION = "target metadata collection is unavailable";
     private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
 
     private AdoptedReferenceTargets()
@@ -88,11 +93,9 @@ public final class AdoptedReferenceTargets
         {
             return Resolution.complete(Collections.emptyList());
         }
-        if (dependencies == null || !dependencies.isDetermined()
-            || !dependencies.isAllReady())
+        if (!ready(dependencies))
         {
-            return Resolution.incomplete(Collections.emptyList(),
-                "search dependencies or readiness could not be determined"); //$NON-NLS-1$
+            return Resolution.incomplete(Collections.emptyList(), UNREADY);
         }
         List<IProject> extensionProjects = dependencies.getExtensionProjects();
         if (extensionProjects.isEmpty())
@@ -125,44 +128,170 @@ public final class AdoptedReferenceTargets
     private static Resolution resolveForOwner(IBmObject baseTarget, MdObject baseOwner,
         List<IProject> extensionProjects)
     {
-        UUID baseUuid = baseOwner.getUuid();
-        String targetEClassName = baseOwner.eClass().getName();
-        if (baseUuid == null || targetEClassName == null || targetEClassName.isEmpty())
+        Owner owner = identity(baseOwner);
+        if (owner == null)
         {
-            return Resolution.incomplete(Collections.emptyList(),
-                "base target identity could not be determined"); //$NON-NLS-1$
+            return Resolution.incomplete(List.of(), NO_IDENTITY);
         }
-
-        EdtAccess.Projects activator = EdtAccess.projects();
-        IConfigurationProvider configurationProvider =
-            activator != null ? activator.getConfigurationProvider() : null;
-        if (configurationProvider == null)
-        {
-            return Resolution.incomplete(Collections.emptyList(),
-                "configuration provider is unavailable"); //$NON-NLS-1$
-        }
-
-        AdoptedLookup lookup = new AdoptedLookup(configurationProvider, baseTarget, baseUuid, targetEClassName);
         Set<URI> targetURIs = new LinkedHashSet<>();
         List<String> adopters = new ArrayList<>();
-        String firstFailure = null;
-        for (IProject extension : extensionProjects)
-        {
-            firstFailure = firstFailure(firstFailure, collectFromExtension(extension, lookup, targetURIs, adopters));
-        }
-
-        List<URI> resolved = new ArrayList<>(targetURIs);
-        return (firstFailure == null ? Resolution.complete(resolved)
-            : Resolution.incomplete(resolved, firstFailure)).withAdopters(adopters);
+        String failure = scanExtensions(extensionProjects, (name, configuration) -> {
+            List<? extends MdObject> candidates = MetadataTypeUtils.getObjects(configuration, owner.type());
+            if (candidates == null)
+            {
+                return NO_COLLECTION;
+            }
+            for (MdObject candidate : candidates)
+            {
+                if (owner.uuid().equals(candidate.getExtendedConfigurationObject()))
+                {
+                    Resolution result = resolveTargetForAdoptedOwner(baseTarget, candidate);
+                    targetURIs.addAll(result.targetURIs);
+                    if (!result.targetURIs.isEmpty())
+                    {
+                        adopters.add(name);
+                    }
+                    return result.failureReason;
+                }
+            }
+            return null;
+        });
+        return new Resolution(List.copyOf(targetURIs), failure == null, failure, adopters);
     }
 
-    /**
-     * Adds the adopted targets one extension holds.
-     *
-     * @return why the extension could not be checked completely, or {@code null} when it was
-     */
-    private static String collectFromExtension(IProject extension, AdoptedLookup lookup, Set<URI> targetURIs,
-        List<String> adopters)
+    private static boolean ready(SearchDependenciesResult dependencies)
+    {
+        return dependencies != null && dependencies.isDetermined() && dependencies.isAllReady();
+    }
+
+    private record Owner(String type, UUID uuid) { }
+
+    private static Owner identity(MdObject object)
+    {
+        UUID uuid = object.getUuid();
+        String type = object.eClass().getName();
+        return uuid == null || type == null || type.isEmpty() ? null : new Owner(type, uuid);
+    }
+
+    /** A detached lookup shared by all cards and page retries of one details request. */
+    @FunctionalInterface
+    public interface AdopterIndex
+    {
+        Resolution lookup(MdObject object);
+    }
+
+    /** Reads each requested collection once per extension, without resolving BSL targets. */
+    public static AdopterIndex indexForDetails(SearchDependenciesResult dependencies, List<String> fqns)
+    {
+        if (!ready(dependencies))
+        {
+            return object -> Resolution.incomplete(List.of(), UNREADY);
+        }
+        var projects = dependencies.getExtensionProjects();
+        if (projects.isEmpty())
+        {
+            return object -> Resolution.complete(List.of());
+        }
+        Set<String> types = new LinkedHashSet<>();
+        for (String fqn : fqns)
+        {
+            int dot = fqn == null ? -1 : fqn.indexOf('.');
+            var type = dot > 0 ? MetadataTypeUtils.resolve(fqn.substring(0, dot)) : null;
+            if (type != null && type.getConfigReferenceName() != null)
+            {
+                types.add(type.getEnglishSingular());
+            }
+        }
+        if (types.isEmpty())
+        {
+            return object -> Resolution.incomplete(List.of(), NO_COLLECTION);
+        }
+        Map<Owner, Set<String>> copies = new HashMap<>();
+        Map<String, String> gaps = new HashMap<>();
+        String failure = scanExtensions(projects, (name, configuration) -> {
+            for (String type : types)
+            {
+                String gap = indexCollection(configuration, type, name, copies);
+                if (gap != null)
+                {
+                    gaps.putIfAbsent(type, gap);
+                }
+            }
+            return null;
+        });
+        return object -> {
+            Owner owner = identity(object);
+            if (owner == null)
+            {
+                return Resolution.incomplete(List.of(), NO_IDENTITY);
+            }
+            String gap = types.contains(owner.type()) ? firstFailure(failure, gaps.get(owner.type())) : NO_COLLECTION;
+            return new Resolution(List.of(), gap == null, gap, List.copyOf(copies.getOrDefault(owner, Set.of())));
+        };
+    }
+
+    private static String indexCollection(Configuration configuration, String type, String name,
+        Map<Owner, Set<String>> copies)
+    {
+        try
+        {
+            var candidates = MetadataTypeUtils.getObjects(configuration, type);
+            if (candidates == null)
+            {
+                return EXTENSION + name + "': " + NO_COLLECTION;
+            }
+            for (MdObject candidate : candidates)
+            {
+                UUID link = candidate.getExtendedConfigurationObject();
+                if (link != null)
+                {
+                    copies.computeIfAbsent(new Owner(type, link), key -> new LinkedHashSet<>()).add(name);
+                }
+            }
+            return null;
+        }
+        catch (RuntimeException e)
+        {
+            return lookupFailure(name, e);
+        }
+    }
+
+    private static String lookupFailure(String name, RuntimeException e)
+    {
+        return EXTENSION + name + "' lookup failed: " + e.getClass().getSimpleName();
+    }
+
+    @FunctionalInterface
+    private interface ExtensionScan
+    {
+        String visit(String name, Configuration configuration);
+    }
+
+    private static String scanExtensions(List<IProject> projects, ExtensionScan scan)
+    {
+        IConfigurationProvider provider;
+        try
+        {
+            EdtAccess.Projects activator = EdtAccess.projects();
+            provider = activator != null ? activator.getConfigurationProvider() : null;
+        }
+        catch (RuntimeException e)
+        {
+            return "configuration provider lookup failed: " + e.getClass().getSimpleName();
+        }
+        if (provider == null)
+        {
+            return "configuration provider is unavailable";
+        }
+        String failure = null;
+        for (IProject extension : projects)
+        {
+            failure = firstFailure(failure, collectFromExtension(extension, provider, scan));
+        }
+        return failure;
+    }
+
+    private static String collectFromExtension(IProject extension, IConfigurationProvider provider, ExtensionScan scan)
     {
         String extensionName = projectName(extension);
         BmModelResolver.Resolution model = null;
@@ -186,55 +315,16 @@ public final class AdoptedReferenceTargets
 
         try
         {
-            Resolution extensionResult = BmTransactions.read(model.getModel(),
-                "Resolve adopted reference target", (transaction, monitor) -> lookup.find(extension)); //$NON-NLS-1$
-            targetURIs.addAll(extensionResult.targetURIs);
-            if (!extensionResult.targetURIs.isEmpty())
-            {
-                adopters.add(extensionName);
-            }
-            if (!extensionResult.complete)
-            {
-                return EXTENSION + extensionName + "': " //$NON-NLS-1$
-                    + extensionResult.failureReason;
-            }
+            String failure = BmTransactions.read(model.getModel(),
+                "Resolve adopted reference target", (transaction, monitor) -> {
+                    Configuration configuration = provider.getConfiguration(extension);
+                    return configuration == null ? "configuration is unavailable" : scan.visit(extensionName, configuration);
+                });
+            return failure == null ? null : EXTENSION + extensionName + "': " + failure;
         }
         catch (RuntimeException e)
         {
-            return EXTENSION + extensionName
-                + "' lookup failed: " + e.getClass().getSimpleName(); //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    /** What one extension is searched for: the adopted copy of the base owner, by its UUID link. */
-    private record AdoptedLookup(IConfigurationProvider configurationProvider, IBmObject baseTarget, UUID baseUuid,
-        String targetEClassName)
-    {
-        /** Runs inside the extension's read transaction. */
-        Resolution find(IProject extension)
-        {
-            Configuration configuration = configurationProvider.getConfiguration(extension);
-            if (configuration == null)
-            {
-                return Resolution.incomplete(Collections.emptyList(),
-                    "configuration is unavailable"); //$NON-NLS-1$
-            }
-            List<? extends MdObject> candidates =
-                MetadataTypeUtils.getObjects(configuration, targetEClassName);
-            if (candidates == null)
-            {
-                return Resolution.incomplete(Collections.emptyList(),
-                    "target metadata collection is unavailable"); //$NON-NLS-1$
-            }
-            for (MdObject candidate : candidates)
-            {
-                if (baseUuid.equals(candidate.getExtendedConfigurationObject()))
-                {
-                    return resolveTargetForAdoptedOwner(baseTarget, candidate);
-                }
-            }
-            return Resolution.complete(Collections.emptyList());
+            return lookupFailure(extensionName, e);
         }
     }
 
@@ -332,11 +422,6 @@ public final class AdoptedReferenceTargets
         private Resolution(List<URI> targetURIs, boolean complete, String failureReason)
         {
             this(targetURIs, complete, failureReason, Collections.emptyList());
-        }
-
-        private Resolution withAdopters(List<String> names)
-        {
-            return new Resolution(targetURIs, complete, failureReason, names);
         }
 
         private static Resolution complete(List<URI> targetURIs)

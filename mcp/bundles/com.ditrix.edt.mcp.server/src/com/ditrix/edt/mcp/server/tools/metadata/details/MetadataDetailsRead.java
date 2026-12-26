@@ -19,6 +19,8 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.details.ControlledMismatches.MismatchPage;
 import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataContent.LazyContent;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyStates;
+import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargets;
+import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargets.AdopterIndex;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ControlledMetadataProperties;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
@@ -101,13 +103,15 @@ public final class MetadataDetailsRead
         int alone = OutputSizeGuard.MAX_CONTENT_CHARS - head.length() - MetadataDetailsView.SECTION_SEPARATOR.length();
         List<String[]> failures = new ArrayList<>();
         List<DetailsAnswer.Part> parts = new ArrayList<>();
+        AdopterIndex adopters = ctx.dependencies == null ? null
+            : AdoptedReferenceTargets.indexForDetails(ctx.dependencies, objectFqns);
         for (String fqn : objectFqns)
         {
-            parts.add(readPart(fqn, failures, ctx.withFormRoom(alone, alone)));
+            parts.add(readPart(fqn, failures, ctx.withFormRoom(alone, alone, adopters)));
         }
         return DetailsAnswer.join(head, parts, failures,
             (fqn, room) -> readPart(fqn, new ArrayList<>(), ctx.withFormRoom(alone,
-                room - MetadataDetailsView.SECTION_SEPARATOR.length())));
+                room - MetadataDetailsView.SECTION_SEPARATOR.length(), adopters)));
     }
 
     private static DetailsAnswer.Part readPart(String fqn, List<String[]> failures, RenderContext ctx)
@@ -220,6 +224,7 @@ public final class MetadataDetailsRead
         final int offset;
         /** The characters a form's document has alone in an answer, and in this one. */
         ProjectStateChecker.SearchDependenciesResult dependencies;
+        AdopterIndex adopters;
         private int formPageChars = OutputSizeGuard.MAX_CONTENT_CHARS;
         private int formRoom = OutputSizeGuard.MAX_CONTENT_CHARS;
 
@@ -248,11 +253,11 @@ public final class MetadataDetailsRead
         }
 
         /** The same request with the characters a form may take. */
-        RenderContext withFormRoom(int pageChars, int room)
+        RenderContext withFormRoom(int pageChars, int room, AdopterIndex index)
         {
             RenderContext copy = new RenderContext(project, scope, bmModel, effectiveLanguage, full, assignable,
                 isExtensionProject, roleObjectOffset, limit, offset);
-            copy.dependencies = dependencies;
+            copy.adopters = index;
             copy.formPageChars = pageChars;
             copy.formRoom = room;
             return copy;

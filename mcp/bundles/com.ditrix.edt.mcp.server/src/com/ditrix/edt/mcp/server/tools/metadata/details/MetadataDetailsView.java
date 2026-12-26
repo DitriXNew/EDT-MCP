@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.metadata.details;
 
-import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargets;
 import java.util.List;
 import java.util.Objects;
 
@@ -329,10 +328,9 @@ final class MetadataDetailsView
             sb.append(adoptedCopyNote(ExtensionOriginUtils.baseProjectName(ctx.project)));
         }
         sb.append("\n"); //$NON-NLS-1$
-        if (ctx.project != null && ExtensionOriginUtils.ORIGIN_CORE.equals(origin)
-            && mdObject instanceof com._1c.g5.v8.bm.core.IBmObject target)
+        if (ctx.adopters != null && ExtensionOriginUtils.ORIGIN_CORE.equals(origin))
         {
-            var copies = AdoptedReferenceTargets.resolve(target, ctx.dependencies);
+            var copies = ctx.adopters.lookup(mdObject);
             if (!copies.getAdopters().isEmpty())
             {
                 sb.append("**Adopted copies:** Read this object separately in ")
