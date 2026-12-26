@@ -242,7 +242,7 @@ public class GitModelGuardTest
             assertFalse(job.entered());
             assertTrue(job.failure() instanceof GitModelGuard.Refusal);
             var refusal = (GitModelGuard.Refusal)job.failure();
-            assertEquals(cancel ? "The checkout was cancelled before it started" : "Unsaved EDT model changes in 'Held1592'",
+            assertEquals(cancel ? "The wait for other work on these projects to end was cancelled or timed out" : "Unsaved EDT model changes in 'Held1592'",
                 refusal.getMessage());
             assertTrue(refusal.nothingChanged("switch_git_branch").contains("Nothing ran."));
             assertEquals("refs/heads/trunk", repo.getFullBranch());

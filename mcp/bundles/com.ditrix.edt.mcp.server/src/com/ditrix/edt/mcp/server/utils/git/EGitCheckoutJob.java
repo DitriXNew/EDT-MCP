@@ -87,7 +87,7 @@ final class EGitCheckoutJob extends Job
         {
             return false;
         }
-        if (failure.compareAndSet(null, new GitModelGuard.Refusal("The checkout was cancelled before it started")) //$NON-NLS-1$
+        if (failure.compareAndSet(null, new GitModelGuard.Refusal("The wait for other work on these projects to end was cancelled or timed out")) //$NON-NLS-1$
             && getState() != Job.NONE)
         {
             // The gate has already excluded the write. Cancellation only frees the queue slot.
