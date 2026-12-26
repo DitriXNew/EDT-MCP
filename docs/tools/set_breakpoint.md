@@ -25,7 +25,7 @@ Creates or updates a line breakpoint on a BSL module so the 1C application suspe
 ## Parameter details
 - `fqn` (required) + `moduleType` - the module's owner, e.g. `CommonModule.Foo` or `Catalog.Goods`, and its kind (omit it when the owner has one module). A stack frame or `list_breakpoints` entry gives the pair.
 - `projectName` (required) - the project the module belongs to.
-- `lineNumber` (required) - 1-based line to break on.
+- `lineNumber` (required) - 1-based line to break on. Lines past the saved module end are refused with `totalLines` before creating or updating any breakpoint.
 - `condition` - BSL boolean expression evaluated at the line; omit or pass an empty string to clear it.
 - `hitCount` - Positive hit count; omit or pass 0 to clear it. EDT transmits hit counts only to 1C:Enterprise 8.3.24 or newer.
 - `hitCondition` - Hit-count comparison; requires a positive hitCount and defaults to EQUALS. Exact values: `EQUALS`, `EQUAL_OR_LESS`, `EQUAL_OR_HIGHER`, `MULTIPLIER`.

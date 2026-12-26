@@ -3,6 +3,7 @@
 import sys
 
 from harness import (
+    PROJECT,
     E2ESkip,
     call,
     assert_ok,
@@ -158,7 +159,7 @@ def test_create_update_disable_and_reenable_workspace_error_breakpoint():
             )
 
         # A project filter cannot exclude a workspace-root exception breakpoint.
-        listed = _exception_breakpoints("NoSuchProject_ZZZ_e2e")
+        listed = _exception_breakpoints(PROJECT)
         mine = [entry for entry in listed if entry.get("breakpointId") == breakpoint_id]
         if not mine:
             raise AssertionError("projectName filter excluded workspace-wide breakpoint id=%r: %r"

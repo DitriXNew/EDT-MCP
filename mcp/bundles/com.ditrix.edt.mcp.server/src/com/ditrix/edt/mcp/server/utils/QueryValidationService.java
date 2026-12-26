@@ -342,6 +342,21 @@ public class QueryValidationService
         CancelIndicator indicator, List<Source> sources)
     {
         List<Problem> problems = new ArrayList<>();
+        if (!dcsMode && resource.getParseResult() != null)
+        {
+            var root = resource.getParseResult().getRootNode();
+            for (var leaf : root.getLeafNodes())
+            {
+                if (indicator.isCanceled()) return canceled(false);
+                if (!leaf.isHidden() && leaf.getLength() == 1 && "{".equals(leaf.getText()))
+                {
+                    var position = NodeModelUtils.getLineAndColumn(root, leaf.getOffset());
+                    problems.add(new Problem(ERROR_2, "DCS braces require dcsMode=true. Remove the braces for a plain query.",
+                        position.getLine(), position.getColumn(), leaf.getOffset(), "validator", "dcs-braces", false));
+                    break;
+                }
+            }
+        }
         for (Resource.Diagnostic diagnostic : resource.getErrors())
             problems.add(new Problem(ERROR_2, diagnostic.getMessage(), diagnostic.getLine(),
                 diagnostic.getColumn(), -1, "resource", null, false));

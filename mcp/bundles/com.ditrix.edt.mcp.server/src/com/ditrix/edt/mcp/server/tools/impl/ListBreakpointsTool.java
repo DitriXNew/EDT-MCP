@@ -20,6 +20,7 @@ import org.eclipse.debug.core.model.ILineBreakpoint;
 
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -77,6 +78,9 @@ public class ListBreakpointsTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         String projectFilter = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
+
+        String projectError = ProjectContext.of(projectFilter).optionalProjectError();
+        if (projectError != null) return projectError;
 
         DebugPlugin debugPlugin = DebugPlugin.getDefault();
         if (debugPlugin == null)

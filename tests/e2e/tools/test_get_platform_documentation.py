@@ -896,3 +896,14 @@ def test_member_name_excludes_unnamed_constructors_and_filters_enum_values():
     error = assert_error(call("get_platform_documentation", enum_args))
     assert_error_quality(error, names=["DateTiem", "DateFractions"], suggests=["DateTime"])
     assert_no_diff()
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
+def test_unknown_project_is_refused():
+    bad = "NoSuchProject_ZZZ_e2e"
+    result = call("get_platform_documentation", {"projectName": bad, "typeName": "Array"})
+    message = assert_error(result, "unknown project")
+    assert_error_quality(message, names=[bad], suggests=["list_projects"])
+    assert "Project not found: " + bad + ". Use list_projects to see available projects." in message, message
+    assert "# Array" not in (result.structured or {}) and "# Array" not in result.text, result
+    assert_no_diff()

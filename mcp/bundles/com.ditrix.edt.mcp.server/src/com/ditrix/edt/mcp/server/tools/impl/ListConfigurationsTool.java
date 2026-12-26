@@ -21,6 +21,7 @@ import org.eclipse.debug.core.model.IThread;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
@@ -108,6 +109,9 @@ public class ListConfigurationsTool implements IMcpTool
             return ToolResult.error("Invalid type: '" + typeFilter //$NON-NLS-1$
                 + "'. Must be one of: all, attach, client.").toJson(); //$NON-NLS-1$
         }
+
+        String projectError = ProjectContext.of(projectFilter).optionalProjectError();
+        if (projectError != null) return projectError;
 
         try
         {

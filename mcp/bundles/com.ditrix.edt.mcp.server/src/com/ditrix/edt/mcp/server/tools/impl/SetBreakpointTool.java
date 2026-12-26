@@ -34,6 +34,7 @@ import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -188,6 +189,8 @@ public class SetBreakpointTool implements IMcpTool
             {
                 return target.error;
             }
+            String outside = lineRangeError(target.file, lineNumber);
+            if (outside != null) return outside;
             // ALL of them, not the first: an upgraded workspace can hold duplicates at one line,
             // because an earlier build created a new marker on every call. Configuring one and
             // leaving its twin unconditional would defeat the very condition just requested.
@@ -924,5 +927,24 @@ public class SetBreakpointTool implements IMcpTool
         {
             return created ? createdId : representativeId;
         }
+    }
+
+    /** Check the saved source before creating a marker or updating an obsolete one. */
+    static String lineRangeError(IFile file, int line)
+    {
+        int count;
+        try
+        {
+            count = BslModuleText.readFileLines(file).size();
+        }
+        catch (Exception e)
+        {
+            return ToolResult.error("Cannot check lineNumber " + line + " in " + ModuleAddressAnswer.ofFile(file).label()
+                + ". Refresh the module and check read_module_source before retrying.").toJson();
+        }
+        if (line <= count) return null;
+        return ToolResult.error("lineNumber " + line + " is past the end of " + ModuleAddressAnswer.ofFile(file).label()
+            + " (totalLines: " + count + "). Choose an executable line with read_module_source. No breakpoint changed.")
+            .toJson();
     }
 }

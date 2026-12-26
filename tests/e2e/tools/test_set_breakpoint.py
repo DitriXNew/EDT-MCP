@@ -409,3 +409,15 @@ def test_old_path_arguments_and_paths_as_fqn_are_refused():
         raise AssertionError("a refused set_breakpoint must create no breakpoint: before %r, after %r"
                              % (sorted(before), sorted(after)))
     assert_no_diff("refused calls must not touch the project")
+
+
+@e2e_test(tool="set_breakpoint", kind="read")
+def test_past_end_never_registers_a_breakpoint():
+    before = _calc_breakpoint_lines()
+    result = call("set_breakpoint", {"projectName": PROJECT, "fqn": CALC_FQN, "lineNumber": 999})
+    message = assert_error(result, "line past Calc")
+    assert_error_quality(message, names=["lineNumber 999", "totalLines: 7"], suggests=["read_module_source"])
+    assert "lineNumber 999 is past the end of CommonModule.Calc Module (totalLines: 7)." in message, message
+    assert "breakpointId" not in (result.structured or {}) and "created" not in message, result
+    assert _calc_breakpoint_lines() == before
+    assert_no_diff()

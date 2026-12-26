@@ -537,4 +537,12 @@ public final class ProjectContext
             return errorJson;
         }
     }
+
+    /** Optional project filters may be omitted, but an explicit name must identify an open project. */
+    public String optionalProjectError()
+    {
+        if (projectName == null || projectName.isEmpty()) return null;
+        if (!exists()) return ToolResult.error(notFoundMessage(projectName)).toJson();
+        return isOpen() ? null : ToolResult.error(closedMessage(projectName)).toJson();
+    }
 }

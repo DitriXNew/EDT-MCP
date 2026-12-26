@@ -121,31 +121,6 @@ def test_client_filter_excludes_attach_configs():
 # Negative / edge matrix
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="list_configurations", kind="read")
-def test_nonexistent_project_filter_returns_empty_not_garbage():
-    """A projectName that matches no launch config must yield an EMPTY, consistent
-    result (count==0, configurations==[]). The tool filters by exact project match
-    (ATTR_PROJECT_NAME), so a bogus project name excludes everything.
-
-    NOTE: the tool does NOT treat 'unknown project' as an error — it silently
-    returns zero rows. We assert the empty/consistent result here (which fails if
-    the project filter were ignored and configs leaked through). See AUDIT below."""
-    bogus = "NoSuchProject_ZZZ_e2e"
-    r = call("list_configurations", {"projectName": bogus})
-    assert_ok(r, "nonexistent project filter")
-    configs, count = _configs_and_count(r, "nonexistent project filter")
-    if count != 0 or configs != []:
-        raise AssertionError(
-            "filtering by a nonexistent project must return zero configs, got count=%d: %r"
-            % (count, configs))
-    # AUDIT: list_configurations does not distinguish "no configs match this
-    # project" from "no configs at all": an unknown projectName yields a silent
-    # empty list with no diagnostic naming the bad filter or pointing at
-    # list_projects to find a valid project name. A clearer signal (e.g. a note
-    # when projectName matched nothing) would make the empty result actionable.
-    assert_no_diff("a read/list tool must not mutate the project on disk")
-
-
-@e2e_test(tool="list_configurations", kind="read")
 def test_unknown_type_filter_is_rejected_not_silently_all():
     """An out-of-enum 'type' value: the schema declares enum {attach,client,all},
     and execute() now HONOURS it — a genuinely-unknown filter is rejected with an
@@ -160,3 +135,14 @@ def test_unknown_type_filter_is_rejected_not_silently_all():
     assert_error_quality(e, names=[bad], suggests=["attach", "client"],
                          ctx="unknown type names the bad value and lists the valid set")
     assert_no_diff("a rejected list call must not mutate the project on disk")
+
+
+@e2e_test(tool="list_configurations", kind="read")
+def test_unknown_project_is_refused():
+    bad = "NoSuchProject_ZZZ_e2e"
+    result = call("list_configurations", {"projectName": bad})
+    message = assert_error(result, "unknown project")
+    assert_error_quality(message, names=[bad], suggests=["list_projects"])
+    assert "Project not found: " + bad + ". Use list_projects to see available projects." in message, message
+    assert "configurations" not in (result.structured or {}) and "configurations" not in result.text, result
+    assert_no_diff()

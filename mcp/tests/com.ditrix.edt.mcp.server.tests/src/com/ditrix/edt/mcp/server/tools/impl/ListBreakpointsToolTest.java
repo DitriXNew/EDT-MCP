@@ -29,9 +29,8 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 /**
  * Tests for {@link ListBreakpointsTool}.
  * <p>
- * This tool performs no argument validation: {@code projectName} is optional
- * and the first action in {@code execute()} is a live {@code DebugPlugin}
- * lookup. DTO construction is tested through package-visible helpers; manager
+ * Optional project names are checked before the live debug manager lookup.
+ * DTO construction is tested through package-visible helpers; manager
  * enumeration and project-filter behaviour are covered by the E2E suite.
  */
 public class ListBreakpointsToolTest
@@ -251,5 +250,22 @@ public class ListBreakpointsToolTest
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn("TestConfiguration"); //$NON-NLS-1$
         return project;
+    }
+
+    @Test
+    public void missingAndClosedProjectAreRefusedBeforeLookup() throws Exception
+    {
+        var tool = new ListBreakpointsTool();
+        try (var fixture = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        {
+            String missing = fixture.name() + "Missing";
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Project not found: " + missing
+                + ". Use list_projects to see available projects.").toJson(),
+                tool.execute(Map.of("projectName", missing)));
+            String closed = fixture.name();
+            fixture.project().close(null);
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Project is closed: " + closed
+                + ". Open it in EDT and retry.").toJson(), tool.execute(Map.of("projectName", closed)));
+        }
     }
 }

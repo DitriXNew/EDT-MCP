@@ -27,7 +27,7 @@ Lists EDT launch configurations — runtime client, Attach (RemoteRuntime / Loca
   - `attach`: RemoteRuntime + LocalRuntime (server-side debug: HTTP services, background jobs).
   - `client`: RuntimeClient (1C:Enterprise client configs). The aliases `runtime` and `runtimeClient` are also accepted.
   - `all` (default): any 1C/EDT launch config. An unknown value is treated permissively as `all`.
-- `projectName` — optional; keeps only configs whose project attribute equals this value exactly. Omit to list across all projects.
+- `projectName` — optional; keeps only configs whose project attribute equals this value exactly. The project must exist and be open. Omit to list across all projects.
 
 ## Result fields (per entry)
 - `name` — the configuration name; this is the value to pass as `launchConfigurationName` downstream.

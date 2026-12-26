@@ -834,3 +834,24 @@ def test_fixture_query_corpus_does_not_produce_false_refusals():
             refusals.append((query, r.structured))
     assert not refusals, "false refusals in %d fixture queries: %r" % (len(corpus), refusals)
     assert_no_diff()
+
+
+@e2e_test(tool="validate_query", kind="read")
+def test_plain_queries_reject_only_real_dcs_brace_tokens():
+    for prefix, clause in (("SELECT T.Ref FROM Catalog.Catalog AS T ", "{WHERE T.Code AS Code}"),
+                           ("ВЫБРАТЬ Т.Ссылка ИЗ Справочник.Catalog КАК Т ", "{ГДЕ Т.Код КАК Код}")):
+        args = dict(projectName=PROJECT, queryText=prefix + clause)
+        plain = follow_pending(call("validate_query", args))
+        assert_ok(plain, "plain query verdict")
+        data = plain.structured
+        assert data["valid"] is False and data["validationState"] == "INVALID", data
+        assert [issue for issue in data["issues"] if issue.get("code") == "dcs-braces"] == [
+            dict(severity="ERROR", origin="validator", code="dcs-braces", line=1, column=len(prefix) + 1,
+                 offset=len(prefix), message="DCS braces require dcsMode=true. Remove the braces for a plain query.")], data
+        dcs = follow_pending(call("validate_query", dict(args, dcsMode=True)))
+        assert_ok(dcs, "DCS query verdict")
+        assert dcs.structured["valid"] is True and "dcs-braces" not in str(dcs.structured["issues"]), dcs
+    quoted = follow_pending(call("validate_query", dict(projectName=PROJECT, queryText='SELECT "{" AS Txt // {')))
+    assert_ok(quoted, "quoted and commented braces")
+    assert quoted.structured["valid"] is True and quoted.structured["errorCount"] == 0, quoted
+    assert_no_diff()
