@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.ASYNC_MODIFIER_LINE_PATTERN;
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_DECLARATION_LINE_PATTERN;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,7 +40,7 @@ public final class BslPreamble
         }
 
         int idx = declarationLine1Based - 2; // 0-indexed, line before the declaration
-        while (idx >= 0 && sourceLines.get(idx).trim().startsWith("//")) //$NON-NLS-1$
+        while (idx >= 0 && BslLiteralScanner.trim(sourceLines.get(idx)).startsWith("//")) //$NON-NLS-1$
         {
             idx--;
         }
@@ -98,7 +99,7 @@ public final class BslPreamble
 
         int idx = declarationLine1Based - 2;
         int owned = declarationLine1Based;
-        while (idx >= 0 && isTrivia(sourceLines.get(idx).trim(), masked.get(idx).trim()))
+        while (idx >= 0 && isTrivia(BslLiteralScanner.trim(sourceLines.get(idx)), BslLiteralScanner.trim(masked.get(idx))))
         {
             owned = idx + 1;
             idx--;
@@ -107,7 +108,7 @@ public final class BslPreamble
         // it here too - its tail looks like code - but such a module never reaches this
         // point: unaddressableDeclarationLine refuses it, because a whole-line scanner
         // cannot say where that pragma ends and both wrong answers destroy something.
-        if (idx >= 0 && sourceLines.get(idx).trim().isEmpty())
+        if (idx >= 0 && BslLiteralScanner.trim(sourceLines.get(idx)).isEmpty())
         {
             // A blank run: cross it only to an ANNOTATION above it - "&AtClient", an explaining
             // comment, a blank line and the declaration are one unit. Ownership then starts at
@@ -122,6 +123,30 @@ public final class BslPreamble
             }
         }
         return owned;
+    }
+
+    /**
+     * The text opens with a method: its first line of code, after the preamble, holds the declaration keyword.
+     * Directives and Async may stand above the keyword or on its line.
+     *
+     * @param lines the lines of a source fragment
+     * @return {@code false} for code of the module body, a region or comments alone
+     */
+    public static boolean opensWithMethod(List<String> lines)
+    {
+        for (String masked : BslSyntaxChecker.maskLiteralsAndComments(lines))
+        {
+            String code = BslLiteralScanner.trim(masked);
+            if (METHOD_DECLARATION_LINE_PATTERN.matcher(code).find())
+            {
+                return true;
+            }
+            if (!code.isEmpty() && !isAnnotation(code, code))
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     /**
@@ -167,8 +192,8 @@ public final class BslPreamble
             boolean annotationInThisGroup = false;
             while (probe >= 0)
             {
-                String trimmed = sourceLines.get(probe).trim();
-                String trimmedMasked = masked.get(probe).trim();
+                String trimmed = BslLiteralScanner.trim(sourceLines.get(probe));
+                String trimmedMasked = BslLiteralScanner.trim(masked.get(probe));
                 if (trimmed.isEmpty())
                 {
                     break;
@@ -217,7 +242,7 @@ public final class BslPreamble
         // docStart..declarationLine1Based-1 are the contiguous comment lines (1-based)
         for (int line = docStart; line < declarationLine1Based; line++)
         {
-            String text = sourceLines.get(line - 1).trim();
+            String text = BslLiteralScanner.trim(sourceLines.get(line - 1));
             // Strip leading // and one optional space
             String commentText = text.substring(2);
             if (commentText.startsWith(" ")) //$NON-NLS-1$
@@ -237,7 +262,7 @@ public final class BslPreamble
 
     private static int skipBlankLines(List<String> sourceLines, int probe)
     {
-        while (probe >= 0 && sourceLines.get(probe).trim().isEmpty())
+        while (probe >= 0 && BslLiteralScanner.trim(sourceLines.get(probe)).isEmpty())
         {
             probe--;
         }

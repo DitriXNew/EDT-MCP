@@ -245,6 +245,10 @@ public final class ProjectStateChecker
     /** What a "still building" refusal says when the platform status names nothing more specific. */
     private static final String UNSPECIFIED_BUILD_STATUS = "derived data is being computed"; //$NON-NLS-1$
 
+    /** A pipeline found working that went idle before its state could be read. */
+    private static final String ENDED_BEFORE_DESCRIBED = "Project is building: its derived-data pipeline was working " //$NON-NLS-1$
+        + "when checked and ended before EDT could say what it computed"; //$NON-NLS-1$
+
     /** The DT project behind a workspace project, or {@code null} when it is not an EDT project. */
     private static IDtProject resolveDtProject(IProject project)
     {
@@ -575,7 +579,9 @@ public final class ProjectStateChecker
     {
         if (!ddManager.isIdle())
         {
-            return checkDerivedDataState(ddManager).getMessage();
+            // The wording reads the pipeline again: one that has ended since must not be described as ready.
+            ProjectStateResult now = checkDerivedDataState(ddManager);
+            return now.getState() == ProjectState.BUILDING ? now.getMessage() : ENDED_BEFORE_DESCRIBED;
         }
         if (ddManager.isAllComputed())
         {

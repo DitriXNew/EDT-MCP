@@ -69,6 +69,7 @@ import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslPreamble;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
 import com.ditrix.edt.mcp.server.utils.BslSyntaxDiagnostics;
 import com.ditrix.edt.mcp.server.utils.BslWholeWordReplace;
@@ -3777,7 +3778,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 SourceNormalization fragment =
                     normalizeSourceInModule(current, current.size(), current.size(), edit.source, normalize);
                 List<String> added = splitSourceLines(fragment.source);
-                if (!startsWithMethod(added))
+                if (!BslPreamble.opensWithMethod(added))
                 {
                     return new Step(null, appendLines(current, fragment.source), fragment.characters);
                 }
@@ -4728,24 +4729,6 @@ public class WriteModuleSourceTool implements IMcpTool
     private static boolean endsWithSeparator(String source)
     {
         return source.endsWith("\n") || source.endsWith("\r"); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * The source opens with a method: its first line that is not blank, a comment or a directive declares one.
-     * Code of the module body, a region or a lone comment is appended as it is.
-     */
-    static boolean startsWithMethod(List<String> lines)
-    {
-        for (String line : lines)
-        {
-            String trimmed = line.strip();
-            if (trimmed.isEmpty() || trimmed.startsWith("//") || trimmed.startsWith("&")) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                continue;
-            }
-            return BslModuleUtils.METHOD_START_PATTERN.matcher(line).find();
-        }
-        return false;
     }
 
     /**

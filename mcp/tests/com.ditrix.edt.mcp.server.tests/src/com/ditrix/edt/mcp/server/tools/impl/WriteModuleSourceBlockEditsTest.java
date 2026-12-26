@@ -487,6 +487,34 @@ public class WriteModuleSourceBlockEditsTest
         assertEquals("Procedure A()\nEndProcedure\n\n&AtServer\nProcedure B()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
     }
 
+    /** Async on a line of its own above the declaration belongs to the method, so the blank line goes above it. */
+    @Test
+    public void anAppendedMethodWithAsyncOnItsOwnLineKeepsTheBlankLine() throws Exception
+    {
+        for (String method : List.of("Async\nProcedure B()\nEndProcedure\n", //$NON-NLS-1$
+            "// Doc\n&AtClient\nAsync // why\nProcedure B()\nEndProcedure\n", //$NON-NLS-1$
+            "\u0410\u0441\u0438\u043D\u0445\n\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 B()\n\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B\n")) //$NON-NLS-1$
+        {
+            IFile file = tree.module("src/" + MODULE, "Procedure A()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            hashOf(write(Map.of("mode", "append", "source", method))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals("Procedure A()\nEndProcedure\n\n" + method, tree.text(file)); //$NON-NLS-1$
+        }
+    }
+
+    /** A directive on the declaration line: the append takes it only in a module that already holds such a line. */
+    @Test
+    public void anAppendedMethodWithItsDirectiveOnTheDeclarationLineKeepsTheBlankLine() throws Exception
+    {
+        for (String method : List.of("&AtServer Procedure B()\nEndProcedure\n", //$NON-NLS-1$
+            "&\u041D\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435 \u0410\u0441\u0438\u043D\u0445 \u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 B()\n\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B\n")) //$NON-NLS-1$
+        {
+            String module = "&AtServer Procedure A()\nEndProcedure\n"; //$NON-NLS-1$
+            IFile file = tree.module("src/" + MODULE, module); //$NON-NLS-1$
+            hashOf(write(Map.of("mode", "append", "source", method))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(module + "\n" + method, tree.text(file)); //$NON-NLS-1$
+        }
+    }
+
     /**
      * A method written with its terminator on the declaration line is valid BSL the method scan cannot read: the
      * append is refused, so the next line edit is still judged by the boundary rule.
@@ -522,6 +550,21 @@ public class WriteModuleSourceBlockEditsTest
             + "\"source\":\"Procedure\u00a0A()\\n\\tX = 3;\\nEndProcedure\"}]", "expectedHash", readHash())); //$NON-NLS-1$ //$NON-NLS-2$
         hashOf(batch);
         assertEquals("Procedure A()\n\tX = 3;\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+    }
+
+    /** The method modes address a method the module itself writes with no-break spaces, its directive included. */
+    @Test
+    public void aMethodWrittenWithNoBreakSpacesIsAddressed() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, //$NON-NLS-1$
+            "\u00A0&AtServer\n\u00A0Procedure\u00A0A()\n\tX = 1;\n\u00A0EndProcedure\u00A0\n"); //$NON-NLS-1$
+        hashOf(write(Map.of("mode", "insertBefore", "methodName", "A", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "Procedure B()\nEndProcedure", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Procedure B()\nEndProcedure\n\n" //$NON-NLS-1$
+            + "\u00A0&AtServer\n\u00A0Procedure\u00A0A()\n\tX = 1;\n\u00A0EndProcedure\u00A0\n", tree.text(file)); //$NON-NLS-1$
+        hashOf(write(Map.of("mode", "replaceMethod", "methodName", "A", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "Procedure A()\nEndProcedure", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Procedure B()\nEndProcedure\n\nProcedure A()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
     }
 
     /** In a module separated by bare carriage returns, a searchReplace lands on the line the reader counts. */

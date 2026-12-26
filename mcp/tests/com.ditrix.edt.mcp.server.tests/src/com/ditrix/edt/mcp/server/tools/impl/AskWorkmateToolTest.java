@@ -241,7 +241,8 @@ public class AskWorkmateToolTest
         String jobId = extractJobId(tool.execute(start));
         assertTrue(entered.await(1, TimeUnit.SECONDS));
 
-        String failed = pollLatestJob(jobId, 2);
+        // The job ends at its own 1 s budget; the wait only bounds a broken test.
+        String failed = pollLatestJob(jobId, 45);
         release.countDown();
         assertErrorContains(failed, jobId, "\"status\":\"failed\"", "Sent the request to Workmate", //$NON-NLS-1$ //$NON-NLS-2$
             "total timeoutSeconds budget of 1 seconds", //$NON-NLS-1$

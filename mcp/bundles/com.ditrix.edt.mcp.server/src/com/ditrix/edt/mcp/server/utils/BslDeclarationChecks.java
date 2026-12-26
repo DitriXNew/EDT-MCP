@@ -9,7 +9,9 @@ package com.ditrix.edt.mcp.server.utils;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.declarationShapeAt;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.parameterListCloses;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.pragmasOnly;
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_SPACE;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_END_PATTERN;
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_KEYWORD;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_START_PATTERN;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.PRAGMA_ON_DECLARATION_LINE_PATTERN;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.UNADDRESSABLE_DECLARATION_PATTERN;
@@ -43,7 +45,7 @@ final class BslDeclarationChecks
      */
     private static boolean unaddressablePragmaLine(List<String> masked, int index)
     {
-        String trimmed = masked.get(index).trim();
+        String trimmed = BslLiteralScanner.trim(masked.get(index));
         if (!trimmed.startsWith("&")) //$NON-NLS-1$
         {
             return false;
@@ -56,7 +58,7 @@ final class BslDeclarationChecks
         }
         for (int next = index + 1; next < masked.size(); next++)
         {
-            String below = masked.get(next).trim();
+            String below = BslLiteralScanner.trim(masked.get(next));
             if (below.isEmpty())
             {
                 continue;
@@ -72,7 +74,7 @@ final class BslDeclarationChecks
      * line. Hidden whitespace makes that a real method, and no anchored rule here can see it.
      */
     private static final Pattern BARE_DECLARATION_KEYWORD_PATTERN = Pattern.compile(
-        "^\\s*(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)\\s*$", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*" + METHOD_KEYWORD + BSL_SPACE + "*$", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     static Unaddressable declarationIssue(List<String> scan, int i, String line)

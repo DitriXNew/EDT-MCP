@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_SPACE;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.EXPORT_KEYWORD_ALTERNATION;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_START_PATTERN;
 
@@ -26,7 +27,7 @@ public final class BslExports
 
     /** The export modifier as the first token of a text, not the prefix of a longer identifier. */
     private static final Pattern LEADING_EXPORT_MODIFIER_PATTERN = Pattern.compile(
-        "^\\s*(?:" + EXPORT_KEYWORD_ALTERNATION + ")(?![\\p{L}\\p{N}_])", //$NON-NLS-1$ //$NON-NLS-2$
+        "^" + BSL_SPACE + "*(?:" + EXPORT_KEYWORD_ALTERNATION + ")(?![\\p{L}\\p{N}_])", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
@@ -124,7 +125,7 @@ public final class BslExports
         int at = line;
         int offset = from;
         String rest = maskedLines.get(at).substring(from);
-        while (rest.isBlank() && at < last)
+        while (BslLiteralScanner.trim(rest).isEmpty() && at < last)
         {
             at++;
             offset = 0;

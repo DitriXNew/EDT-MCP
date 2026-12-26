@@ -89,6 +89,27 @@ public final class BslLiteralScanner
         return line.substring(start);
     }
 
+    /** {@link String#trim()} that takes a no-break space for whitespace too, as BSL does. */
+    static String trim(String line)
+    {
+        int start = 0;
+        int end = line.length();
+        while (start < end && isTrimmed(line.charAt(start)))
+        {
+            start++;
+        }
+        while (end > start && isTrimmed(line.charAt(end - 1)))
+        {
+            end--;
+        }
+        return line.substring(start, end);
+    }
+
+    private static boolean isTrimmed(char value)
+    {
+        return value <= ' ' || isHorizontalWhitespace(value);
+    }
+
     static Supplier<Cursor> input(String text, BitSet supplied)
     {
         return () -> new Cursor()

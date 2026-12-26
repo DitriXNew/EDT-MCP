@@ -253,7 +253,7 @@ public final class BslMethodRecovery
         {
             for (int line = span.startLine; line < span.declarationLine; line++)
             {
-                if (!masked.get(line).isBlank())
+                if (!BslLiteralScanner.trim(masked.get(line)).isEmpty())
                 {
                     return line;
                 }
@@ -293,7 +293,7 @@ public final class BslMethodRecovery
                 return null;
             }
             int first = firstCodeLine(span);
-            while (first < span.declarationLine && masked.get(first).trim().startsWith("&")) //$NON-NLS-1$
+            while (first < span.declarationLine && BslLiteralScanner.trim(masked.get(first)).startsWith("&")) //$NON-NLS-1$
             {
                 first++;
             }
