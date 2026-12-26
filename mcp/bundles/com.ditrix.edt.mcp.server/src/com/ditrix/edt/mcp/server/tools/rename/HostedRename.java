@@ -11,11 +11,11 @@ import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
-import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 
 /** Dispatches the rename and translates preview cancellation. */
 public final class HostedRename
@@ -77,7 +77,7 @@ public final class HostedRename
                 }
                 catch (Exception e)
                 {
-                    if (!confirm && (serviceMonitor.isCanceled() || isCancellation(e)))
+                    if (!confirm && (serviceMonitor.isCanceled() || PlatformFailures.isCancellation(e)))
                     {
                         resultRef.set(ToolResult.error(previewStoppedError(objectFqn, newName)).toJson());
                         return;
@@ -96,20 +96,6 @@ public final class HostedRename
             }
             return resultRef.get();
         };
-    }
-
-    /** Whether {@code failure} is, or was caused by, a cancelled monitor. */
-    static boolean isCancellation(Throwable failure)
-    {
-        int depth = 0;
-        for (Throwable current = failure; current != null && depth < 16; current = current.getCause(), depth++)
-        {
-            if (current instanceof OperationCanceledException)
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** The answer of a preview whose monitor was cancelled before it finished. */

@@ -167,6 +167,22 @@ public final class ReferenceSearchBound
     }
 
     /**
+     * A deadline at the end of this bound's budget, on its clock, for a wait that cannot poll the bound.
+     *
+     * @return the deadline; an unbounded search has none
+     */
+    public BoundedJob.Deadline deadline()
+    {
+        if (!bounded)
+        {
+            throw new IllegalStateException("an unbounded search has no deadline"); //$NON-NLS-1$
+        }
+        // Rounded up, so a wait that ended there finds no time left.
+        return new BoundedJob.Deadline(
+            TimeUnit.NANOSECONDS.toMillis(deadlineNanos - nanoClock.getAsLong() - 1L) + 1L, nanoClock);
+    }
+
+    /**
      * Records a newly collected reference. The reference one past the limit marks the search stopped AT
      * ONCE, not at the next poll: when it is the finder's last result the finder returns without polling
      * again, and the report must still show {@link #limit()} rows and say that more exist.

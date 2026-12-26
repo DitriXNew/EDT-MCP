@@ -229,12 +229,11 @@ public class MetadataReferenceService
         }
         catch (Exception e)
         {
+            collector.recordFailure("Error executing BM task", e); //$NON-NLS-1$
             if (!bound.isCancelled())
             {
-                Log.error("Error executing BM task", e); //$NON-NLS-1$
                 return ToolResult.error("Error executing search: " + e.getMessage()).toJson(); //$NON-NLS-1$
             }
-            Log.info("The cancelled reference search ended with " + e.getClass().getSimpleName()); //$NON-NLS-1$
         }
 
         // Format output
@@ -1364,6 +1363,21 @@ public class MetadataReferenceService
             bslScanIncompleteForReport = true;
         }
 
+        /**
+         * Logs what ended a step and marks the scan incomplete. The interrupt of the search's own cancellation is
+         * no failure: the report says that the search was cancelled.
+         */
+        private void recordFailure(String context, Exception e)
+        {
+            if (bound.isCancelled() && PlatformFailures.isCancellation(e))
+            {
+                Log.info("The reference search was cancelled: " + e.getClass().getSimpleName()); //$NON-NLS-1$
+                return;
+            }
+            Log.error(context, e);
+            markBslScanIncomplete();
+        }
+
         /** Original targets have the same completeness requirements as adopted targets. */
         void recordBaseTargetsOutcome(BslReferenceTargets.Resolution result)
         {
@@ -1939,8 +1953,7 @@ public class MetadataReferenceService
             }
             catch (Exception e)
             {
-                Log.error("Error finding BSL references", e); //$NON-NLS-1$
-                markBslScanIncomplete();
+                recordFailure("Error finding BSL references", e); //$NON-NLS-1$
                 return null;
             }
         }
@@ -1997,14 +2010,7 @@ public class MetadataReferenceService
             }
             catch (Exception e)
             {
-                if (bound.isCancelled())
-                {
-                    // The interrupt of the cancellation; the report says that the search was cancelled.
-                    Log.info("BSL reference scan cancelled: " + e.getClass().getSimpleName()); //$NON-NLS-1$
-                    return;
-                }
-                Log.error("Error finding BSL references", e); //$NON-NLS-1$
-                markBslScanIncomplete();
+                recordFailure("Error finding BSL references", e); //$NON-NLS-1$
             }
         }
 
@@ -2228,7 +2234,9 @@ public class MetadataReferenceService
         {
             for (ReferringModule module : new ArrayList<>(pendingModules.values()))
             {
-                Map<URI, Integer> lines = bound.timeLeft() ? linesOf(provider, module) : Map.of();
+                // A parse that ran out of time may still use the shared resource set, so no other starts after it.
+                Map<URI, Integer> lines =
+                    bound.timeLeft() && !linesOutOfTime ? linesOf(provider, module) : Map.of();
                 synchronized (rowsLock)
                 {
                     boolean room = addModuleRows(module, lines);
@@ -2252,8 +2260,9 @@ public class MetadataReferenceService
             try
             {
                 // A read and a parse slot per module: neither the model's writers nor other parses wait for the rest.
-                return ReadToolExecution.parseOnHost(sourceProject, "Read reference lines", //$NON-NLS-1$
-                    () -> resolveLines(provider, module));
+                Map<URI, Integer> lines = ReadToolExecution.parseOnHostBy(sourceProject, "Read reference lines", //$NON-NLS-1$
+                    bound.deadline(), () -> resolveLines(provider, module));
+                return lines == null ? Map.of() : lines;
             }
             catch (RuntimeException e)
             {

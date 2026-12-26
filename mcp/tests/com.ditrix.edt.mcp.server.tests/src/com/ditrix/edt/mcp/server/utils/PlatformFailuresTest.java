@@ -1055,4 +1055,20 @@ public class PlatformFailuresTest
         assertNull(PlatformFailures.lockWaitTimeout(new IllegalStateException("failed to lock resource")));
         assertNull(PlatformFailures.lockWaitTimeout(null));
     }
+
+    @Test
+    public void aCancellationIsRecognisedByTypeThroughAnyWrapperAndNothingElseIs()
+    {
+        for (Throwable stop : new Throwable[] { new org.eclipse.core.runtime.OperationCanceledException(),
+            new InterruptedException(), new java.nio.channels.ClosedByInterruptException(),
+            new com._1c.g5.v8.bm.core.BmLockWaitInterruptedException("Received interruption signal") })
+        {
+            assertTrue(PlatformFailures.isCancellation(stop));
+            assertTrue(PlatformFailures.isCancellation(new IllegalStateException("wrapper with text", stop)));
+        }
+        assertFalse(PlatformFailures.isCancellation(new NullPointerException("cancelled")));
+        assertFalse(PlatformFailures.isCancellation(new java.net.SocketTimeoutException("interrupted")));
+        assertFalse(PlatformFailures.isCancellation(new com._1c.g5.v8.bm.core.BmLockWaitTimeoutException("locked")));
+        assertFalse(PlatformFailures.isCancellation(null));
+    }
 }

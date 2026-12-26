@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.lang.reflect.InvocationTargetException;
+import java.nio.channels.ClosedByInterruptException;
 import java.util.IdentityHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Predicate;
@@ -15,9 +16,11 @@ import java.util.regex.Pattern;
 
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.debug.core.DebugException;
 import org.eclipse.emf.common.util.WrappedException;
 
+import com._1c.g5.v8.bm.core.BmLockWaitInterruptedException;
 import com._1c.g5.v8.bm.core.BmLockWaitTimeoutException;
 import com.e1c.g5.dt.applications.ApplicationException;
 
@@ -248,12 +251,32 @@ public final class PlatformFailures
      */
     public static BmLockWaitTimeoutException lockWaitTimeout(Throwable failure)
     {
+        return (BmLockWaitTimeoutException)inChain(failure, BmLockWaitTimeoutException.class::isInstance);
+    }
+
+    /**
+     * Whether the failure is, or carries as a cause, a cancelled monitor or an interrupted thread; recognised by type,
+     * through any wrapper. It does not say who cancelled.
+     *
+     * @param failure the failure to inspect, possibly null
+     * @return whether the work was stopped rather than failed
+     */
+    public static boolean isCancellation(Throwable failure)
+    {
+        return inChain(failure, current -> current instanceof OperationCanceledException
+            || current instanceof InterruptedException || current instanceof ClosedByInterruptException
+            || current instanceof BmLockWaitInterruptedException) != null;
+    }
+
+    /** The first throwable of the bounded {@code getCause()} chain that {@code wanted} accepts, or {@code null}. */
+    private static Throwable inChain(Throwable failure, Predicate<Throwable> wanted)
+    {
         Throwable current = failure;
         for (int depth = 0; current != null && depth < MAX_CAUSE_CHAIN_DEPTH; depth++)
         {
-            if (current instanceof BmLockWaitTimeoutException timeout)
+            if (wanted.test(current))
             {
-                return timeout;
+                return current;
             }
             Throwable cause = current.getCause();
             current = cause == current ? null : cause;

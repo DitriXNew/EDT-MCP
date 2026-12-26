@@ -8,9 +8,11 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -18,11 +20,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
@@ -33,10 +38,13 @@ import org.eclipse.xtext.util.IAcceptor;
 import org.junit.Test;
 
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.BmLockWaitInterruptedException;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.bm.xtext.IResourceDescriptionRepository;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.Progress;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
@@ -124,8 +132,14 @@ public class MetadataReferenceServiceLikelyModulesTest
 
     private ReferenceCollector search(ReferenceSearchBound bound) throws Exception
     {
+        return search(bound, mock(IBmModel.class), false);
+    }
+
+    private ReferenceCollector search(ReferenceSearchBound bound, IBmModel model, boolean codeAfterRead)
+        throws Exception
+    {
         ReferenceCollector collector =
-            new ReferenceCollector(project("Shop"), mock(IBmModel.class), (IBmObject)target, bound.limit(), bound)
+            new ReferenceCollector(project("Shop"), model, (IBmObject)target, bound.limit(), bound)
             {
                 @Override
                 int resolveLine(URI sourceUri)
@@ -136,8 +150,13 @@ public class MetadataReferenceServiceLikelyModulesTest
         Map<String, ProjectState> readiness = new LinkedHashMap<>();
         readiness.put("Shop", ProjectState.READY); //$NON-NLS-1$
         var scope = MetadataReferenceServiceScanGapTest.snapshot(readiness);
+        collector.codeAfterRead = codeAfterRead;
         collector.collectBslReferences((IBmObject)target, () -> new BslReferenceSearch(provider, finder),
             searched -> scope);
+        if (codeAfterRead)
+        {
+            collector.searchCode();
+        }
         return collector;
     }
 
@@ -203,15 +222,123 @@ public class MetadataReferenceServiceLikelyModulesTest
         AtomicBoolean cancelled = new AtomicBoolean();
         fullWalk = () -> {
             cancelled.set(true);
-            throw new IllegalStateException("interrupted"); //$NON-NLS-1$
+            throw new IllegalStateException("The read failed", //$NON-NLS-1$
+                new BmLockWaitInterruptedException("Received interruption signal")); //$NON-NLS-1$
         };
 
-        ReferenceCollector collector = search(ReferenceSearchBound.of(20, 60_000L, now::get, cancelled::get));
+        ReferenceCollector collector;
+        try (PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        {
+            collector = search(ReferenceSearchBound.of(20, 60_000L, now::get, cancelled::get));
+            assertEquals(List.of(), errors.records());
+        }
 
         String report = MetadataReferenceService.formatOutput(FQN, collector);
         assertTrue(report, report.contains("**References shown:** 1\n\n" + MetadataReferenceService.cancelStopNote(false))); //$NON-NLS-1$
         assertTrue(report, report.contains("- CommonModule.User1 Module [Line 7]\n")); //$NON-NLS-1$
         assertFalse(report, report.contains("**Scan incomplete:**")); //$NON-NLS-1$
+    }
+
+    /** A failure that only races with the cancellation stays a failure: logged with its trace, scan incomplete. */
+    @Test
+    public void aFailureThatRacesWithTheCancellationIsLoggedAndMarksTheScanIncomplete() throws Exception
+    {
+        indexUses(USER_1);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        NullPointerException failure = new NullPointerException("finder"); //$NON-NLS-1$
+        fullWalk = () -> {
+            cancelled.set(true);
+            throw failure;
+        };
+
+        ReferenceCollector collector;
+        try (PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        {
+            collector = search(ReferenceSearchBound.of(20, 60_000L, now::get, cancelled::get));
+            assertEquals(1, errors.records().size());
+            assertEquals("Error finding BSL references", errors.records().get(0).getMessage()); //$NON-NLS-1$
+            assertSame(failure, errors.records().get(0).getException());
+        }
+
+        assertFalse(collector.isBslScanComplete());
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("**References shown:** 1\n\n" + MetadataReferenceService.cancelStopNote(false))); //$NON-NLS-1$
+        assertTrue(report, report.contains(MetadataReferenceService.genericIncompleteScanNote(FQN)));
+        assertTrue(report, report.contains("- CommonModule.User1 Module [Line 7]\n")); //$NON-NLS-1$
+    }
+
+    /** The same race in the model read of the metadata steps, through the whole search. */
+    @Test
+    public void aFailureOfTheModelReadThatRacesWithTheCancellationIsLoggedAndMarksTheScanIncomplete() throws Exception
+    {
+        assertModelReadFailure(new NullPointerException("read"), true); //$NON-NLS-1$
+        assertModelReadFailure(new BmLockWaitInterruptedException("Received interruption signal"), false); //$NON-NLS-1$
+    }
+
+    private void assertModelReadFailure(RuntimeException failure, boolean reported) throws Exception
+    {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture();
+            PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        {
+            when(fixture.model.executeReadonlyTask(any(ReferenceCollector.class), anyBoolean())).thenAnswer(call -> {
+                cancelled.set(true);
+                throw failure;
+            });
+            String report = new MetadataReferenceService().findReferences(fixture.name(), "CommonModule.EnglishName", //$NON-NLS-1$
+                ReferenceSearchBound.of(20, 60_000L, now::get, cancelled::get), MetadataReferenceService.Scope.ALL,
+                false, new Progress());
+
+            assertTrue(report, report.contains("**References shown:** 0\n\n" //$NON-NLS-1$
+                + MetadataReferenceService.cancelStopNote(false)));
+            assertEquals(report, reported, report.contains("**Scan incomplete:**")); //$NON-NLS-1$
+            assertEquals(reported ? List.of(failure) : List.of(),
+                errors.records().stream().map(IStatus::getException).toList());
+        }
+    }
+
+    /** With every parse slot held, the lines wait only until the budget ends; the module stays as a row. */
+    @Test(timeout = 60_000)
+    public void aBudgetThatEndsWhileEveryParseSlotIsHeldKeepsTheModuleWithoutItsLine() throws Exception
+    {
+        indexUses(USER_1);
+        IBmModel model = mock(IBmModel.class);
+        when(model.executeReadonlyTask(any())).thenAnswer(
+            call -> ((IBmTask<?>)call.getArgument(0)).execute(null, null));
+        ReferenceSearchBound bound = ReferenceSearchBound.of(20, 50L, now::get);
+        AtomicReference<String> report = new AtomicReference<>();
+        Thread caller = new Thread(() -> {
+            try
+            {
+                report.set(MetadataReferenceService.formatOutput(FQN, search(bound, model, true)));
+            }
+            catch (Exception e)
+            {
+                report.set(e.toString());
+            }
+        });
+        ReadToolExecution.PARSE_SLOTS.acquire(ReadToolExecution.HEAVY_PARSE_SLOTS);
+        try
+        {
+            caller.start();
+            // The clock stands still until the parse waits for a slot, so the budget cannot end earlier.
+            while (!ReadToolExecution.PARSE_SLOTS.hasQueuedThreads() && caller.isAlive())
+            {
+                Thread.onSpinWait();
+            }
+            now.set(TimeUnit.MINUTES.toNanos(1));
+            caller.join(10_000);
+            assertFalse("the report waits for a parse slot", caller.isAlive()); //$NON-NLS-1$
+        }
+        finally
+        {
+            ReadToolExecution.PARSE_SLOTS.release(ReadToolExecution.HEAVY_PARSE_SLOTS);
+            caller.interrupt();
+        }
+
+        assertTrue(report.get(), report.get().contains("**References shown:** 1\n")); //$NON-NLS-1$
+        assertTrue(report.get(), report.get().contains("- CommonModule.User1 Module [line not resolved]\n")); //$NON-NLS-1$
+        assertEquals(ReferenceSearchBound.StopReason.TIME_BUDGET, bound.stopReason());
     }
 
     @Test
