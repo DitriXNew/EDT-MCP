@@ -197,7 +197,7 @@ Silence is the one case where that plan is handed back rather than dropped, beca
 where Workmate stopped. It is then labelled **"Not an answer"** on top of the "Completion not
 confirmed" note: what you are reading is what Workmate said it was GOING to do, so treat that
 work as possibly half-done and inspect the project. Any failure after a turn has been
-dispatched carries the same warning - inspect Workmate and the project before repeating the
+dispatched carries `mutationOutcomeUnknown`: inspect Workmate and the project before repeating the
 request, because those turns had already run and their tools may have changed something.
 
 Workmate may contact its configured cloud service and its conversation loop may
