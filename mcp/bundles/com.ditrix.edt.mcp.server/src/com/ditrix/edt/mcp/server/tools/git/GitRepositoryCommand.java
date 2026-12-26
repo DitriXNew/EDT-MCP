@@ -376,7 +376,8 @@ final class GitRepositoryCommand
 
     private static String modelRefusal(List<String> argv, GitModelGuard.Refusal refusal)
     {
-        return refusal.nothingChanged("git " + argv.get(1)); //$NON-NLS-1$
+        return ToolResult.parse(refusal.nothingChanged("git " + argv.get(1))) //$NON-NLS-1$
+            .put(GitCommand.KEY_COMMAND, GitRedaction.safeCommand(argv)).toJson();
     }
 
     /**

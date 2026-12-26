@@ -14,6 +14,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.egit.core.op.BranchOperation;
 import org.eclipse.jgit.api.CheckoutResult;
@@ -44,7 +45,22 @@ final class EGitCheckoutJob extends Job
         super("Checkout git branch: " + fullRef); //$NON-NLS-1$
         this.project = project;
         this.repository = repository;
-        operation = new BranchOperation(repository, fullRef);
+        operation = new BranchOperation(repository, fullRef)
+        {
+            @Override
+            public ISchedulingRule getSchedulingRule()
+            {
+                // execute() asks again for the rule it passes to IWorkspace.run. Refuse here, before the
+                // workspace runnable, never on an IllegalArgumentException or NOT_TRIED after possible writes.
+                ISchedulingRule required = super.getSchedulingRule();
+                ISchedulingRule held = EGitCheckoutJob.this.getRule();
+                if (start.entered() && required != null && (held == null || !held.contains(required)))
+                {
+                    throw new GitModelGuard.Refusal("The checkout now covers additional workspace projects"); //$NON-NLS-1$
+                }
+                return required;
+            }
+        };
         // The caller already holds BranchBindingLock. Acquire EGit's rule before run(), never the lock from run().
         setRule(operation.getSchedulingRule());
         setUser(false);
@@ -77,7 +93,8 @@ final class EGitCheckoutJob extends Job
 
     boolean entered()
     {
-        return start.entered();
+        // The scheduling gate can admit execute() but its nested rule can still exclude the checkout.
+        return start.entered() && !(failure.get() instanceof GitModelGuard.Refusal);
     }
 
     /** A cancelled rule wait can end without run() ever being called. Exclude a later start before reporting it. */

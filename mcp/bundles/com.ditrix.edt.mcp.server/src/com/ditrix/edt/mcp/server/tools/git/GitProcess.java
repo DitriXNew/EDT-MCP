@@ -54,6 +54,13 @@ final class GitProcess
     static String runGitProcess(List<String> argv, File workTree, long timeoutMillis, Consumer<ToolResult> onSuccess,
         GitProcessTree.ProcessWatch watch)
     {
+        return runGitProcess(argv, workTree, timeoutMillis, onSuccess, watch, null);
+    }
+
+    /** A repository job reports a start only after the final model check and a successful process launch. */
+    static String runGitProcess(List<String> argv, File workTree, long timeoutMillis, Consumer<ToolResult> onSuccess,
+        GitProcessTree.ProcessWatch watch, Runnable onStarted)
+    {
         // Started BEFORE hardenEnv (inside processFor): that call may run the core.sshCommand probe,
         // whose own timeout would otherwise be added to the command's - a stalled config would push a
         // fetch past the 120 s the guide promises.
@@ -79,6 +86,10 @@ final class GitProcess
             if (watch != null)
             {
                 watch.started(process);
+            }
+            if (onStarted != null)
+            {
+                onStarted.run();
             }
             process.getOutputStream().close(); // no stdin
             final Process started = process;

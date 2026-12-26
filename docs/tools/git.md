@@ -74,9 +74,14 @@ Anything else is **rejected** with an actionable error naming the supported set.
 ## Unsaved EDT changes
 **Save module text first.** The tool does not check for unsaved text in module editors.
 
-In windowed EDT, the tool checks open projects under the work tree, including extensions and external objects, before asking for consent and again just before starting Git. It skips a project if its EDT context never started and it has no registered model. Unsaved model changes or an unreadable model stop the command. Ask the user to save or discard edits in EDT. If a project is starting or restarting, wait for `list_projects` to show it as ready before retrying. Headless EDT skips this editor check.
+In windowed EDT, the tool checks open projects under the work tree, including extensions and external objects, before asking for consent and again just before starting Git. It skips a project if its EDT context never started and it has no registered model. Unsaved model changes or an unreadable model stop the command. Headless EDT skips this editor check.
+
+- **Unsaved changes.** Ask the user to save or discard the edits in EDT.
+- **Unreadable model.** Check `list_projects` and wait briefly for `ready`. If a project's model stays unreadable, ask the user to save any edits first, then run `clean_project` on it or close and reopen the project in EDT.
 
 This applies to `checkout` (including `checkout -- <path>`), `switch`, `pull` (including `--rebase`), `merge`, `cherry-pick`, `revert`, work tree restores and stash operations that can change files (including plain `stash`, `push`, `save`, `apply`, `pop` and `branch`). Reads, `fetch`, `stash list`, `stash show` and a simple index-only `restore --staged -- <path>` skip this check. If the options leave it unclear whether files can change, save your edits first.
+
+In windowed EDT, `checkout -b x` and `switch -c x` require saved models even at the current HEAD, so use `branch x` to create the branch without checkout.
 
 ## `init` - a new repository for a project
 `init` is the one subcommand that runs where there is **no** repository yet: it creates one in the **project's own folder** (`projectName`), nowhere else.
@@ -103,7 +108,7 @@ This applies to `checkout` (including `checkout -- <path>`), `switch`, `pull` (i
 - Example: `{ "command": "clone -b main https://example.com/team/repo.git C:\\work\\repo" }`.
 
 ## `fetch`, `pull`, `push`, `merge` - background jobs
-These four can take minutes on a large repository, so git runs in a background job, limited to 30 minutes. Every refusal and the consent prompt still answer in the call; no job starts without consent.
+These four can take minutes on a large repository, so git runs in a background job, limited to 30 minutes. The call checks the request and asks for consent before scheduling the job. A `pull` or `merge` job can still refuse at the final model check.
 - **Ended within `waitSeconds`**: the answer is the ordinary one described under Result. **Not ended**: `{ "success": true, "status": "running", "jobId": ..., "command", "nextStep" }` - poll `get_job_status` with that `jobId` for the ordinary answer; do not send the command again.
 - **While the job runs** the repository is held: every write-capable command for it is refused, naming the job. A `pull` or `merge` also holds every EDT project of the work tree (a branch switch, a clean or a metadata write job there is refused, and such a job refuses the `pull` or `merge`). `update_database` and a `launch` that updates the infobase first are refused too. A `fetch` or `push` leaves those projects free for other jobs and refuses only their deletion (`delete_project`). Reading commands (`status`, `log`, ...) stay available.
 - **While another job works on a project of the work tree** (an `update_database`, a launch job that updates first, a metadata write, an export) every command that rewrites files - `pull`, `merge`, `checkout`, `switch`, `restore`, `stash`, ... - is refused and `blockingJobId` names that job. While a `delete_project` of such a project runs, every write-capable command is refused, `fetch`, `push` and `commit` too.

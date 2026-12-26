@@ -34,8 +34,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * The job mode of {@code git fetch}, {@code pull}, {@code push} and {@code merge} (#1080). Every refusal and the
- * consent answer in the call; the branch-binding lock, the process and the workspace refresh run as a job. A job
+ * The job mode of {@code git fetch}, {@code pull}, {@code push} and {@code merge} (#1080). Initial checks and
+ * consent happen in the call. The job takes the lock if needed, rechecks, runs Git and refreshes the workspace. A job
  * that ends within {@code waitSeconds} answers exactly as an inline command does; otherwise the answer is the
  * running job ({@link GitJobAnswer}) and {@code get_job_status} delivers that same answer.
  * <p>
@@ -202,7 +202,7 @@ final class GitRepositoryJobs
         AtomicReference<String> refusal = new AtomicReference<>();
         String json = GitRepositoryCommand.runGitWith(run.argv(), run.workTree(), () -> {
             refusal.set(run.recheck().get());
-            return refusal.get() == null && steps.commit("git started."); //$NON-NLS-1$
+            return refusal.get() == null && steps.commit("Preparing the git command."); //$NON-NLS-1$
         }, () -> runProcess(run, steps), change -> {
             if (GitRefresh.changesWorkTree(run.argv()))
             {
@@ -225,7 +225,8 @@ final class GitRepositoryJobs
         String json;
         try
         {
-            json = GitProcess.runGitProcess(run.argv(), run.workTree(), timeoutMillis, null, control.watch());
+            json = GitProcess.runGitProcess(run.argv(), run.workTree(), timeoutMillis, null, control.watch(),
+                () -> steps.reached("git started.")); //$NON-NLS-1$
         }
         finally
         {

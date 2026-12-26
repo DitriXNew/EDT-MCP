@@ -22,9 +22,14 @@ The tool checks the following conditions in order.
 1. **The branch must resolve.** A short name such as `release` selects `refs/heads/release` even if a tag has the same name. An explicit `refs/tags/release` is still rejected. An unknown name is rejected with the requested name and the current branch.
 2. **Must not already be on it** - switching to the current branch is rejected rather than silently no-op-succeeding.
 3. **The working tree must have no uncommitted changes** (`git status`: staged or unstaged modifications, additions, removals). **Untracked files alone do NOT block** a switch - only tracked-file changes do, matching plain `git checkout` semantics.
-4. **EDT models must have no unsaved changes.** In windowed EDT, the tool checks open projects that share the checkout, including extensions and external objects. It skips a project if its EDT context never started and it has no registered model. The job checks again after acquiring the workspace rule. Unsaved model changes or an unreadable model stop the switch. Ask the user to save or discard edits in EDT. If a project is starting or restarting, wait for `list_projects` to show it as ready before retrying. Headless EDT skips this editor check.
+4. **EDT models must have no unsaved changes.** In windowed EDT, the tool checks open projects that share the checkout, including extensions and external objects. It skips a project if its EDT context never started and it has no registered model. The job checks again after acquiring the workspace rule. Unsaved model changes or an unreadable model stop the switch. Headless EDT skips this editor check.
 
-If the wait for the workspace rule times out or EDT cancels it, the checkout never starts and the work tree stays unchanged.
+- **Unsaved changes.** Ask the user to save or discard the edits in EDT.
+- **Unreadable model.** Check `list_projects` and wait briefly for `ready`. If a project's model stays unreadable, ask the user to save any edits first, then run `clean_project` on it or close and reopen the project in EDT.
+
+To create a branch at the current HEAD while edits are still unsaved, use `create_git_branch` with `checkout: false`.
+
+The work tree stays unchanged if the wait for the workspace rule times out, EDT cancels the wait, or the checkout now covers additional projects.
 
 ## What happens on success
 The checkout runs in a bounded background Job (up to 120 seconds) - never on the UI thread. It runs under the lock `set_branch_infobase`'s binding changes take, so it never lands between a detach's check and EDT's write: while one is running the switch waits for it (up to 60 s; past that it is refused with nothing changed - retry). A checkout that outlives its 120 s is reported as timed out but may still be finishing: until it ends, a `set_branch_infobase` detach of the projects in that repository is refused. On success the result is:

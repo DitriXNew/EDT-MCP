@@ -48,6 +48,17 @@ def _resource_text(tool_name):
 # Happy paths
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_tool_guide", kind="read")
+def test_git_guides_explain_recovery_for_an_unreadable_model():
+    for tool in ("git", "create_git_branch", "switch_git_branch"):
+        guide = call("get_tool_guide", {"toolName": tool})
+        assert_ok(guide, tool)
+        assert_contains(guide.text, "# " + tool + "\n", tool)
+        assert_contains(guide.text, "Check `list_projects` and wait briefly for `ready`.", tool)
+        assert_contains(guide.text, "run `clean_project` on it or close and reopen the project in EDT", tool)
+    assert_no_diff()
+
+
+@e2e_test(tool="get_tool_guide", kind="read")
 def test_renders_guide_for_known_tool():
     """The guide for a real tool carries its title, its Parameters table and a known param.
 

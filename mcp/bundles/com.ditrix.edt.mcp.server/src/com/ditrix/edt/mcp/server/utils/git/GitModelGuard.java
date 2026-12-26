@@ -29,7 +29,8 @@ public final class GitModelGuard
 {
     private static final String CHECK = "Check unsaved EDT model changes before Git"; //$NON-NLS-1$
     private static final String SAVE = "save or discard the edits in EDT"; //$NON-NLS-1$
-    private static final String RETRY = "Wait for list_projects to show the projects as ready"; //$NON-NLS-1$
+    private static final String RETRY = "Check list_projects and wait briefly for 'ready'. If a project's model " //$NON-NLS-1$
+        + "stays unreadable, ask the user to save any edits first, then " + BmModelResolver.MODEL_RECOVERY; //$NON-NLS-1$
     private static final String UNVERIFIED = "Could not verify unsaved EDT model changes in this work tree. " + RETRY; //$NON-NLS-1$
 
     private GitModelGuard()

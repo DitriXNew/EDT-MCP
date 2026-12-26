@@ -147,7 +147,8 @@ public class GitRepositoryJobsTest
                 registered.set(CheckoutReloads.isPending(PROJECT));
                 return dirty;
             });
-            for (String command : List.of("checkout -- tracked.txt", "switch side", "pull", "stash branch topic",
+            for (String command : List.of("checkout -- tracked.txt", "checkout -b topic", "switch -c topic",
+                "switch side", "pull", "stash branch topic",
                 "merge side", "restore tracked.txt", "cherry-pick side", "revert HEAD", "stash"))
             {
                 registered.set(false);
@@ -158,6 +159,7 @@ public class GitRepositoryJobsTest
                     throw new AssertionError("Unexpected process or refresh for " + command);
                 }));
                 assertFalse(command, result.get("success").getAsBoolean());
+                assertEquals(command, "git " + command, result.get("command").getAsString());
                 assertEquals(command, "EDT did not start git " + args.get(1) + ": Unsaved EDT model changes in '"
                     + PROJECT + "'. Nothing ran. Ask the user to save or discard the edits in EDT. "
                     + "Retry the same call once that is done.", result.get("error").getAsString());
@@ -168,9 +170,44 @@ public class GitRepositoryJobsTest
                 assertFalse(command, CheckoutReloads.isPending(PROJECT));
                 assertEquals(command, "refs/heads/trunk", setup.getRepository().getFullBranch());
                 assertEquals(command, head, setup.getRepository().resolve("HEAD"));
+                assertNull(command, setup.getRepository().exactRef("refs/heads/topic"));
                 assertEquals(command, before + "\n", Files.readString(repository.resolve("tracked.txt")));
             }
         }
+    }
+
+    @Test
+    public void pullRefusedAtTheFinalCheckRedactsTheCommandAndNeverReportsAStart() throws Exception
+    {
+        var manager = mock(IBmModelManager.class);
+        try (var fixture = GitModelProject.open(repository, PROJECT);
+            var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager)))
+        {
+            var dirty = GitModelProject.model(true);
+            when(manager.getModel(fixture.project())).thenReturn(dirty);
+            CountDownLatch release = new CountDownLatch(1);
+            String pending = start("pull --server-option=private-value origin side", 0, held(null, release));
+            release.countDown();
+            JobSnapshot failed = jobs.await(id(pending), 60_000);
+            var result = refusedBeforeStart(failed);
+            assertEquals("git pull --server-option=[REDACTED] origin side", result.get("command").getAsString());
+            assertTrue(result.toString(), result.get("error").getAsString().contains(
+                "Unsaved EDT model changes in '" + PROJECT + "'. Nothing ran."));
+            assertFalse(BackgroundJobRenderer.render(failed).contains("private-value"));
+            assertFalse(CheckoutReloads.isPending(PROJECT));
+        }
+    }
+
+    private JsonObject refusedBeforeStart(JobSnapshot failed) throws IOException
+    {
+        assertEquals(Status.FAILED, failed.getStatus());
+        assertFalse(failed.getProgress().stream().anyMatch(p -> p.getMessage().equals("git started.")));
+        var result = json(failed.getErrorMessage());
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertFalse(result.has("exitCode"));
+        assertUnmarked(result);
+        assertEquals("first", content());
+        return result;
     }
 
     @Test
@@ -192,18 +229,19 @@ public class GitRepositoryJobsTest
                 return super.toPath();
             }
         };
-        JsonObject result = json(git.start(argv("merge side"), tree, PROJECT, 45, () -> {
+        CountDownLatch release = new CountDownLatch(1);
+        String pending = git.start(argv("merge side"), tree, PROJECT, 0, () -> {
             rechecked.set(true);
-            return null;
-        }));
+            return held(null, release).get();
+        });
+        release.countDown();
+        JsonObject result = refusedBeforeStart(jobs.await(id(pending), 60_000));
         assertTrue(rechecked.get());
-        assertFalse(result.toString(), result.get("success").getAsBoolean());
         String error = result.get("error").getAsString();
         assertTrue(error, error.contains("Could not verify unsaved EDT model changes") && error.contains("Nothing ran."));
+        assertTrue(error, error.contains("run clean_project on it or close and reopen the project in EDT."));
+        assertEquals("git merge side", result.get("command").getAsString());
         assertFalse(error, error.contains("private work tree detail"));
-        assertFalse(result.has("exitCode"));
-        assertUnmarked(result);
-        assertEquals("first", content());
     }
 
     @Test
@@ -234,6 +272,7 @@ public class GitRepositoryJobsTest
         release.countDown();
         JobSnapshot done = jobs.await(running.get("jobId").getAsString(), 60_000); //$NON-NLS-1$
         assertEquals(Status.DONE, done.getStatus());
+        assertEquals(1L, done.getProgress().stream().filter(p -> p.getMessage().equals("git started.")).count());
         JsonObject result = json((String)done.getResult());
         assertEquals(java.util.Set.of("success", "exitCode", "command", "output"), result.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertEquals("second", content()); //$NON-NLS-1$

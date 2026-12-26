@@ -43,6 +43,9 @@ public class GitModelGuardTest
     private static final String CONFIGURATION = "com._1c.g5.v8.dt.core.V8ConfigurationNature";
     private static final String EXTENSION = "com._1c.g5.v8.dt.core.V8ExtensionNature";
     private static final String EXTERNAL = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature";
+    private static final String RECOVERY = "Check list_projects and wait briefly for 'ready'. If a project's model "
+        + "stays unreadable, ask the user to save any edits first, then run clean_project on it or close and reopen "
+        + "the project in EDT";
 
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
@@ -109,8 +112,7 @@ public class GitModelGuardTest
         for (var state : List.of(NotReadyReason.CONTEXT_STARTING, NotReadyReason.CONTEXT_RESTARTING,
             NotReadyReason.MANAGER_UNAVAILABLE, NotReadyReason.MODEL_NOT_REGISTERED, NotReadyReason.NONE))
         {
-            assertEquals(state.name(), "Could not verify unsaved EDT model changes in 'Loading'. "
-                + "Wait for list_projects to show the projects as ready",
+            assertEquals(state.name(), "Could not verify unsaved EDT model changes in 'Loading'. " + RECOVERY,
                 GitModelGuard.refusal(List.of(loading), p -> state).getMessage());
         }
         IBmModel ready = model(false);
@@ -119,8 +121,7 @@ public class GitModelGuardTest
         verify(ready).executeReadonlyTask(any());
         verify(ready).getAllLocalContexts();
         when(EdtAccess.projects().getBmModelManager()).thenReturn(null);
-        assertEquals("Could not verify unsaved EDT model changes in 'Loading'. "
-            + "Wait for list_projects to show the projects as ready",
+        assertEquals("Could not verify unsaved EDT model changes in 'Loading'. " + RECOVERY,
             GitModelGuard.refusal(List.of(loading), p -> NotReadyReason.CONTEXT_NOT_STARTED).getMessage());
     }
 
@@ -141,7 +142,7 @@ public class GitModelGuardTest
         var result = GitModelGuard.refusal(List.of(unknown, dirty, broken, absent), p -> NotReadyReason.CONTEXT_NOT_STARTED);
         assertEquals("Unsaved EDT model changes in 'Dirty'. "
             + "Could not verify unsaved EDT model changes in 'Absent', 'Broken', 'Unknown'. "
-            + "Wait for list_projects to show the projects as ready", result.getMessage());
+            + RECOVERY, result.getMessage());
     }
 
     @Test
@@ -176,6 +177,36 @@ public class GitModelGuardTest
             assertTrue(result.refreshedProjects().isEmpty());
             assertFalse(CheckoutReloads.isPending(project.getName()));
             assertEquals("refs/heads/trunk", repo.getFullBranch());
+        }
+    }
+
+    @Test
+    public void projectAddedAfterSchedulingRuleSelectionRefusesBeforeCheckout() throws Exception
+    {
+        try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call();
+            var base = GitModelProject.open(git.getRepository().getWorkTree().toPath(), "Base1592"))
+        {
+            git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
+                .setCommitter("t", "t@example.invalid").call();
+            git.branchCreate().setName("target").call();
+            var repo = git.getRepository();
+            var job = new EGitCheckoutJob(base.project(), repo, "refs/heads/target");
+            assertTrue(job.getRule().contains(base.project()));
+            try (var added = GitModelProject.open(repo.getWorkTree().toPath(), "Added1592"))
+            {
+                assertFalse(job.getRule().contains(added.project()));
+                var clean = model(false);
+                when(manager.getModel(any(IProject.class))).thenReturn(clean);
+                McpJobs.schedule(job);
+                assertTrue(job.join(30_000, null));
+                verify(manager).getModel(added.project());
+                assertFalse(job.entered());
+                assertTrue(job.failure() instanceof GitModelGuard.Refusal);
+                var refusal = (GitModelGuard.Refusal)job.failure();
+                assertEquals("The checkout now covers additional workspace projects", refusal.getMessage());
+                assertTrue(refusal.nothingChanged("switch_git_branch").contains("Nothing ran."));
+                assertEquals("refs/heads/trunk", repo.getFullBranch());
+            }
         }
     }
 
