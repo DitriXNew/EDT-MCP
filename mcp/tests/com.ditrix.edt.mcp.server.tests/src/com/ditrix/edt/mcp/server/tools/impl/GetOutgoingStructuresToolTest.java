@@ -448,6 +448,33 @@ public class GetOutgoingStructuresToolTest
         assertFalse("viaHelper must be unset", rec.has("viaHelper")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** calledMethod names the receiver of each call and method the procedure that holds them all. */
+    @Test
+    public void testEachRecordNamesTheCalledMethodAndTheEnclosingOne()
+    {
+        Procedure method = BslFactory.eINSTANCE.createProcedure();
+        method.setName("Отправить"); //$NON-NLS-1$
+        method.getStatements().add(insertStatement("Данные", "Сумма")); //$NON-NLS-1$ //$NON-NLS-2$
+        method.getStatements().add(outgoingCallStatement("Обмен", "Передать", "Данные")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        method.getStatements().add(outgoingCallStatement("Обмен", "Записать", "Данные")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        method.getStatements().add(outgoingCallStatement("Обмен", "Учесть", "Число")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        JsonArray records = new JsonArray();
+        new GetOutgoingStructuresTool().collectMethodRecords(method, null, 100, records);
+
+        assertEquals(3, records.size());
+        String[] called = {"Передать", "Записать", "Учесть"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (int i = 0; i < called.length; i++)
+        {
+            JsonObject rec = records.get(i).getAsJsonObject();
+            assertEquals("Обмен", rec.get("qualifier").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(called[i], rec.get("calledMethod").getAsString()); //$NON-NLS-1$
+            assertEquals("Отправить", rec.get("method").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        // Nothing shows that the variable holds a structure, and nothing shows that it does not.
+        assertTrue(records.get(2).getAsJsonObject().getAsJsonArray("keys").isEmpty()); //$NON-NLS-1$
+    }
+
     @Test
     public void testQualifierFilterExcludesNonMatchingCall()
     {
