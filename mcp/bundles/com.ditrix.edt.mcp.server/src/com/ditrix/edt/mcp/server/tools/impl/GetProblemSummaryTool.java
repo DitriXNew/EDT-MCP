@@ -46,6 +46,7 @@ import com.ditrix.edt.mcp.server.tools.problems.ProblemWarnings;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
+import com.ditrix.edt.mcp.server.utils.QuickFixRegistration;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -455,7 +456,7 @@ public class GetProblemSummaryTool implements IMcpTool
         final String[] keyCells;
         int count;
         MarkerSeverity severity;
-        boolean fixRegistered;
+        QuickFixRegistration fix = QuickFixRegistration.NONE;
         final Set<String> modules = new HashSet<>();
         final Map<String, Integer> checks = new HashMap<>();
 
@@ -504,7 +505,7 @@ public class GetProblemSummaryTool implements IMcpTool
         for (Group group : sorted.subList(0, shown))
         {
             String count = String.valueOf(group.count);
-            String fixRegistered = group.fixRegistered ? "yes" : ""; //$NON-NLS-1$ //$NON-NLS-2$
+            String fixRegistered = group.fix.cell();
             md.append(groupBy == GroupBy.CHECK
                 ? MarkdownUtils.tableRow("`" + group.key + "`", group.severity.name(), count, //$NON-NLS-1$ //$NON-NLS-2$
                     fixRegistered, String.valueOf(group.modules.size()))
@@ -524,7 +525,7 @@ public class GetProblemSummaryTool implements IMcpTool
             group.count++;
             MarkerSeverity severity = row.severity != null ? row.severity : MarkerSeverity.NONE;
             group.severity = group.severity == null ? severity : MarkerSeverity.moreSevere(group.severity, severity);
-            group.fixRegistered |= row.hasQuickFix;
+            group.fix = group.fix.combine(row.fix);
             if (row.modulePath != null)
             {
                 group.modules.add(row.modulePath);

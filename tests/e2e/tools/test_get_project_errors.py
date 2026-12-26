@@ -59,7 +59,7 @@ import re
 import time
 
 from harness import (
-    module_address,
+    module_address, seed_interactive_fix,
     module_file,
     call, assert_ok, assert_contains, assert_not_contains, assert_error,
     assert_error_quality, assert_no_diff, e2e_test, PROJECT, _fail,
@@ -1088,3 +1088,17 @@ def test_objects_and_object_fqns_together_are_rejected():
         ctx="the refusal names both parameters",
     )
     assert_no_diff("a rejected read must not touch the project on disk")
+
+
+@e2e_test(tool="get_project_errors", kind="write-metadata")
+def test_interactive_fix_is_named_in_both_tables_and_refused():
+    row = seed_interactive_fix()
+    assert row["Fix registered"] == "interactive", row
+    check = "doc-comment-parameter-section"
+    report = call("get_project_errors", dict(projectName=PROJECT, checkId=check))
+    assert_ok(report, "concise registration")
+    assert_contains(report.text, "| `" + check + "` | interactive |", "interactive-only registration")
+    assert_not_contains(report.text, "| `" + check + "` | yes |", "no automated registration")
+    err = assert_error(call("apply_quick_fix", dict(projectName=PROJECT, checkId=check,
+                                                   fqn="CommonModule.OK", moduleType="Module", line=2)))
+    assert_error_quality(err, names=[check, "INTERACTIVE IDE action"], suggests=["write_module_source"])

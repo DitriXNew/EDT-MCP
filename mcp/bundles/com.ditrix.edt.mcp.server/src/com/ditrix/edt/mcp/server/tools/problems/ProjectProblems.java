@@ -116,9 +116,7 @@ public final class ProjectProblems
             }
 
             final ICheckRepository checkRepository = EdtAccess.validation().getCheckRepository();
-            // Optional: when the fix repository is available, each marker is flagged with
-            // hasQuickFix (its check has a registered EDT auto-fix) so the caller knows which
-            // rows apply_quick_fix can act on. A null repository simply leaves every row unflagged.
+            // A missing repository leaves the registration column blank.
             final IFixRepository fixRepository = EdtAccess.validation().getFixRepository();
             IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
 

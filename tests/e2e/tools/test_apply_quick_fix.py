@@ -7,7 +7,7 @@ markers carry no stable per-marker id. JSON-response tool: success lands in
 Result.structured, errors in structured.error.
 
 The happy path is DISCOVERY-based: it scans the extension project's detailed problems
-for a row whose 'Fix registered' column says 'yes' (the doc-comment checks reliably
+for a row with a registered fix (the doc-comment checks reliably
 expose fixes), reads that row's Check code / fqn / moduleType / Line, and applies it; a
 locator that still matches several markers (or a multi-variant fix) is disambiguated with
 index / variant. It then RE-SCANS get_project_errors and requires the marker COUNT for
@@ -33,7 +33,7 @@ import re
 from harness import (
     call, assert_ok, assert_error, assert_error_quality, e2e_test,
     PROJECT, TESTS_PROJECT, E2ESkip, restore_extension_fixture, wait_for_project_ready,
-    problem_table_rows,
+    problem_table_rows, seed_quick_fix_marker, read_disk, assert_contains, follow_pending,
 )
 
 _INDEX_RANGE_RE = re.compile(r"index=<1\.\.(\d+)>")
@@ -41,8 +41,8 @@ _VARIANT_RANGE_RE = re.compile(r"variant=<1\.\.(\d+)>")
 # Either ambiguity prompt: the tool is asking for a selector, not reporting a failure.
 _AMBIGUITY_RE = re.compile(r"(?:index|variant)=<1\.\.\d+>")
 
-# The three per-marker refusal reasons ApplyQuickFixTool documents (see noFixAvailableError,
-# the interactiveFixBundle guard, and the getSelectedFixVariant==null guard in
+# The per-marker refusal reasons ApplyQuickFixTool documents (see noFixAvailableError,
+# the interactiveBundle guard, and the getSelectedFixVariant==null guard in
 # ApplyQuickFixTool.java) - the only refusals that mean "this candidate genuinely has no
 # headless fix", as opposed to a service/environment failure that happens to also produce an
 # error message.
@@ -50,6 +50,7 @@ _ACCEPTABLE_REFUSAL_MARKERS = (
     "No quick-fix is available",
     "INTERACTIVE IDE action",
     "did not accept the selected variant",
+    "left the saved module unchanged at",
     # The tool refuses rather than index an ambiguity it cannot order: object-level markers whose
     # target did not resolve. Transient (the model was busy) and self-describing - a documented
     # per-call refusal, not the broken-engine case this classifier exists to catch.
@@ -181,10 +182,10 @@ def _scan_detailed_rows(project):
 
 
 def _find_fixable(project):
-    """Scan a project's DETAILED problems for rows flagged fixable (Fix registered == 'yes').
+    """Scan a project's DETAILED problems for rows with registered fixes (including interactive refusals).
     Returns a list of {checkId, module, line}."""
     return [{"checkId": row["checkId"], "module": row["module"], "line": row["line"]}
-            for row in _scan_detailed_rows(project) if row["fix"].lower() == "yes"]
+            for row in _scan_detailed_rows(project) if row["fix"] in ("yes", "interactive")]
 
 
 def _locator(candidate):
@@ -438,3 +439,30 @@ def test_an_unknown_module_owner_is_refused():
     r = call("apply_quick_fix", {"projectName": PROJECT, "checkId": "anything", "fqn": bad})
     err = assert_error(r, "unknown module owner")
     assert_error_quality(err, names=[bad], suggests=["get_metadata_objects"], ctx="unknown fqn names the owner")
+
+
+@e2e_test(tool="apply_quick_fix", kind="write-metadata")
+def test_remove_export_requires_a_saved_edit_in_commands_and_forms():
+    check = "export-method-in-command-form-module"
+    command = "CommonCommand.E2EFix"
+    assert_ok(follow_pending(call("create_metadata", {"projectName": PROJECT, "fqn": command})), "create command")
+    assert_contains(read_disk("src/CommonCommands/E2EFix/E2EFix.mdo"), "<name>E2EFix</name>", "command on disk")
+    for fqn, kind, path in ((command, "CommandModule", "src/CommonCommands/E2EFix/CommandModule.bsl"),
+                            ("CommonForm.Form", "Module", "src/CommonForms/Form/Module.bsl")):
+        row = seed_quick_fix_marker(fqn, kind, "Procedure Extra() Export\nEndProcedure\n", check, 1)
+        assert row["Fix registered"] == "yes", row
+        before = read_disk(path)
+        assert "Procedure Extra() Export" in before, before
+        result = call("apply_quick_fix", dict(projectName=PROJECT, checkId=check, fqn=fqn, moduleType=kind, line=1))
+        after = read_disk(path)
+        location = f"{fqn} {kind}:1"
+        if before == after:
+            message = assert_error(result, "no saved edit")
+            assert_error_quality(message, names=[check, location], suggests=["read_module_source"])
+            assert f"Quick-fix for '{check}' left the saved module unchanged at {location}." in message, message
+            assert "Applied quick-fix" not in message and "appliedVariant" not in (result.structured or {}), result
+        else:
+            assert_ok(result, "saved edit")
+            assert "Procedure Extra()" in after and "Export" not in after, after
+            assert result.structured["success"] is True and result.structured["checkId"] == check, result
+            assert result.structured["message"].endswith(" at " + location), result

@@ -774,7 +774,7 @@ public final class WrittenObjectMarkers
                         new int[1], new int[1], MarkerRows.Row::new);
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
                     built.add(new Row(owners.get(i), marker.getSeverity(), checkId, row.message,
-                        row.objectPresentation, row.hasQuickFix));
+                        row.objectPresentation, row.fix != QuickFixRegistration.NONE));
                 }
                 return built;
             });

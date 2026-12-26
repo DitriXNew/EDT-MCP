@@ -4550,6 +4550,32 @@ def is_module_problem_row(row):
     return bool(module_type)
 
 
+def seed_quick_fix_marker(fqn, module_type, source, check_id, line):
+    """Create a module in an empty fixture slot and require its exact diagnostic before testing a fix."""
+    address = {"projectName": PROJECT, "fqn": fqn, "moduleType": module_type}
+    written = follow_pending(call("write_module_source", dict(address, mode="create", source=source,
+                                                               rejectOnNewMarkers="none")))
+    assert_ok(written, "seed " + check_id)
+    deadline = time.monotonic() + 90
+    while True:
+        report = call("get_project_errors", {"projectName": PROJECT, "checkId": check_id,
+                                             "responseFormat": "detailed"})
+        assert_ok(report, "look for " + check_id)
+        for row in problem_table_rows(report.text):
+            if (row["fqn"], row["moduleType"], row["Check code"], row["Line"]) == (
+                    fqn, module_type, "`" + check_id + "`", str(line)):
+                return row
+        if time.monotonic() >= deadline:
+            _fail("missing %s at %s %s:%s: %s" % (check_id, fqn, module_type, line, report.text[:600]))
+        time.sleep(1)
+
+
+def seed_interactive_fix():
+    return seed_quick_fix_marker("CommonModule.OK", "Module",
+                                 "// Calculates a price.\nFunction Price(Rate) Export\n    Return Rate;\nEndFunction\n",
+                                 "doc-comment-parameter-section", 2)
+
+
 def poll_project_error_check(fqn, check_id, timeout=60, project=PROJECT):
     """Poll get_project_errors objectFqns=[fqn] until a `check_id` row shows up; True when it did."""
     deadline = time.time() + timeout

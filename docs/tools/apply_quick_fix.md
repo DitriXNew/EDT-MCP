@@ -61,7 +61,8 @@ Public region" vs "Private"), the error lists those — re-call adding `variant=
 
 ## What you get
 A JSON result:
-- `success` — `true` when the fix was applied.
+- `success` — `true` when the fix was applied. For a module marker this requires a change in the saved module text. If the file is unchanged or cannot be verified, inspect `read_module_source` and `get_project_errors` before editing manually. EDT may have changed other state.
+- A fix marked `interactive` requires the IDE and is refused here.
 - `checkId` — the marker's check.
 - `fqn` + `moduleType` + `line` — the module the fixed marker was in (a base form's module: `file` +
   `outsideMetadata`); `object` — the target (e.g. `Catalog.Products`) of an object-level marker.

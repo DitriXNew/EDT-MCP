@@ -20,8 +20,6 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.ecore.EObject;
-import org.osgi.framework.Bundle;
-import org.osgi.framework.FrameworkUtil;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -41,6 +39,8 @@ import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.QuickFixRegistration;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
@@ -287,7 +287,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         {
             return locked;
         }
-        return applyFix(fixManager, dtProject, chosen, variant, projectName);
+        return applyFix(fixManager, dtProject, chosen, variant, project);
     }
 
     /** The optional module locator ({@code fqn}/{@code moduleType}): a source-relative path, or a ready error. */
@@ -567,8 +567,8 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
      * select → execute → finish. {@code finishFix} always runs (cleanup), including on the early
      * returns where no change was applied.
      */
-    private static String applyFix(IFixManager fixManager, IDtProject dtProject, MarkerMatch chosen,
-        int variant, String projectName)
+    static String applyFix(IFixManager fixManager, IDtProject dtProject, MarkerMatch chosen,
+        int variant, IProject project)
     {
         FixProcessHandle handle = fixManager.prepareFix(chosen.marker, dtProject);
         if (handle == null)
@@ -618,7 +618,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                     + "changed since it was listed) and try again, or fix it manually via " //$NON-NLS-1$
                     + "write_module_source / modify_metadata.").toJson(); //$NON-NLS-1$
             }
-            String uiBundle = interactiveFixBundle(selected);
+            String uiBundle = QuickFixRegistration.interactiveBundle(selected);
             if (uiBundle != null)
             {
                 return ToolResult.error("The registered quick-fix for check '" + chosen.checkId //$NON-NLS-1$
@@ -626,6 +626,23 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                     + "', not an automated edit - it opens an editor/view for a human and changes " //$NON-NLS-1$
                     + "nothing on its own, so it cannot be applied headlessly. Fix this one manually " //$NON-NLS-1$
                     + "via write_module_source / modify_metadata.").toJson(); //$NON-NLS-1$
+            }
+            // The extension API returns void. Verify the saved module without saving unrelated editor changes.
+            ModuleAddressAnswer module = chosen.module();
+            IFile file = null;
+            String before = null;
+            if (module != null)
+            {
+                try
+                {
+                    file = BslModuleFiles.resolveModuleFile(project, chosen.modulePath);
+                    before = BslModuleText.readFileText(file, true);
+                }
+                catch (Exception e)
+                {
+                    return ToolResult.error("Cannot read " + chosen.location() + " before the quick-fix for '"
+                        + chosen.checkId + "'. Check read_module_source and refresh the project before retrying.").toJson();
+                }
             }
             // The one write in this plugin whose scope cannot be stated: EDT's fix extension point
             // reports NOTHING about what the variant touched, and the point does not forbid a fix on
@@ -644,14 +661,29 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             // half-written tree. One answer for both was this defect's first shape, and its mirror.
             WriteScope.recordUndeterminable(
                 "EDT's quick-fix extension point does not report what the fix touched", //$NON-NLS-1$
-                undeterminableFallback(chosen.modulePath, projectName));
+                undeterminableFallback(chosen.modulePath, project.getName()));
 
             // Record the opacity BEFORE entering the extension point. It may mutate and then throw;
             // recording only after a normal return made precisely that post-mutation error look
             // like an ordinary refusal.
             fixManager.executeFix(handle, new NullProgressMonitor());
-            // A normal return proves the opaque mutation operation completed, even though its
-            // project reach remains undeterminable for the export barrier.
+            if (file != null)
+            {
+                try
+                {
+                    if (before.equals(BslModuleText.readFileText(file, true)))
+                    {
+                        return ToolResult.error("Quick-fix for '" + chosen.checkId + "' left the saved module unchanged at "
+                            + chosen.location() + ". Check read_module_source and get_project_errors before editing manually.")
+                            .toJson();
+                    }
+                }
+                catch (Exception e)
+                {
+                    return ToolResult.error("Cannot verify " + chosen.location() + " after the quick-fix for '"
+                        + chosen.checkId + "'. Check read_module_source and get_project_errors before retrying.").toJson();
+                }
+            }
             WriteScope.recordMutationCommitted();
 
             ToolResult result = ToolResult.success()
@@ -659,7 +691,6 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                 .put(KEY_CHECK_ID, chosen.checkId);
             // Reported, not inferred: a module marker answers its pair (and line), an object-level
             // one its target object, so a caller never has to guess which kind was fixed.
-            ModuleAddressAnswer module = chosen.module();
             if (module != null)
             {
                 module.toMap().forEach(result::put);
@@ -694,37 +725,6 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                     + e.getMessage());
             }
         }
-    }
-
-    /**
-     * Detects a quick-fix that is an INTERACTIVE IDE action rather than an automated edit.
-     * <p>
-     * Not every registered fix edits anything by itself. EDT's doc-comment checks, for instance,
-     * register {@code OpenBslDocCommentViewFix} - which lives in {@code com.e1c.v8codestyle.bsl.ui}
-     * and, as its name says, OPENS the doc-comment view for a human to fill in. Run headlessly it
-     * completes without error and changes nothing: no file, no model, and the marker stays. The
-     * engine reports nothing about this ({@code executeFix} returns {@code void}), so without this
-     * guard the tool would answer "Applied quick-fix ..." for a fix that demonstrably did nothing -
-     * the false success this tool must never produce.
-     * <p>
-     * The signal is the OSGi bundle the fix implementation ships in: an interactive fix lives in a
-     * {@code *.ui} bundle (it needs the workbench), an automated one in the core check bundle (e.g.
-     * {@code ConsecutiveEmptyLinesFix} / {@code RemoveExportFix} in {@code com.e1c.v8codestyle.bsl}).
-     * A conservative test - only a {@code .ui} bundle is refused, anything else proceeds - so a new
-     * automated fix is never wrongly rejected.
-     *
-     * @param fixVariant the variant the engine actually selected
-     * @return the UI bundle's symbolic name when the fix is interactive, else {@code null}
-     */
-    private static String interactiveFixBundle(IFixVariant<?> fixVariant)
-    {
-        Bundle bundle = FrameworkUtil.getBundle(fixVariant.getClass());
-        String name = bundle != null ? bundle.getSymbolicName() : null;
-        if (name == null)
-        {
-            return null;
-        }
-        return name.endsWith(".ui") || name.contains(".ui.") ? name : null; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

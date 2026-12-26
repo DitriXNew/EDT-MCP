@@ -213,14 +213,7 @@ final class ProblemTable
         String checkCell = "`" + (Objects.toString(displayCheckId, "")) + "`"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String[] address = error.addressCells();
         String lineCell = Objects.toString(error.line, ""); //$NON-NLS-1$
-        // "Fix registered" flag: "yes" when this CHECK TYPE has a fix registered with
-        // IFixRepository - NOT a promise that THIS specific marker will actually produce an
-        // applicable fix. apply_quick_fix's own context-specific filtering (prepareFix ->
-        // getApplicableFixVariants) can still yield zero variants for an individual marker even
-        // when its check type is registered here; try apply_quick_fix and read its error if a
-        // registered check turns out not to be applicable to this particular occurrence. Plain
-        // ASCII so the Tycho build stays encoding-safe.
-        String fixCell = error.hasQuickFix ? "yes" : ""; //$NON-NLS-1$ //$NON-NLS-2$
+        String fixCell = error.fix.cell();
 
         if (detailed)
         {

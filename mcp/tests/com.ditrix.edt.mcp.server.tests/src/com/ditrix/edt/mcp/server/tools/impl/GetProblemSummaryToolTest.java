@@ -353,7 +353,11 @@ public class GetProblemSummaryToolTest
     public void testFixRegisteredIsYesWhenTheCheckHasAFix()
     {
         List<SummaryRow> rows = rows(2, "fixable", MarkerSeverity.MINOR, null, "Catalog.X"); //$NON-NLS-1$ //$NON-NLS-2$
-        rows.get(1).hasQuickFix = true;
+        rows.get(0).fix = com.ditrix.edt.mcp.server.utils.QuickFixRegistration.INTERACTIVE;
+        String interactive = GetProblemSummaryTool.renderGroups(rows, GroupBy.CHECK, 25, "");
+        assertTrue(interactive, interactive.contains("| `fixable` | MINOR | 2 | interactive | 0 |"));
+        assertFalse(interactive.contains("| yes |"));
+        rows.get(1).fix = com.ditrix.edt.mcp.server.utils.QuickFixRegistration.AUTOMATED;
         String md = GetProblemSummaryTool.renderGroups(rows, GroupBy.CHECK, 25, ""); //$NON-NLS-1$
         assertTrue(md, md.contains("| `fixable` | MINOR | 2 | yes | 0 |")); //$NON-NLS-1$
     }

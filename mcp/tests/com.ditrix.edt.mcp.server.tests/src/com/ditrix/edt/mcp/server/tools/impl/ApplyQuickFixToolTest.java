@@ -17,6 +17,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -585,5 +587,45 @@ public class ApplyQuickFixToolTest
         when(marker.getCheckId()).thenReturn(checkCode);
         when(marker.getMessage()).thenReturn("msg"); //$NON-NLS-1$
         return marker;
+    }
+
+    @Test
+    public void moduleFixMustChangeSavedTextAndAlwaysFinish() throws Exception
+    {
+        try (var fixture = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        {
+            for (String path : List.of("CommonCommands/Проба/CommandModule.bsl", "CommonForms/Example/Module.bsl"))
+            {
+                String source = "Procedure Extra() Export\nEndProcedure\n";
+                var file = fixture.file("src/" + path, source);
+                var chosen = new MarkerMatch(mock(Marker.class), "export-method-in-command-form-module", path, 1, "");
+                var project = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
+                var manager = mock(com.e1c.g5.v8.dt.check.qfix.IFixManager.class);
+                var handle = new com.e1c.g5.v8.dt.check.qfix.FixProcessHandle();
+                when(manager.prepareFix(chosen.marker, project)).thenReturn(handle);
+                when(manager.getApplicableFixVariants(handle)).thenReturn(List.of(new FixVariantDescriptor("Remove Export", null)));
+                org.mockito.Mockito.doReturn(mock(com.e1c.g5.v8.dt.check.qfix.IFixVariant.class))
+                    .when(manager).getSelectedFixVariant(handle);
+                String refusal = ApplyQuickFixTool.applyFix(manager, project, chosen, 1, fixture.project());
+                assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Quick-fix for '" + chosen.checkId
+                    + "' left the saved module unchanged at " + chosen.location()
+                    + ". Check read_module_source and get_project_errors before editing manually.").toJson(), refusal);
+                assertEquals(source, com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file));
+                org.mockito.Mockito.verify(manager).executeFix(org.mockito.Mockito.eq(handle), org.mockito.Mockito.any());
+                org.mockito.Mockito.verify(manager).finishFix(handle);
+
+                String changed = source.replace(" Export", "");
+                org.mockito.Mockito.doAnswer(call -> {
+                    file.setContents(new ByteArrayInputStream(changed.getBytes(StandardCharsets.UTF_8)), true, true, null);
+                    return null;
+                }).when(manager).executeFix(org.mockito.Mockito.eq(handle), org.mockito.Mockito.any());
+                String applied = ApplyQuickFixTool.applyFix(manager, project, chosen, 1, fixture.project());
+                var result = com.google.gson.JsonParser.parseString(applied).getAsJsonObject();
+                assertTrue(applied, result.get("success").getAsBoolean());
+                assertEquals("Applied quick-fix 'Remove Export' at " + chosen.location(), result.get("message").getAsString());
+                assertEquals(changed, com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file));
+                org.mockito.Mockito.verify(manager, org.mockito.Mockito.times(2)).finishFix(handle);
+            }
+        }
     }
 }
