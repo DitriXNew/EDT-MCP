@@ -427,6 +427,23 @@ public class SearchInCodeRenderingPinTest
     }
 
     @Test
+    public void textTemplateColumnsSurvivePagingAcrossModules()
+    {
+        String middle = search("needle", "includeTextTemplates", "true", "outputMode", "lines",
+            "limit", "1", "offset", "3");
+        assertTrue(middle, middle.contains("(showing 4-4 of 6; next page: offset=4)"));
+        assertTrue(middle, middle.contains("CommonTemplate.Query:1:1 [text template]: needle\n"));
+        assertFalse(middle, middle.contains(DOC_HIT));
+        String last = search("needle", "includeTextTemplates", "true", "outputMode", "full",
+            "limit", "1", "offset", "5");
+        assertTrue(last, last.contains("(showing 6-6 of 6)"));
+        assertTrue(last, last.contains("### Report.Отчет.Template.Запрос\n\n**Text template; Line 1, Column 8:**"));
+        assertTrue(last, last.contains("\nselect needle\n"));
+        assertFalse(last, last.contains("next page"));
+        assertFalse(last, last.contains("CommonTemplate.Query"));
+    }
+
+    @Test
     public void testOptInSearchesTemplatesAndMetadataAndScopeFilters()
     {
         String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$

@@ -520,22 +520,20 @@ public class TextTemplateSearchTest
         assertEquals(2, reader.getBudgetSkippedFiles());
     }
 
-    @Test
-    public void testBothLimitWarningsAndIncompleteAbsenceInEveryMode() throws Exception
+    private ResourceTextSearch scanWithBothTemplateLimits(String name) throws Exception
     {
-        ResourceTextSearch search = scan("absent", true, null, null, 1, true); //$NON-NLS-1$
+        ResourceTextSearch search = scan("needle", true, null, null, 1, true); //$NON-NLS-1$
         search.visit(file(REPORT, "x".repeat(TextTemplateSearch.MAX_FILE_BYTES + 1))); //$NON-NLS-1$
-        IFile full = file(COMMON, "x".repeat(TextTemplateSearch.MAX_FILE_BYTES)); //$NON-NLS-1$
+        String full = "x".repeat(TextTemplateSearch.MAX_FILE_BYTES);
         for (int i = 0; i < 16; i++)
         {
-            search.visit(full);
+            search.visit(file("CommonTemplates/Query" + i + "/Template.txt", full));
         }
-        search.visit(file("CommonTemplates/Last/Template.txt", "absent")); //$NON-NLS-1$ //$NON-NLS-2$
+        search.visit(file("CommonTemplates/" + name + "/Template.txt", "needle"));
         search.finish();
         assertFalse(search.isComplete());
         assertEquals(1, search.getTextTemplates().getOversizedFiles());
         assertEquals(1, search.getTextTemplates().getBudgetSkippedFiles());
-        assertEquals(0, search.getTotalMatches());
         for (String mode : List.of("full", "lines", "files", "count")) //$NON-NLS-1$
         {
             String text = render(mode, search);
@@ -544,8 +542,45 @@ public class TextTemplateSearchTest
             assertTrue(text, text.contains("1 template(s) skipped by the 4 MiB total read limit")); //$NON-NLS-1$
             assertFalse(text, text.contains("No matches found.")); //$NON-NLS-1$
         }
+        return search;
+    }
+
+    @Test
+    public void testLastVisitedTemplateReadsFirstInPathOrder() throws Exception
+    {
+        // Last sorts before Query0, leaving room for only fifteen full templates.
+        ResourceTextSearch search = scanWithBothTemplateLimits("Last");
+        assertEquals(15 * TextTemplateSearch.MAX_FILE_BYTES + 6, search.getTextTemplates().getBytesRead());
+        assertEquals(1, search.getTotalMatches());
+        assertEquals(1, search.getTotalMatchedFiles());
+        assertEquals(1, search.getShownMatches());
+        assertEquals(List.of("src/CommonTemplates/Last/Template.txt"), List.copyOf(search.getMatchesByFile().keySet()));
+        assertTrue(render("full", search).contains("**Text template; Line 1, Column 1:**"));
+        assertTrue(render("lines", search).contains("CommonTemplate.Last:1:1 [text template]: needle\n"));
+        assertTrue(render("files", search).contains("| CommonTemplate.Last |  | 1 | text template |"));
+        assertTrue(render("count", search).contains("**Total matching lines:** 1 in **1** files"));
+        search.visit(file("CommonModules/Last/Module.bsl", "needle"));
+        search.finish();
+        assertEquals(2, search.getTotalMatches());
+    }
+
+    @Test
+    public void testBothLimitWarningsAndIncompleteAbsenceInEveryMode() throws Exception
+    {
+        // Tail sorts after all sixteen Query templates, so its only hit cannot be read.
+        ResourceTextSearch search = scanWithBothTemplateLimits("Tail");
+        assertEquals(TextTemplateSearch.MAX_TOTAL_BYTES, search.getTextTemplates().getBytesRead());
+        assertEquals(0, search.getTotalMatches());
+        assertEquals(0, search.getShownMatches());
+        for (String mode : List.of("full", "lines", "files"))
+        {
+            String text = render(mode, search);
+            assertTrue(text, text.contains("No matches in the files that were read, but the scan is INCOMPLETE "
+                + "(text templates were skipped by byte limits)"));
+        }
+        assertTrue(render("count", search).contains("**Total matching lines:** 0 in **0** files"));
         // The template budget must not stop the BSL walk.
-        search.visit(file("CommonModules/Last/Module.bsl", "absent")); //$NON-NLS-1$ //$NON-NLS-2$
+        search.visit(file("CommonModules/Last/Module.bsl", "needle")); //$NON-NLS-1$ //$NON-NLS-2$
         search.finish();
         assertEquals(1, search.getTotalMatches());
     }
