@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -205,19 +204,15 @@ public class TranslateConfigurationTool implements IMcpTool
                   + "Install LanguageTool in EDT.").toJson(); //$NON-NLS-1$
             }
 
-            String refusal = LanguageToolJobs.targetError(project, targetLanguages, ACTION);
-            if (refusal != null)
+            var prepared = LanguageToolJobs.prepare(project, targetLanguages, ACTION, api,
+                "synchronizeProject", IDtProject.class, List.class); //$NON-NLS-1$
+            if (prepared.refusal() != null)
             {
-                return refusal;
+                return prepared.refusal();
             }
-
-            // Reflection call:
-            // ISynchronizeProjectApi.synchronizeProject(IDtProject, List<String> languages)
-            Method method = api.getClass().getMethod("synchronizeProject", //$NON-NLS-1$
-                IDtProject.class, List.class);
             List<String> languages = new ArrayList<>(targetLanguages);
             return LanguageToolJobs.run(jobs.get(), waitSeconds.intValue(), new LanguageToolJobs.Work(NAME, ACTION,
-                projectName, () -> method.invoke(api, dtProject, languages),
+                projectName, () -> prepared.method().invoke(api, dtProject, languages),
                 // The job's own wait joins one another call already has outstanding, within its bound.
                 () -> BuildUtils.awaitDerivedDataJoining(project, LanguageToolJobs.DERIVED_DATA_MS),
                 () -> FrontMatter.create()

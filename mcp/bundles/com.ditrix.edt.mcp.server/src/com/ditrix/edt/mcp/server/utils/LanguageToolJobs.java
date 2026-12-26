@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -50,12 +51,44 @@ public final class LanguageToolJobs
     {
     }
 
+    /** A validated CLI entry point or an unmarked refusal before job admission. */
+    public record PreparedAction(Method method, String refusal) { }
+
+    public static PreparedAction prepare(IProject project, List<String> targets, String action, Object api,
+        String name, Class<?>... parameters)
+    {
+        String refusal = targetError(project, targets, action);
+        if (refusal != null)
+        {
+            return new PreparedAction(null, refusal);
+        }
+        try
+        {
+            Method method = instanceMethod(api.getClass(), void.class, name, parameters);
+            if (method.canAccess(api))
+            {
+                return new PreparedAction(method, null);
+            }
+        }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError e)
+        {
+            // An incompatible optional bundle cannot run the requested action.
+        }
+        return new PreparedAction(null, unavailable(project, targets, action));
+    }
+
     /** Refuse the entire request before admission if LanguageTool would silently drop a code. */
     public static String targetError(IProject project, List<String> targets, String action)
-        throws ReflectiveOperationException
     {
         Set<String> unknown = new LinkedHashSet<>(targets);
-        if (!checkRegistry(project, unknown))
+        try
+        {
+            if (!checkRegistry(project, unknown))
+            {
+                return unavailable(project, targets, action);
+            }
+        }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError e)
         {
             return unavailable(project, targets, action);
         }
@@ -72,6 +105,17 @@ public final class LanguageToolJobs
             + "LanguageTool version. Nothing was changed.").toJson(); //$NON-NLS-1$
     }
 
+    private static Method instanceMethod(Class<?> type, Class<?> result, String name, Class<?>... parameters)
+        throws NoSuchMethodException
+    {
+        Method method = type.getMethod(name, parameters);
+        if (Modifier.isStatic(method.getModifiers()) || !result.isAssignableFrom(method.getReturnType()))
+        {
+            throw new NoSuchMethodException(name);
+        }
+        return method;
+    }
+
     private static boolean checkRegistry(IProject project, Set<String> unknown) throws ReflectiveOperationException
     {
         EdtAccess.Projects services = EdtAccess.projects();
@@ -80,7 +124,7 @@ public final class LanguageToolJobs
         {
             return false;
         }
-        Method lookup = manager.getClass().getMethod("getProject", IProject.class); //$NON-NLS-1$
+        Method lookup = instanceMethod(manager.getClass(), Object.class, "getProject", IProject.class); //$NON-NLS-1$
         Object translating = lookup.invoke(manager, project);
         // LanguageTool 1.11 and 1.12 return a placeholder project, but guard null at the reflective boundary.
         if (translating == null)
@@ -88,16 +132,18 @@ public final class LanguageToolJobs
             return false;
         }
         Class<?> type = lookup.getReturnType();
-        Method defaultLanguage = type.getMethod("getDefaultLanguage"); //$NON-NLS-1$
-        Method code = defaultLanguage.getReturnType().getMethod("getLanguageCode"); //$NON-NLS-1$
-        if (!(type.getMethod("getInterfaceLanguages").invoke(translating) instanceof List<?> languages)) //$NON-NLS-1$
+        Method defaultLanguage = instanceMethod(type, Object.class, "getDefaultLanguage"); //$NON-NLS-1$
+        Class<?> languageType = defaultLanguage.getReturnType();
+        Method code = instanceMethod(languageType, String.class, "getLanguageCode"); //$NON-NLS-1$
+        Method interfaces = instanceMethod(type, List.class, "getInterfaceLanguages"); //$NON-NLS-1$
+        if (!(interfaces.invoke(translating) instanceof List<?> languages))
         {
             return false;
         }
         // Validate the entire registry even when all requested codes have already matched.
         for (Object language : languages)
         {
-            if (!checkLanguage(code, language, unknown))
+            if (!languageType.isInstance(language) || !checkLanguage(code, language, unknown))
             {
                 return false;
             }
@@ -108,8 +154,7 @@ public final class LanguageToolJobs
     private static boolean checkLanguage(Method code, Object language, Set<String> unknown)
         throws ReflectiveOperationException
     {
-        if (!code.getDeclaringClass().isInstance(language)
-            || !(code.invoke(language) instanceof String value) || value.isBlank())
+        if (language == null || !(code.invoke(language) instanceof String value) || value.isBlank())
         {
             return false;
         }

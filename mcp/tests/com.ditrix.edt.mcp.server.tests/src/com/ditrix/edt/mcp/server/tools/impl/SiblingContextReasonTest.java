@@ -269,6 +269,115 @@ public class SiblingContextReasonTest
         assertRegistryRefusal(new Manager(new Translation(List.of(en), new Language(" "))));
     }
 
+    public static class NoDefault
+    {
+        public NoDefault getProject(IProject source) { return this; }
+        public List<Language> getInterfaceLanguages() { return List.of(new Language("en")); }
+    }
+
+    public static class NoInterfaces
+    {
+        public NoInterfaces getProject(IProject source) { return this; }
+        public Language getDefaultLanguage() { return new Language("en"); }
+    }
+
+    public static class NoCode
+    {
+        public NoCode getProject(IProject source) { return this; }
+        public List<NoCode> getInterfaceLanguages() { return List.of(this); }
+        public NoCode getDefaultLanguage() { return this; }
+        public String getName() { return "en"; }
+    }
+
+    public static class WrongCode extends NoCode
+    {
+        @Override public WrongCode getProject(IProject source) { return this; }
+        @Override public WrongCode getDefaultLanguage() { return this; }
+        public int getLanguageCode() { return 7; }
+    }
+
+    public static class WrongList extends NoInterfaces
+    {
+        @Override public WrongList getProject(IProject source) { return this; }
+        public String getInterfaceLanguages() { return "en"; }
+    }
+
+    public static class StaticLookup
+    {
+        public static Translation getProject(IProject source)
+        {
+            return new Translation(List.of(), new Language("en"));
+        }
+    }
+
+    public static class BrokenLookup
+    {
+        public Translation getProject(IProject source) { throw new NoClassDefFoundError("unavailable dependency"); }
+    }
+
+    public static class BrokenList extends NoDefault
+    {
+        @Override public BrokenList getProject(IProject source) { return this; }
+        public Language getDefaultLanguage() { return new Language("en"); }
+        @Override public List<Language> getInterfaceLanguages() { throw new IllegalStateException("private detail"); }
+    }
+
+    @Test
+    public void missingRegistryMethodsRefuseBothActions() throws Exception
+    {
+        setUpTranslation(null);
+        assertRegistryRefusal(new NoDefault());
+        assertRegistryRefusal(new NoInterfaces());
+        assertRegistryRefusal(new NoCode());
+        assertRegistryRefusal(new Object());
+    }
+
+    @Test
+    public void incompatibleOrThrowingAccessorsRefuseBothActions() throws Exception
+    {
+        setUpTranslation(null);
+        assertRegistryRefusal(new WrongCode());
+        assertRegistryRefusal(new WrongList());
+        assertRegistryRefusal(new BrokenList());
+        assertRegistryRefusal(new StaticLookup());
+        assertRegistryRefusal(new BrokenLookup());
+    }
+
+    public static class WrongActions
+    {
+        public String synchronizeProject(IDtProject source, List<String> codes) { return "unexpected"; }
+        public boolean generateTranslationStrings(IDtProject source, List<String> codes, String storage, String provider,
+            java.nio.file.Path files, boolean model, boolean ui, String mode, boolean check, Map<String, String> filter)
+        {
+            return false;
+        }
+    }
+
+    @Test
+    public void incompatibleCliMethodsAreRefusedBeforeAdmission()
+    {
+        setUpTranslation(new Translation(List.of(), new Language("en")));
+        when(activator.getGenerateTranslationStringsApi()).thenReturn(new Object());
+        when(activator.getSynchronizeProjectApi()).thenReturn(new Object());
+        assertBothRefuse();
+        when(activator.getGenerateTranslationStringsApi()).thenReturn(new WrongActions());
+        when(activator.getSynchronizeProjectApi()).thenReturn(new WrongActions());
+        assertBothRefuse();
+    }
+
+    @Test
+    public void validApiAndMatchingDefaultReachAdmission()
+    {
+        setUpTranslation(new Translation(List.of(), new Language("en")));
+        AssertionError admitted = new AssertionError("admission reached");
+        assertEquals(admitted, org.junit.Assert.assertThrows(AssertionError.class, () ->
+            new GenerateTranslationStringsTool().execute(translationParams(), ignored -> context,
+                () -> { throw admitted; })));
+        assertEquals(admitted, org.junit.Assert.assertThrows(AssertionError.class, () ->
+            new TranslateConfigurationTool().execute(translationParams(), ignored -> context,
+                () -> { throw admitted; })));
+    }
+
     @Test
     public void bothTranslationActionsRefuseOnlyTheUnknownCodesBeforeAdmission() throws Exception
     {
