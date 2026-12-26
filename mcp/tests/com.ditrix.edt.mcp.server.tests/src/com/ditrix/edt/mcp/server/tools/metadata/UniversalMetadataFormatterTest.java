@@ -381,9 +381,9 @@ public class UniversalMetadataFormatterTest
 
         String md = f.format(command, true, EN);
         assertTrue("the group property is the standard group's name:\n" + md, //$NON-NLS-1$
-            md.contains("| Group | ActionsPanelTools |")); //$NON-NLS-1$
+            md.contains("| group | ActionsPanelTools |")); //$NON-NLS-1$
         assertFalse("not its category:\n" + md, //$NON-NLS-1$
-            md.contains("| Group | " + CommandGroupCategory.ACTIONS_PANEL.getName() + " |")); //$NON-NLS-1$ //$NON-NLS-2$
+            md.contains("| group | " + CommandGroupCategory.ACTIONS_PANEL.getName() + " |")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== CommonAttribute content ====================
