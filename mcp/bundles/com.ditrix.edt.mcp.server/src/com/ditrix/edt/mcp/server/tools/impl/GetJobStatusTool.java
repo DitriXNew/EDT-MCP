@@ -163,7 +163,7 @@ public class GetJobStatusTool implements IMcpTool
         // Located in whichever registry holds it: the answer keeps what the starting call passed.
         java.util.List<String> keep = new java.util.ArrayList<>(LocationScrubber.callerValues());
         keep.addAll(snapshot.getCallerValues());
-        return LocationScrubber.scrubCurrent(BackgroundJobRenderer.render(snapshot), keep);
+        return LocationScrubber.scrubCurrent(BackgroundJobRenderer.pollAnswer(snapshot), keep);
     }
 
     static String unknownJobError(String jobId)

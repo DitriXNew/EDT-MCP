@@ -60,7 +60,7 @@ import uuid
 
 from harness import (
     export_call, export_output_settled, import_xml_call,
-    follow_pending, E2ECallTimeout, _JOB_ID_RE,
+    follow_pending, outcome_unknown, E2ECallTimeout, _JOB_ID_RE,
     call,
     assert_ok,
     assert_error,
@@ -618,7 +618,7 @@ def test_import_configuration_from_xml_zero_wait_returns_a_job_that_ends_ready()
             print("zero-wait import attempt=%d/5 observed=%s" % (
                 attempt, "pending, running" if observed_running else "finished inline (retry required)"))
             terminal = follow_pending(initial, "zero-wait import")
-            if "mutationOutcomeUnknown" in getattr(terminal, "job_error_markers", ()):
+            if terminal.is_error and outcome_unknown(terminal):
                 raise E2ECallTimeout("Import outcome is unknown: " + terminal.text)
             assert_ok(terminal, "the zero-wait import must end in success")
             assert_contains(terminal.text, "status: success", "terminal domain success")
@@ -675,7 +675,7 @@ def test_import_configuration_from_xml_second_import_of_the_same_name_names_the_
             job_id = _JOB_ID_RE.search(first.text).group(1).strip()
             second = call("import_configuration_from_xml", arguments)
             terminal = follow_pending(first, "duplicate-import test, first call")
-            if "mutationOutcomeUnknown" in getattr(terminal, "job_error_markers", ()):
+            if terminal.is_error and outcome_unknown(terminal):
                 raise E2ECallTimeout("Import outcome is unknown: " + terminal.text)
             assert_ok(terminal, "the first import must still end in success")
             error = assert_error(second, "the second import of the same name")

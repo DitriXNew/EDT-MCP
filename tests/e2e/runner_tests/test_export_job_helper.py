@@ -1,5 +1,6 @@
 """Owner-job FrontMatter and export consumers wait for the complete domain result."""
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -68,7 +69,9 @@ class ExportJobHelperTest(unittest.TestCase):
 
     def test_unknown_terminal_export_aborts_and_preserves_output(self):
         error = '{"success":false,"error":"export unobservable","mutationOutcomeUnknown":true}'
-        for responses in ([H._text_result(error, is_error=True)],
+        failed = H.Result({"result": {"content": [{"type": "text", "text": "export unobservable"}], "isError": True,
+                                      "structuredContent": dict(json.loads(error), jobId=ID, job={"status": "failed"})}})
+        for responses in ([H._text_result(error, is_error=True)], [PENDING, failed],
                           [PENDING, status("done", "\n## Result\n\n" + error)]):
             with self.subTest(responses=responses), mock.patch.object(H, "call", side_effect=responses):
                 with self.assertRaises(H.E2ECallTimeout):

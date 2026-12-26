@@ -211,7 +211,7 @@ public final class BackgroundJobPolling
 
     /**
      * The error answer of a FAILED job: its error JSON (or its message as one) with the {@code jobId}, marked
-     * {@code mutationOutcomeUnknown} when the job's failure carries a marker.
+     * {@code mutationCommitted} or {@code mutationOutcomeUnknown} when the job's failure carries a marker.
      *
      * @param failed the snapshot of the failed job
      * @return error result JSON
@@ -221,7 +221,12 @@ public final class BackgroundJobPolling
         String error = failed.getErrorMessage();
         String answer = ToolResult.isErrorPayload(error) ? withJobId(error, failed.getId())
             : ToolResult.error(error).put(KEY_JOB_ID, failed.getId()).toJson();
-        return failed.getErrorMarker() == null ? answer : MutationMarkers.markErrorWithUnknownMutationOutcome(answer);
+        if (failed.getErrorMarker() == null)
+        {
+            return answer;
+        }
+        return ToolResult.KEY_MUTATION_COMMITTED.equals(failed.getErrorMarker())
+            ? MutationMarkers.markErrorAfterMutation(answer) : MutationMarkers.markErrorWithUnknownMutationOutcome(answer);
     }
 
     private static String withJobId(String errorJson, String jobId)

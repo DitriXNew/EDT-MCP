@@ -53,6 +53,7 @@ from harness import (
     settle_or_fail,
     requires_live_infobase,
     e2e_test,
+    failed_job,
     E2ESkip,
     LIVE_INFOBASE,
     PROJECT,
@@ -125,11 +126,13 @@ def _import_to_completion_from(r):
     deadline = time.time() + _JOB_BUDGET_S
     while time.time() < deadline:
         status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        if failed_job(status):
+            return False, status.error_text()
         assert_ok(status, "poll the import job")
         body = status.text or ""
         if body.startswith("# Background job: done"):
             return True, body
-        if body.startswith("# Background job: failed") or body.startswith("# Background job: cancelled"):
+        if body.startswith("# Background job: cancelled"):
             return False, body
     raise AssertionError("the import job %s did not finish within %ss" % (job_id, _JOB_BUDGET_S))
 

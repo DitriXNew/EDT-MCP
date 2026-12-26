@@ -243,8 +243,8 @@ public class AskWorkmateToolTest
 
         String failed = pollLatestJob(jobId, 2);
         release.countDown();
-        assertJobStatus(failed, "failed"); //$NON-NLS-1$
-        assertContains(failed, "total timeoutSeconds budget of 1 seconds", //$NON-NLS-1$
+        assertErrorContains(failed, jobId, "\"status\":\"failed\"", "Sent the request to Workmate", //$NON-NLS-1$ //$NON-NLS-2$
+            "total timeoutSeconds budget of 1 seconds", //$NON-NLS-1$
             "larger timeoutSeconds", "network status"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

@@ -7,10 +7,14 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressEntry;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.WorkmateResponse;
@@ -21,9 +25,41 @@ public final class BackgroundJobRenderer
     /** Precedes the owning tool's own answer, which ends the report. */
     public static final String RESULT_HEADING = "\n## Result\n\n"; //$NON-NLS-1$
 
+    /** Error-answer key of a polled FAILED job: its owner, status, elapsed time and progress journal. */
+    public static final String KEY_JOB = "job"; //$NON-NLS-1$
+
     private BackgroundJobRenderer()
     {
         // Utility class
+    }
+
+    /**
+     * What a poll answers: the Markdown snapshot, or for a FAILED job the error its owning tool answers inline
+     * ({@link BackgroundJobPolling#failedAnswer}) with the snapshot facts under {@link #KEY_JOB}.
+     *
+     * @param job point-in-time snapshot
+     * @return Markdown report or error result JSON
+     */
+    public static String pollAnswer(JobSnapshot job)
+    {
+        if (job.getStatus() != BackgroundJobs.Status.FAILED)
+        {
+            return render(job);
+        }
+        List<Map<String, String>> journal = new ArrayList<>();
+        for (ProgressEntry entry : job.getProgress())
+        {
+            Map<String, String> line = new LinkedHashMap<>();
+            line.put("at", Instant.ofEpochMilli(entry.getTimestampMs()).toString()); //$NON-NLS-1$
+            line.put(McpKeys.MESSAGE, entry.getMessage());
+            journal.add(line);
+        }
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("owningTool", job.getOwningTool()); //$NON-NLS-1$
+        facts.put("status", job.getStatus().value()); //$NON-NLS-1$
+        facts.put("elapsed", formatElapsed(job.getElapsedMs())); //$NON-NLS-1$
+        facts.put("progress", journal); //$NON-NLS-1$
+        return ToolResult.parse(BackgroundJobPolling.failedAnswer(job)).put(KEY_JOB, facts).toJson();
     }
 
     /**

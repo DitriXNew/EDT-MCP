@@ -823,6 +823,9 @@ def _is_transient_building(result):
     if isinstance(result.structured, dict) and (result.structured.get("mutationCommitted")
                                                 or result.structured.get("mutationOutcomeUnknown")):
         return False
+    # Neither is a finished job's error: polling it again changes nothing.
+    if failed_job(result) is not None:
+        return False
     return bool(_BUILDING_REFUSAL_RE.search(result.error_text()))
 
 
@@ -1022,8 +1025,6 @@ _JOB_ID_RE = re.compile(r"^\| jobId \| ([^|]+) \|\s*$", re.MULTILINE)
 _JOB_FRONT_MATTER_ID_RE = re.compile(r"^jobId: ([^\r\n]+)$", re.MULTILINE)
 _JOB_STATUS_RE = re.compile(r"^# Background job: (\S+)", re.MULTILINE)
 _JOB_RESULT_MARKER = "\n## Result\n\n"
-_JOB_MARKER_RE = re.compile(r"^\| (mutationCommitted|mutationOutcomeUnknown) \| true \|\s*$", re.MULTILINE)
-_JOB_ERROR_MARKER = "\n## Error\n\n"
 _JOB_POLL_WAIT_SECONDS = 45
 
 
@@ -1035,13 +1036,20 @@ def _text_result(text, is_error=False):
     return Result({"result": result})
 
 
+def failed_job(status):
+    """The `job` facts (owningTool, status, elapsed, progress) of a get_job_status answer that reports a FAILED
+    job, or None. A failed job is answered as an error, so this tells it from a poll that itself was refused."""
+    job = status.structured.get("job") if status.is_error and isinstance(status.structured, dict) else None
+    return job if isinstance(job, dict) and job.get("status") == "failed" else None
+
+
 def follow_pending(result, ctx="", writes=False):
     """Return what the call would have answered had it not continued as a background job.
 
     A Pending or running FrontMatter answer, or a JSON answer {success: true, status: "running",
     jobId} (clean_project, update_database), names a jobId; this polls until terminal
-    (bounded by MCP_CALL_TIMEOUT overall) and returns its Result as an ordinary success, or its
-    Error as an ordinary error. Any other answer - an inline preview, a confirm report, a refusal -
+    (bounded by MCP_CALL_TIMEOUT overall) and returns its Result as an ordinary success, or a failed
+    job's error answer as it came. Any other answer - an inline preview, a confirm report, a refusal -
     is returned unchanged, so a caller can route every call of a job-capable tool through here.
     writes: a job still running at the timeout may yet write, so the run must stop as for a timed-out writer."""
     front_matter = result.text.split("---", 2)[1] if result.text.startswith("---\n") else ""
@@ -1064,11 +1072,18 @@ def follow_pending(result, ctx="", writes=False):
         remaining = deadline - time.monotonic()
         wait = int(max(0, min(_JOB_POLL_WAIT_SECONDS, remaining)))
         status = call("get_job_status", {"jobId": job_id, "waitSeconds": wait})
-        assert_ok(status, "%s: poll background job %s" % (ctx or "follow_pending", job_id))
-        identity = _JOB_ID_RE.search(status.text)
-        if not identity or identity.group(1).strip() != job_id:
+        failed = failed_job(status)
+        if failed is None:
+            assert_ok(status, "%s: poll background job %s" % (ctx or "follow_pending", job_id))
+            identity = _JOB_ID_RE.search(status.text)
+            identity = identity.group(1).strip() if identity else None
+        else:
+            identity = status.structured.get("jobId")
+        if identity != job_id:
             raise E2ECallTimeout("Polling returned a different/missing jobId; owner outcome is unknown: "
                                  + status.text)
+        if failed is not None:
+            return status
         state = _JOB_STATUS_RE.search(status.text)
         state = state.group(1) if state else ""
         if state == "running":
@@ -1091,18 +1106,6 @@ def follow_pending(result, ctx="", writes=False):
                 finished.structured = payload
                 finished.result["structuredContent"] = payload
             return finished
-        if state == "failed" and _JOB_ERROR_MARKER in status.text:
-            failed = _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
-            try:
-                parsed = json.loads(failed.text)
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, dict):
-                failed.structured = parsed
-                failed.result["structuredContent"] = parsed
-            # The mutation markers live in the job's summary table, not in its Error text.
-            failed.job_error_markers = _JOB_MARKER_RE.findall(status.text)
-            return failed
         _fail("%s: background job %s ended without a Result or an Error:\n%s"
               % (ctx or "follow_pending", job_id, status.text))
 
@@ -1127,6 +1130,17 @@ def export_output_settled(path):
     return unrooted(path) not in _UNSETTLED_EXPORT_OUTPUTS
 
 
+def outcome_unknown(result):
+    """Whether an error answer says the write may still have happened; the error of a `done` job is JSON text."""
+    payload = result.structured
+    if not isinstance(payload, dict):
+        try:
+            payload = json.loads(result.text)
+        except ValueError:
+            return False
+    return isinstance(payload, dict) and payload.get("mutationOutcomeUnknown") is True
+
+
 def export_call(arguments):
     """Follow export to its domain result before dependent tests consume its XML."""
     output = arguments.get("outputPath")
@@ -1134,13 +1148,8 @@ def export_call(arguments):
     if key:
         _UNSETTLED_EXPORT_OUTPUTS.add(key)
     result = follow_pending(call("export_configuration_to_xml", arguments), "export_configuration_to_xml")
-    if result.is_error:
-        try:
-            payload = json.loads(result.text)
-        except ValueError:
-            payload = None
-        if isinstance(payload, dict) and payload.get("mutationOutcomeUnknown") is True:
-            raise E2ECallTimeout("Export owner ended with an unknown outcome; preserve outputPath: " + result.text)
+    if result.is_error and outcome_unknown(result):
+        raise E2ECallTimeout("Export owner ended with an unknown outcome; preserve outputPath: " + result.text)
     if key:
         _UNSETTLED_EXPORT_OUTPUTS.discard(key)
     return result
@@ -1153,15 +1162,9 @@ def import_xml_call(arguments):
     goes through here, so a slow runner is a longer wait, not a red test - and an import whose
     outcome is unknown stops the run instead of letting the next test start on a dirty EDT."""
     result = follow_pending(call("import_configuration_from_xml", arguments), "import_configuration_from_xml")
-    if result.is_error:
-        try:
-            payload = json.loads(result.text)
-        except ValueError:
-            payload = None
-        unknown = isinstance(payload, dict) and payload.get("mutationOutcomeUnknown") is True
-        if unknown or "mutationOutcomeUnknown" in getattr(result, "job_error_markers", ()):
-            raise E2ECallTimeout("Import owner ended with an unknown outcome; the workspace may hold "
-                                 "a half-imported project: " + result.text)
+    if result.is_error and outcome_unknown(result):
+        raise E2ECallTimeout("Import owner ended with an unknown outcome; the workspace may hold "
+                             "a half-imported project: " + result.text)
     return result
 
 

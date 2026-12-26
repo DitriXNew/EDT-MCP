@@ -34,6 +34,14 @@ def _status(state, tail=""):
                  "## Progress\n\n- `t` — accepted\n%s" % (state, JOB_ID, tail))
 
 
+def _failed(error, job_id=JOB_ID):
+    """The answer of a poll of a FAILED job: the owner's error in both channels, the job facts beside it."""
+    payload = dict(error, jobId=job_id, job={"owningTool": "rename_metadata_object", "status": "failed",
+                                             "elapsed": "2.0s", "progress": [{"at": "t", "message": "accepted"}]})
+    return HARNESS.Result({"result": {"content": [{"type": "text", "text": error["error"]}],
+                                      "structuredContent": payload, "isError": True}})
+
+
 class FollowPendingTest(unittest.TestCase):
 
     def _route(self, answers):
@@ -55,11 +63,28 @@ class FollowPendingTest(unittest.TestCase):
         self.assertEqual([("get_job_status", {"jobId": JOB_ID, "waitSeconds": 45})] * 2, calls[1:])
 
     def test_a_failed_job_comes_back_as_the_tool_error(self):
-        _, patched = self._route([_pending(), _status("failed", "\n## Error\n\nThis was a PREVIEW")])
+        _, patched = self._route([_pending(), _failed({"success": False, "error": "This was a PREVIEW"})])
         with patched:
             result = HARNESS.rename_call({"projectName": "P", "objectFqn": "Catalog.A", "newName": "B"})
         self.assertTrue(result.is_error)
         self.assertEqual("This was a PREVIEW", result.text)
+        self.assertEqual("This was a PREVIEW", result.error_text())
+        self.assertFalse(HARNESS.outcome_unknown(result))
+
+    def test_a_poll_that_was_itself_refused_is_not_the_jobs_outcome(self):
+        refused = _text("Unknown jobId", is_error=True)
+        refused.structured = {"success": False, "error": "Unknown jobId", "jobId": JOB_ID}
+        for answer, raised in ((refused, HARNESS.E2EAssertion),
+                               (_failed({"success": False, "error": "lost"}, "another-job"), HARNESS.E2ECallTimeout)):
+            _, patched = self._route([_pending(), answer])
+            with patched, self.assertRaises(raised):
+                HARNESS.rename_call({"confirm": True})
+
+    def test_a_failed_job_naming_a_building_project_is_not_polled_again(self):
+        building = "Project is building, please wait and retry"
+        refusal = _text(building, is_error=True)
+        self.assertTrue(HARNESS._is_transient_building(refusal))
+        self.assertFalse(HARNESS._is_transient_building(_failed({"success": False, "error": building})))
 
     def test_an_inline_answer_or_a_refusal_is_returned_unchanged(self):
         for answer in (_text(PREVIEW), _text("refused", is_error=True), _text("action: executed")):
@@ -85,11 +110,13 @@ class FollowPendingTest(unittest.TestCase):
 
     def test_a_failed_confirm_keeps_its_structured_error(self):
         error = {"success": False, "error": "lost", "mutationOutcomeUnknown": True}
-        _, patched = self._route([_pending(), _status("failed", "\n## Error\n\n" + json.dumps(error))])
+        _, patched = self._route([_pending(), _failed(error)])
         with patched:
             result = HARNESS.rename_call({"confirm": True})
         self.assertTrue(result.is_error)
-        self.assertEqual(error, result.structured)
+        self.assertEqual(error, {key: result.structured[key] for key in error})
+        self.assertEqual(JOB_ID, result.structured["jobId"])
+        self.assertTrue(HARNESS.outcome_unknown(result))
 
     def test_a_confirm_still_running_at_the_call_timeout_stops_the_run(self):
         _, patched = self._route([_pending()] + [_status("running")] * 3)

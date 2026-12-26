@@ -84,6 +84,7 @@ from harness import (
     poll_diff_contains_rel,
     wait_for_project_ready,
     e2e_test,
+    failed_job,
     E2ECallTimeout,
     CALL_TIMEOUT,
     PROJECT,
@@ -468,6 +469,8 @@ def _poll_job(job_id, ctx):
     deadline = time.monotonic() + CALL_TIMEOUT
     while True:
         status = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        if failed_job(status):
+            return status
         assert_ok(status, ctx + ": poll the build job")
         state = _JOB_STATE_RE.search(status.text)
         state = state.group(1) if state else ""

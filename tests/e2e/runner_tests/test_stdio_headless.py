@@ -189,21 +189,21 @@ class HeadlessDriverTest(unittest.TestCase):
             self.assertEqual(["list_projects"], calls)
 
     def test_a_pending_rename_is_polled_to_its_end(self):
-        for state, tail in (("done", "\n## Result\n\naction: executed\n"), ("failed", "\n## Error\n\nlost\n")):
-            texts = ["**Pending:** the rename continues\n\n| jobId | j-1 |\n",
-                     "# Background job: running\n", "# Background job: " + state + "\n" + tail]
+        for state, end in (("done", "# Background job: done\n\n## Result\n\naction: executed\n"), ("failed", "lost")):
+            texts = ["**Pending:** the rename continues\n\n| jobId | j-1 |\n", "# Background job: running\n", end]
             calls = []
             def invoke(tool, arguments):
                 calls.append((tool, arguments.get("jobId")))
                 if tool == "list_projects":
                     return H.Result({"result": {"structuredContent": {"projects": [
                         {"name": "Disposable", "state": "ready"}]}}})
-                return H.Result({"result": {"content": [{"type": "text", "text": texts.pop(0)}]}})
+                text = texts.pop(0)
+                return H.Result({"result": {"content": [{"type": "text", "text": text}], "isError": text == "lost"}})
             run = lambda: D._ok(invoke, "rename_metadata_object", {"projectName": "Disposable", "confirm": True})
             if state == "done":
                 run()
             else:
-                self.assertRaises(AssertionError, run)
+                self.assertRaises((AssertionError, H.E2EAssertion), run)
             self.assertEqual([("list_projects", None), ("rename_metadata_object", None),
                               ("get_job_status", "j-1"), ("get_job_status", "j-1")], calls)
 

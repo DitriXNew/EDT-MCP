@@ -61,6 +61,7 @@ from harness import (
     assert_ok,
     call,
     e2e_test,
+    failed_job,
     PROJECT,
     read_disk,
     wait_for_project_ready,
@@ -153,11 +154,13 @@ def _await_report(job_id):
     """Poll until the comparison job reaches a terminal state; None when the budget runs out."""
     for _ in range(POLL_ROUNDS):
         status = call("get_job_status", {"jobId": job_id, "waitSeconds": POLL_SECONDS})
+        if failed_job(status):
+            raise E2ESkip("the comparison did not complete on this stand: " + status.error_text()[:200])
         assert_ok(status, "poll the comparison job")
         text = status.text or ""
         if "# Background job: done" in text:
             return text
-        if "# Background job: failed" in text or "# Background job: cancelled" in text:
+        if "# Background job: cancelled" in text:
             raise E2ESkip("the comparison did not complete on this stand: " + text[:200])
     return None
 

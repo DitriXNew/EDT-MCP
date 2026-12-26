@@ -61,6 +61,7 @@ from harness import (
     assert_ok,
     assert_no_substantive_diff,
     e2e_test,
+    failed_job,
     requires_live_infobase,
     parse_yaxunit_counts,
     extract_application_id,
@@ -143,7 +144,7 @@ def _finish_named_yaxunit_start(r, attempts=4):
         polled = ((r.text or "") + " " + (r.error_text() or "")).lower()
         if "# background job: running" in polled:
             continue
-        if "# background job: failed" in polled or "# background job: cancelled" in polled:
+        if failed_job(r) or "# background job: cancelled" in polled:
             _fail("YAXUnit background job %s became terminal without a result:\n%s"
                   % (job_id, polled[:500]))
         return r

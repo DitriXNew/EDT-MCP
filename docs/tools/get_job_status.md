@@ -35,9 +35,12 @@ Wait briefly for a terminal outcome:
 {"jobId":"<id returned by the owning tool>","waitSeconds":5}
 ```
 
-The snapshot identifies the owning tool and contains the state, elapsed time,
-timestamped progress journal, and result or error once terminal. Continue polling
-the same id while the state is `running`.
+The snapshot names the owning tool, the state, elapsed time, timestamped progress
+and, for a `done` job, its `## Result` (which may be the tool's own refusal). Poll
+the same id while the state is `running`. A failed job is answered as an error
+(`isError`): the tool's `error` and fields with `jobId`, `mutationCommitted` or
+`mutationOutcomeUnknown` when it may have written, and `job` (`owningTool`,
+`status`, `elapsed`, `progress`).
 
 ## Unknown and expired jobs
 
