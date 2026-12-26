@@ -510,6 +510,11 @@ public class GetMetadataObjectsTool implements IMcpTool
         {
             sb.append("**Filter:** ").append(metadataType).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        if (members && page.search.unavailableObjects() > 0)
+        {
+            sb.append("**Incomplete:** unavailable or cyclic metadata references: ")
+                .append(page.search.unavailableObjects()).append('\n');
+        }
         if (members && page.search.unavailableForms() > 0)
         {
             sb.append("**Incomplete:** unavailable form models: ").append(page.search.unavailableForms()).append('\n');

@@ -6,6 +6,9 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -15,6 +18,7 @@ import org.eclipse.emf.ecore.EObject;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 
 /** Searches authored metadata and managed form items inside the caller's read transaction. */
 public final class MetadataTextSearch
@@ -24,6 +28,7 @@ public final class MetadataTextSearch
     private final String needle;
     private final String language;
     private int unavailableForms;
+    private int unavailableObjects;
 
     public MetadataTextSearch(String text, String language)
     {
@@ -36,14 +41,42 @@ public final class MetadataTextSearch
         return unavailableForms;
     }
 
+    public int unavailableObjects()
+    {
+        return unavailableObjects;
+    }
+
     public void search(MdObject root, Consumer<Hit> accept)
     {
-        inspect(root, accept);
-        for (EObject child : PersistedContents.descendants(root))
+        var pending = new ArrayDeque<MdObject>();
+        var seen = Collections.newSetFromMap(new IdentityHashMap<MdObject, Boolean>());
+        pending.add(root);
+        while (!pending.isEmpty())
         {
-            if (child instanceof MdObject member)
+            MdObject owner = pending.removeFirst();
+            if (owner.eIsProxy() || !seen.add(owner))
             {
-                inspect(member, accept);
+                unavailableObjects++;
+                continue;
+            }
+            inspect(owner, accept);
+            for (EObject child : PersistedContents.descendants(owner))
+            {
+                if (child instanceof MdObject member)
+                {
+                    inspect(member, accept);
+                }
+            }
+            // ownsChildren includes ReferencedTopObjects and subsystem children, excluding membership lists.
+            for (var ref : MetadataOrdering.collections(owner))
+            {
+                if (!ref.isContainment() && MetadataOrdering.ownsChildren(owner, ref))
+                {
+                    for (MdObject child : MetadataOrdering.members(owner, ref))
+                    {
+                        pending.addLast(child);
+                    }
+                }
             }
         }
     }
@@ -59,7 +92,14 @@ public final class MetadataTextSearch
             : translation(member.getSynonym().map(), "Synonym");
         if (field != null)
         {
-            accept.accept(new Hit(MetadataNodeResolver.addressOf(member), field));
+            String address = member instanceof Subsystem subsystem
+                ? SubsystemUtils.confirmedChainFqn(subsystem) : MetadataNodeResolver.addressOf(member);
+            if (address == null)
+            {
+                unavailableObjects++;
+                return;
+            }
+            accept.accept(new Hit(address, field));
         }
         if (member instanceof BasicForm form)
         {

@@ -36,6 +36,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.ExternalReport;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
+import com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 
 /**
@@ -50,6 +51,89 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
  */
 public class GetMetadataObjectsToolTest
 {
+    @Test
+    public void searchMembersFollowsExternalDataSourceTopObjects() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var source = new ExternalDataSourceFixtures();
+            fixture.config.getExternalDataSources().add(source.eds);
+            source.field.setName("SalePrice");
+            source.dimensionField.setName("Цена");
+            source.dimensionField.getSynonym().put("en", "Dimension price");
+            var form = MdClassFactory.eINSTANCE.createTableForm();
+            form.setName("PriceList");
+            source.table.getForms().add(form);
+            var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+            var content = factory.createForm();
+            form.setForm(content);
+            var item = factory.createFormField();
+            item.setName("Amount");
+            item.getTitle().put("en", "Display charge");
+            content.getItems().add(item);
+            var tool = new GetMetadataObjectsTool();
+            for (String type : List.of("ExternalDataSource", ExternalDataSourceFixtures.RU_EDS))
+            {
+                var args = new HashMap<>(Map.of("metadataType", type, "searchMembers", "true", "textFilter", "SalePrice"));
+                String table = fixture.call(tool, args);
+                assertTrue(table, table.contains("**Total:** 1 matches"));
+                assertTrue(table, table.contains("| ExternalDataSource.Eds.Table.T.Field.SalePrice | Name |"));
+                args.put("textFilter", "Dimension price");
+                String dimension = fixture.call(tool, args);
+                assertTrue(dimension, dimension.contains("**Total:** 1 matches"));
+                assertTrue(dimension, dimension.contains(
+                    "| ExternalDataSource.Eds.Cube.C.DimensionTable.DT.Field.Цена | Synonym (en) |"));
+                args.put("textFilter", "Display charge");
+                String caption = fixture.call(tool, args);
+                assertTrue(caption, caption.contains("| ExternalDataSource.Eds.Table.T.Form.PriceList.Field.Amount | Title (en) |"));
+            }
+        }
+    }
+
+    @Test
+    public void searchMembersFollowsNestedSubsystemsButNotContent() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var md = MdClassFactory.eINSTANCE;
+            var root = md.createSubsystem();
+            root.setName("Sales");
+            fixture.config.getSubsystems().add(root);
+            var child = md.createSubsystem();
+            child.setName("Отчеты");
+            child.setParentSubsystem(root);
+            root.getSubsystems().add(child);
+            var other = md.createCatalog();
+            other.setName("Отчеты");
+            root.getContent().add(other);
+            for (String type : List.of("Subsystem", "Подсистема"))
+            {
+                String page = fixture.call(new GetMetadataObjectsTool(), Map.of("metadataType", type,
+                    "searchMembers", "true", "textFilter", "отчеты"));
+                assertTrue(page, page.contains("**Total:** 1 matches"));
+                assertTrue(page, page.contains("| Subsystem.Sales.Subsystem.Отчеты | Name |"));
+                assertFalse(page, page.contains("Catalog.Отчеты"));
+            }
+        }
+    }
+
+    @Test
+    public void cyclicSubsystemReferencesDoNotRepeatHitsOrClaimCompleteness() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var root = MdClassFactory.eINSTANCE.createSubsystem();
+            root.setName("Sales");
+            fixture.config.getSubsystems().add(root);
+            root.getSubsystems().add(root);
+            String page = fixture.call(new GetMetadataObjectsTool(), Map.of("metadataType", "Subsystem",
+                "searchMembers", "true", "textFilter", "Sales"));
+            assertTrue(page, page.contains("**Total:** 1 matches"));
+            assertTrue(page, page.contains("| Subsystem.Sales | Name |"));
+            assertTrue(page, page.contains("**Incomplete:** unavailable or cyclic metadata references: 1"));
+        }
+    }
+
     @Test
     public void searchMembersFindsNamesTranslationsCommentsAndFormTitles() throws Exception
     {

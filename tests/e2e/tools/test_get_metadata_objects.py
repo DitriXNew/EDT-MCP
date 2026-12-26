@@ -36,7 +36,7 @@ from harness import (
     clean_call,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, TESTS_PROJECT,
-    assert_no_diff_rel, TESTS_PROJECT_REL,
+    assert_no_diff_rel, TESTS_PROJECT_REL, read_disk,
     wait_for_project_ready, settle_or_fail,
 )
 
@@ -44,6 +44,40 @@ from harness import (
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy paths
 # ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="get_metadata_objects", kind="write-metadata")
+def test_member_search_follows_referenced_metadata_owners():
+    source = "ExternalDataSource.E2ESearchSource"
+    table = source + ".Table.T"
+    cube = source + ".Cube.C"
+    dimension = cube + ".DimensionTable.DT"
+    field = table + ".Field.SalePrice"
+    nested = dimension + ".Field.DimensionPrice"
+    child = "Subsystem.Subsystem.Subsystem.E2ESearchChild"
+    root = "src/ExternalDataSources/E2ESearchSource"
+    for fqn, path in [
+            (source, root + "/E2ESearchSource.mdo"),
+            (table, root + "/Tables/T/T.mdo"),
+            (field, root + "/Tables/T/T.mdo"),
+            (cube, root + "/Cubes/C/C.mdo"),
+            (dimension, root + "/Cubes/C/DimensionTables/DT/DT.mdo"),
+            (nested, root + "/Cubes/C/DimensionTables/DT/DT.mdo"),
+            (child, "src/Subsystems/Subsystem/Subsystems/E2ESearchChild/E2ESearchChild.mdo")]:
+        assert wait_for_project_ready(), "before creating " + fqn
+        created = call("create_metadata", {"projectName": PROJECT, "fqn": fqn})
+        assert_ok(created, fqn)
+        assert_contains(read_disk(path), "<name>" + fqn.rsplit(".", 1)[1] + "</name>", fqn)
+    assert wait_for_project_ready(), "index the referenced owners"
+    for kind, address in [("ExternalDataSource", field), ("ВнешнийИсточникДанных", nested),
+                          ("Подсистема", child)]:
+        result = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": kind,
+                      "searchMembers": True, "textFilter": address.rsplit(".", 1)[1]})
+        assert_ok(result, address)
+        assert_contains(result.text, "**Total:** 1 matches", address)
+        assert_contains(result.text, "| " + address + " | Name |", "full owner chain")
+        assert_not_contains(result.text, "No metadata matches found.", address)
+        assert_not_contains(result.text, "**Incomplete:**", address)
+
 
 @e2e_test(tool="get_metadata_objects", kind="read")
 def test_search_member_and_form_item_addresses():
