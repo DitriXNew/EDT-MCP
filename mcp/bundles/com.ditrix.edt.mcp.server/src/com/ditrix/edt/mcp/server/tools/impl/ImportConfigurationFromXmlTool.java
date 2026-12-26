@@ -683,6 +683,11 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         // Read in the job, right before the import: the folder may have been replaced while the job was queued.
         var dump = BinaryToXmlConverter.inspectDump(request.importPath);
         request.kind = dump.kind();
+        String missingRoot = ProjectImportValidation.missingRootError(request.importPath, request.kind);
+        if (missingRoot != null)
+        {
+            throw new MarkedFailure(missingRoot, null);
+        }
         if (request.runtimeVersion == null)
         {
             String refusal = ProjectImportValidation.derivedRuntimeError(request.importPath, dump,

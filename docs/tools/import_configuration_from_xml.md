@@ -61,7 +61,7 @@ Extension linked to an open main configuration project:
 
 ## Background job
 
-The import runs as a background job, because a large configuration takes minutes to import and then up to 300 seconds more to start. The cheap checks (arguments, `importPath`, project name, dump kind, base project) answer synchronously and refuse exactly as before. Then the name is claimed together with the job, and the job re-checks that the project has not appeared meanwhile, resolves the EDT services, and enters the import.
+The import runs as a background job, because a large configuration takes minutes to import and then up to 300 seconds more to start. The cheap checks (arguments, `importPath`, project name, dump kind, base project) answer synchronously and refuse exactly as before. Then the name is claimed together with the job, and the job checks that the project has not appeared and that the folder still holds a dump before starting the import.
 
 - **Finished within `waitSeconds`:** the call answers with the Markdown result described below, unchanged.
 - **Not finished:** the call answers **Pending** with a `jobId`. Poll `get_job_status` with that id until it is `done` or `failed`, and do not call `import_configuration_from_xml` again for the same project meanwhile. A second import of the same name (case variants included) is refused; when the running import is an `import_configuration_from_xml` call, the refusal names its job id (an import started by `import_project_from_file` holds the name without a job id).

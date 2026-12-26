@@ -175,9 +175,10 @@ public final class ProjectImportValidation
                 + label + " dump in " + importPath + ". Omit projectNature to auto-detect, or pass '" //$NON-NLS-1$ //$NON-NLS-2$
                 + detectedNature + "'."; //$NON-NLS-1$
         }
-        if (kind == DumpKind.EXTERNAL && !hasExternalRoot(importPath))
+        String missingRoot = missingRootError(importPath, kind);
+        if (missingRoot != null)
         {
-            return noDumpRootMessage(importPath);
+            return missingRoot;
         }
         String sourceLabel;
         if (kind == DumpKind.CONFIGURATION)
@@ -255,6 +256,12 @@ public final class ProjectImportValidation
             // Leave an unreadable root to EDT's own import check.
         }
         return null;
+    }
+
+    /** Recheck this before import because a queued dump can lose its last XML root. */
+    public static String missingRootError(Path path, DumpKind kind)
+    {
+        return kind == DumpKind.EXTERNAL && !hasExternalRoot(path) ? noDumpRootMessage(path) : null;
     }
 
     /** The folders export_configuration_to_xml writes external-object roots into. */

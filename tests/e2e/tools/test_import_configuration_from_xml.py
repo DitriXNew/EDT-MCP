@@ -526,6 +526,10 @@ def test_a_folder_that_holds_no_dump_is_refused_before_project_creation():
     try:
         empty = import_xml_call({"importPath": rooted(parent), "projectName": _EMPTY_DUMP_PROJECT})
         error = assert_error(empty, "refuse an empty folder")
+        assert_contains(error, "importPath holds neither Configuration.xml nor an external-object XML file directly in it:",
+                        "the same missing-root refusal applies at admission and before import")
+        assert_not_contains(empty.text, "dumpKind: externalObjects", "empty folders cannot import as external objects")
+        assert_not_contains(empty.text, "status: success", "empty folders cannot succeed")
         assert_error_quality(error, names=["neither Configuration.xml nor an external-object XML file directly in it"],
                              suggests=["Pass the folder that holds Configuration.xml"],
                              ctx="an empty folder is not imported as external objects")
