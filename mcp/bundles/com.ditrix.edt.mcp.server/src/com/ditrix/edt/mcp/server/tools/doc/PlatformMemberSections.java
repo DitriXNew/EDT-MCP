@@ -49,10 +49,9 @@ final class PlatformMemberSections
         sb.append("## Constructors\n\n"); //$NON-NLS-1$
         for (int i = 0; i < ctors.size(); i++)
         {
-            Ctor ctor = ctors.get(i);
             if (count >= limit)
                 break;
-            PlatformMemberMarkdown.appendCtorDocumentation(sb, ctor, i + 1, useRussian, help, typeName,
+            PlatformMemberMarkdown.appendCtorDocumentation(sb, ctors, i, useRussian, help, typeName,
                 MEMBER_CONSTRUCTOR.equalsIgnoreCase(memberType));
             count++;
         }

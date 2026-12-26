@@ -187,17 +187,14 @@ public class PlatformMemberHelpTest
     }
 
     @Test
-    public void theOnlySignatureKeepsItsTextsUnlessThePageDescribesAnotherOne() throws Exception
+    public void theOnlySignatureKeepsItsTexts() throws Exception
     {
-        // The help spells the first name differently, has a parameter more, or describes another constructor.
+        // The help names the first parameter differently, has a parameter more, or knows the type by its later name.
         methods.add(method("Show", "Показать", 36,
             typed("Callback", "Оповещение", "String", "Строка", "Title", "Заголовок", "String", "Строка")));
         methods.add(method("Search", "Искать", 37, typed("Name", "Имя", "String", "Строка")));
-        Ctor byName = McoreFactory.eINSTANCE.createCtor();
-        byName.setCode(43);
-        byName.getParams().addAll(typed("FileName", "ИмяФайла", "String", "Строка", "Password", "Пароль", "String",
-            "Строка").getParams());
-        ctors.add(byName);
+        methods.add(method("BeginOpen", "НачатьОткрытие", 38, typed("NotifyDescription", "ОписаниеОповещения",
+            "NotifyDescription", "ОписаниеОповещения", "FileName", "ИмяФайла", "String", "Строка")));
         try (PlatformHelpFixture help = new PlatformHelpFixture())
         {
             help.type(7, "Mailbox", "Ящик",
@@ -205,13 +202,50 @@ public class PlatformMemberHelpTest
                     + parameter("", 1, "Title", "String", "The title."), null),
                 help.member(7, "methods", 37, "Search", "Искать", parameter("", 0, "Kind", "Number", "The kind.")
                     + parameter("", 1, "Name", "String", "The name."), null),
-                help.member(7, "ctors", 43, "By stream", "По потоку", parameter("", 0, "Stream", "Stream", "The stream.")
-                    + parameter("", 1, "Password", "String", "The password of the stream.")
-                    + section("description", "Reads the stream."), null));
+                help.member(7, "methods", 38, "BeginOpen", "НачатьОткрытие",
+                    parameter("", 0, "CallbackDescription", "CallbackDescription", "The callback.")
+                        + parameter("", 1, "FileName", "String", "The file."),
+                    parameter("", 0, "ОписаниеОповещения", "ОписаниеОповещения", "Оповещение.")
+                        + parameter("", 1, "ИмяФайла", "Строка", "Файл.")));
             String text = render(true, null, "all", false);
             assertTrue(text, text.contains("- `Callback` (String) - *optional*\n- `Title` (String) - *optional*\n  The title.\n"));
             assertTrue(text, text.contains("- `Name` (String) - *optional*\n  The name.\n"));
-            assertFalse(text, text.contains("the stream"));
+            assertTrue(text, text.contains("- `NotifyDescription` (NotifyDescription) - *optional*\n"
+                + "- `FileName` (String) - *optional*\n  The file.\n"));
+            String ru = render(true, null, "all", true);
+            assertTrue(ru, ru.contains("  Оповещение.\n- `ИмяФайла` (Строка) - *optional*\n  Файл.\n"));
+        }
+    }
+
+    @Test
+    public void aConstructorTakesNoTextOfAnotherOne() throws Exception
+    {
+        ctors.add(ctor(43, typed("FileName", "ИмяФайла", "String", "Строка", "Password", "Пароль", "String", "Строка")));
+        ctors.add(ctor(43, typed("Stream", "Поток", "Stream", "Поток", "Password", "Пароль", "String", "Строка")));
+        ctors.add(ctor(44, typed("Value", "Значение", "Number", "Число")));
+        ctors.add(ctor(44, typed("Value", "Значение", "String", "Строка")));
+        ctors.add(ctor(45, typed("Address", "Адрес", "String", "Строка", "Port", "Порт", "Number", "Число")));
+        ctors.add(ctor(0, typed("Socket", "Сокет", "Socket", "Сокет", "Port", "Порт", "Number", "Число")));
+        try (PlatformHelpFixture help = new PlatformHelpFixture())
+        {
+            help.type(7, "Mailbox", "Ящик",
+                help.member(7, "ctors", 43, "By stream", "По потоку", parameter("", 0, "Stream", "Stream", "The stream.")
+                    + parameter("", 1, "Password", "String", "Its password.") + section("description", "Reads a stream."),
+                    parameter("", 0, "Поток", "Поток", "Поток данных.")
+                        + parameter("", 1, "Пароль", "Строка", "Его пароль.") + section("description", "Читает поток.")),
+                help.member(7, "ctors", 44, "By text", "По тексту", parameter("", 0, "Value", "String", "A text.")
+                    + section("description", "Reads a text."), null),
+                help.member(7, "ctors", 45, "By socket", "По сокету", parameter("", 0, "Socket", "Socket", "A socket.")
+                    + parameter("", 1, "Port", "Number", "Its port.") + section("description", "Reads a socket."), null));
+            String en = render(true, null, "all", false);
+            assertTrue(en, en.contains("### Constructor 1\n\n**Parameters:**\n- `FileName` (String) - *optional*\n"
+                + "- `Password` (String) - *optional*\n\n### Constructor 2\n\nReads a stream.\n\n**Parameters:**\n"
+                + "- `Stream` (Stream) - *optional*\n  The stream.\n- `Password` (String) - *optional*\n  Its password.\n"));
+            assertTrue(en, en.contains("### Constructor 3\n\n**Parameters:**\n- `Value` (Number) - *optional*\n\n"
+                + "### Constructor 4\n\nReads a text.\n\n**Parameters:**\n- `Value` (String) - *optional*\n  A text.\n"));
+            assertFalse(en, en.contains("Its port") || en.contains("Reads a socket"));
+            String ru = render(true, null, "all", true);
+            assertTrue(ru, ru.contains("- `Пароль` (Строка) - *optional*\n\n### Constructor 2\n\nЧитает поток.\n"));
         }
     }
 
@@ -371,6 +405,14 @@ public class PlatformMemberHelpTest
         member.setNameRu(nameRu);
         member.setCode(code);
         member.getParamSet().addAll(List.of(signatures));
+    }
+
+    private static Ctor ctor(int code, ParamSet signature)
+    {
+        Ctor ctor = McoreFactory.eINSTANCE.createCtor();
+        ctor.setCode(code);
+        ctor.getParams().addAll(signature.getParams());
+        return ctor;
     }
 
     private static Property property(String name, String nameRu, int code)

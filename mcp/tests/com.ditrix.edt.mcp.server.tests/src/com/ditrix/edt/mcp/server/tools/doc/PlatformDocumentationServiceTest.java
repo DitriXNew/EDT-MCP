@@ -16,6 +16,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyZeroInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
 import org.junit.Test;
@@ -151,7 +153,7 @@ public class PlatformDocumentationServiceTest
         EList<Parameter> params = list(parameter(true, true));
         when(ctor.getParams()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendCtorDocumentation(result, ctor, 1, false, PlatformHelpService.disabled(), "Array", false); //$NON-NLS-1$
+        PlatformMemberMarkdown.appendCtorDocumentation(result, List.of(ctor), 0, false, PlatformHelpService.disabled(), "Array", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Constructor 1")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String) - *optional*\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -378,13 +380,13 @@ public class PlatformDocumentationServiceTest
             PlatformDocTreeNode member = mock(PlatformDocTreeNode.class);
             PlatformDocTree tree = mock(PlatformDocTree.class);
             when(tree.getRootNode()).thenReturn(root);
-            when(root.getChildren()).thenReturn(java.util.List.of(global));
+            when(root.getChildren()).thenReturn(List.of(global));
             when(global.getName("en")).thenReturn("Global context"); //$NON-NLS-1$ //$NON-NLS-2$
             when(global.getName("ru")).thenReturn("Глобальный контекст"); //$NON-NLS-1$ //$NON-NLS-2$
             when(global.getPath()).thenReturn("SyntaxHelperContext/objects/Global context.html"); //$NON-NLS-1$
             when(global.hasChildren()).thenReturn(true);
-            when(global.getChildren()).thenReturn(java.util.List.of(catalog));
-            when(catalog.getChildren()).thenReturn(java.util.List.of(member));
+            when(global.getChildren()).thenReturn(List.of(catalog));
+            when(catalog.getChildren()).thenReturn(List.of(member));
             when(catalog.getIsCatalog()).thenReturn(true);
             String name = method.getName();
             String nameRu = method.getNameRu();
@@ -461,7 +463,7 @@ public class PlatformDocumentationServiceTest
     @SafeVarargs
     private static <T> EList<T> list(T... values)
     {
-        return new BasicEList<>(java.util.List.of(values));
+        return new BasicEList<>(List.of(values));
     }
 
     private static String renderParameter(Parameter param, boolean useRussian) throws Exception

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 
 import com._1c.g5.v8.dt.mcore.DuallyNamedElement;
 import com._1c.g5.v8.dt.mcore.Parameter;
@@ -92,10 +93,12 @@ final class PlatformHelpPage
         return common;
     }
 
-    /** Whether the only signature of the page is not this one: the model gives two constructors one code. */
-    boolean describesAnother(List<Parameter> signature)
+    /** Whether the page fits another of the signatures and not this one: the model may give a wrong page. */
+    boolean describesAnother(List<? extends List<Parameter>> signatures, int index)
     {
-        return variants().size() == 1 && variants.get(0).contradicts(signature);
+        return variants().stream().noneMatch(variant -> variant.mayDescribe(signatures, index))
+            && IntStream.range(0, signatures.size()).filter(other -> !signatures.get(other).isEmpty())
+                .anyMatch(other -> variants().stream().anyMatch(variant -> variant.mayDescribe(signatures, other)));
     }
 
     /** The variant of a signature; several when the page does not tell them apart; none when it is not documented. */
@@ -105,7 +108,7 @@ final class PlatformHelpPage
         if (signatures.size() == 1 && variants().size() == 1)
         {
             // Nothing to confuse: one side may spell a parameter or its type wrongly or lack it, the texts are right.
-            return describesAnother(own) ? List.of() : variants;
+            return variants;
         }
         List<Variant> possible =
             variants().stream().filter(variant -> variant.mayDescribe(signatures, index)).toList();
@@ -192,22 +195,6 @@ final class PlatformHelpPage
                 result = at == i ? result : 1;
             }
             return result;
-        }
-
-        /** Whether the page has a parameter of quite another type in the place of one that it does not name. */
-        boolean contradicts(List<Parameter> parameters)
-        {
-            for (int i = 0; i < Math.min(names.size(), parameters.size()); i++)
-            {
-                String documented = names.get(i);
-                if (indexOf(parameters.get(i), i) < 0
-                    && parameters.stream().noneMatch(parameter -> named(documented, parameter))
-                    && hasOtherTypes(parameters.get(i), i))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /** Whether the names are those of the signature and no type is known to contradict it. */

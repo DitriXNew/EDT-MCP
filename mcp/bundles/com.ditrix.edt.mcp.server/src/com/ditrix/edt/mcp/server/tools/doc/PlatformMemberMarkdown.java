@@ -57,15 +57,17 @@ final class PlatformMemberMarkdown
      * Appends constructor documentation.
      * Note: Ctor in EDT API doesn't have getName(), only getParams() directly.
      */
-    static void appendCtorDocumentation(StringBuilder sb, Ctor ctor, int ctorNumber, boolean useRussian,
+    static void appendCtorDocumentation(StringBuilder sb, List<Ctor> ctors, int index, boolean useRussian,
         PlatformHelpService help, String typeName, boolean wholeTexts)
     {
-        sb.append("### Constructor ").append(ctorNumber).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        Ctor ctor = ctors.get(index);
+        sb.append("### Constructor ").append(index + 1).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Parameters directly from Ctor (not via ParamSet)
         EList<Parameter> params = ctor.getParams();
         PlatformHelpPage page = help.memberPage(typeName, MemberKind.CONSTRUCTOR, null, null, ctor.getCode());
-        if (params != null && page.describesAnother(params))
+        // The model may give a constructor the code of another one.
+        if (params != null && page.describesAnother(ctors.stream().map(Ctor::getParams).toList(), index))
         {
             page = PlatformHelpPage.NONE;
         }
