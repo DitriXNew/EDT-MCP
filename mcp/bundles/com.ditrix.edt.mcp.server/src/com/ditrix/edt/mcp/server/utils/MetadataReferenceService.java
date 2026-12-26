@@ -20,7 +20,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -512,7 +511,8 @@ public class MetadataReferenceService
         List<ReferenceInfo> refs = collector.getAllReferences();
         boolean cancelled = bound.stopReason() == ReferenceSearchBound.StopReason.CANCELLED;
         String notes = joinNotes(
-            collector.linesOutOfTime && !cancelled ? unresolvedLinesNote(bound.budgetMillis()) : null,
+            collector.linesMissing && !cancelled ? unresolvedLinesNote(bound.budgetMillis(), collector.linesUnreadable)
+                : null,
             joinNotes(scopeNote(collector.scope), note));
         boolean codeSearched = collector.scope != Scope.METADATA;
         if (bound.stopReason() == ReferenceSearchBound.StopReason.LIMIT)
@@ -523,7 +523,7 @@ public class MetadataReferenceService
         }
         if (cancelled)
         {
-            return renderStoppedReport(objectFqn, refs, "", cancelStopNote(collector.linesOutOfTime), notes, //$NON-NLS-1$
+            return renderStoppedReport(objectFqn, refs, "", cancelStopNote(collector.linesMissing), notes, //$NON-NLS-1$
                 codeSearched);
         }
         if (bound.stopReason() == ReferenceSearchBound.StopReason.TIME_BUDGET)
@@ -531,7 +531,7 @@ public class MetadataReferenceService
             return renderStoppedReport(objectFqn, refs, "", //$NON-NLS-1$
                 timeBudgetStopNote(bound.budgetMillis(), refs.size()), notes, codeSearched);
         }
-        if (collector.linesOutOfTime)
+        if (collector.linesMissing)
         {
             // A module without lines is one row however many references it holds, so the rows are no total.
             return renderStoppedReport(objectFqn, refs, "", null, notes, codeSearched); //$NON-NLS-1$
@@ -567,11 +567,13 @@ public class MetadataReferenceService
             + " not searched and other references may exist. Use scope=all before renaming or deleting the object."; //$NON-NLS-1$
     }
 
-    /** The code search found these modules, but the budget ended before their lines were read. */
-    static String unresolvedLinesNote(long budgetMillis)
+    /** The code search found these modules, but not all their lines; {@code unreadable} when time was not the reason. */
+    static String unresolvedLinesNote(long budgetMillis, boolean unreadable)
     {
-        return "**Lines not resolved:** the " + budgetText(budgetMillis) + " time budget ran out before every line " //$NON-NLS-1$ //$NON-NLS-2$
-            + "was read. A module marked '" + LINE_NOT_RESOLVED + "' refers to the object, possibly more than once, " //$NON-NLS-1$ //$NON-NLS-2$
+        return "**Lines not resolved:** " + (unreadable //$NON-NLS-1$
+            ? "not every line could be read (a read that failed is in the EDT log)" //$NON-NLS-1$
+            : "the " + budgetText(budgetMillis) + " time budget ran out before every line was read") //$NON-NLS-1$ //$NON-NLS-2$
+            + ". A module marked '" + LINE_NOT_RESOLVED + "' refers to the object, possibly more than once, " //$NON-NLS-1$ //$NON-NLS-2$
             + "so the number of references is unknown."; //$NON-NLS-1$
     }
 
@@ -1323,8 +1325,12 @@ public class MetadataReferenceService
         private final Map<String, ReferringModule> pendingModules = new LinkedHashMap<>();
         /** The places a bounded walk has handed over, so its second pass adds none of them again. */
         private final java.util.Set<URI> walkedSources = new java.util.HashSet<>();
-        /** Whether the time budget ran out before the lines of every found module were read. */
-        private boolean linesOutOfTime;
+        /** Whether a found module has a row without its line, so the rows are no total. */
+        private boolean linesMissing;
+        /** Whether a line is missing although there was time to read it. */
+        private boolean linesUnreadable;
+        /** Whether a parse was left running; it may still use {@link #lineResolveResourceSet}. */
+        private boolean parseAbandoned;
         /** Reused across references so each .bsl is parsed at most once for line resolution. */
         private org.eclipse.emf.ecore.resource.ResourceSet lineResolveResourceSet;
         /**
@@ -2234,9 +2240,8 @@ public class MetadataReferenceService
         {
             for (ReferringModule module : new ArrayList<>(pendingModules.values()))
             {
-                // A parse that ran out of time may still use the shared resource set, so no other starts after it.
                 Map<URI, Integer> lines =
-                    bound.timeLeft() && !linesOutOfTime ? linesOf(provider, module) : Map.of();
+                    bound.timeLeft() && !parseAbandoned ? linesOf(provider, module) : Map.of();
                 synchronized (rowsLock)
                 {
                     boolean room = addModuleRows(module, lines);
@@ -2250,7 +2255,7 @@ public class MetadataReferenceService
             }
         }
 
-        /** The lines of one module: a line of 0 has no answer, a missing one was not asked for in time. */
+        /** The lines of one module; a place whose line is not known, for any reason, is left out. */
         private Map<URI, Integer> linesOf(IResourceServiceProvider provider, ReferringModule module)
         {
             if (!codeAfterRead)
@@ -2262,33 +2267,43 @@ public class MetadataReferenceService
                 // A read and a parse slot per module: neither the model's writers nor other parses wait for the rest.
                 Map<URI, Integer> lines = ReadToolExecution.parseOnHostBy(sourceProject, "Read reference lines", //$NON-NLS-1$
                     bound.deadline(), () -> resolveLines(provider, module));
+                parseAbandoned = lines == null;
                 return lines == null ? Map.of() : lines;
             }
             catch (RuntimeException e)
             {
                 Log.warning("Cannot read the reference lines of " + module.path(), e); //$NON-NLS-1$
-                return module.sources().stream().collect(Collectors.toMap(Function.identity(), source -> 0));
+                return Map.of();
             }
         }
 
         private Map<URI, Integer> resolveLines(IResourceServiceProvider provider, ReferringModule module)
         {
             Map<URI, Integer> lines = new HashMap<>(readLines(provider, module.sources()));
-            // One row past the limit is kept, as the proof of "more"; no line is read for the rest.
-            int room = bound.limit() + 1 - references.size();
+            // One row past the limit is kept, as the proof of "more"; no line is read for the rest. A row is a line,
+            // so places that share one do not use up the limit.
+            java.util.Set<Integer> rows = new java.util.HashSet<>();
             for (URI source : module.sources())
             {
-                if (room-- <= 0 || !bound.timeLeft())
+                if (rows.size() > bound.limit() || !bound.timeLeft())
                 {
                     break;
                 }
-                lines.computeIfAbsent(source, this::resolveLine);
+                rows.add(lines.computeIfAbsent(source, this::knownLine));
             }
             return lines;
         }
 
+        /** The line of {@code source}, or {@code null} when it has none. */
+        private Integer knownLine(URI source)
+        {
+            int line = resolveLine(source);
+            return line > 0 ? line : null;
+        }
+
         /**
-         * Adds one row per place in the module, with the line {@code lines} gives.
+         * Adds one row per place in the module, with the line {@code lines} gives. The places without a line share
+         * one row, and the report then claims no total.
          *
          * @return {@code false} once the rows are past the limit, so no later module is added
          */
@@ -2302,7 +2317,11 @@ public class MetadataReferenceService
                 }
                 Integer line = lines.get(source);
                 // The row past the limit is not shown, so its line is not missed.
-                linesOutOfTime |= line == null && references.size() < bound.limit();
+                if (line == null && references.size() < bound.limit())
+                {
+                    linesMissing = true;
+                    linesUnreadable |= bound.timeLeft();
+                }
                 addBslReference(module.modulePath(), line == null ? 0 : line, module.path());
             }
             return true;

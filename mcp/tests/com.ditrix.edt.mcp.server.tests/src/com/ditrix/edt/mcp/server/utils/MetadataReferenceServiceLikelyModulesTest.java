@@ -13,6 +13,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -39,11 +40,13 @@ import org.junit.Test;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.BmLockWaitInterruptedException;
+import com._1c.g5.v8.bm.core.BmLockWaitTimeoutException;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.bm.xtext.IResourceDescriptionRepository;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.Progress;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
@@ -61,6 +64,10 @@ public class MetadataReferenceServiceLikelyModulesTest
     private final CommonModule target = commonModule();
     private Runnable fullWalk = () -> { };
     private Runnable afterReferences = () -> { };
+    /** The places in each referring module that refer to the target. */
+    private List<String> places = List.of("/0"); //$NON-NLS-1$
+    /** What a loaded module answers for the line of a place. */
+    private int line = 7;
     private final IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
 
     /** A full walk over 1000 unrelated modules at 10 ms each before the two that refer to the target. */
@@ -95,9 +102,12 @@ public class MetadataReferenceServiceLikelyModulesTest
 
         private void refer(URI source, IAcceptor<IReferenceDescription> acceptor)
         {
-            IReferenceDescription description = mock(IReferenceDescription.class);
-            when(description.getSourceEObjectUri()).thenReturn(source.appendFragment("/0")); //$NON-NLS-1$
-            acceptor.accept(description);
+            for (String place : places)
+            {
+                IReferenceDescription description = mock(IReferenceDescription.class);
+                when(description.getSourceEObjectUri()).thenReturn(source.appendFragment(place));
+                acceptor.accept(description);
+            }
         }
     };
 
@@ -138,13 +148,14 @@ public class MetadataReferenceServiceLikelyModulesTest
     private ReferenceCollector search(ReferenceSearchBound bound, IBmModel model, boolean codeAfterRead)
         throws Exception
     {
-        ReferenceCollector collector =
-            new ReferenceCollector(project("Shop"), model, (IBmObject)target, bound.limit(), bound)
+        IProject shop = project("Shop"); //$NON-NLS-1$
+        when(shop.exists()).thenReturn(codeAfterRead); // The per-module read opens the model of an existing project.
+        ReferenceCollector collector = new ReferenceCollector(shop, model, (IBmObject)target, bound.limit(), bound)
             {
                 @Override
                 int resolveLine(URI sourceUri)
                 {
-                    return 7;
+                    return line;
                 }
             };
         Map<String, ProjectState> readiness = new LinkedHashMap<>();
@@ -339,6 +350,72 @@ public class MetadataReferenceServiceLikelyModulesTest
         assertTrue(report.get(), report.get().contains("**References shown:** 1\n")); //$NON-NLS-1$
         assertTrue(report.get(), report.get().contains("- CommonModule.User1 Module [line not resolved]\n")); //$NON-NLS-1$
         assertEquals(ReferenceSearchBound.StopReason.TIME_BUDGET, bound.stopReason());
+    }
+
+    /** A failed read of one module's lines leaves its places uncounted, so the report claims no total. */
+    @Test(timeout = 60_000)
+    public void aFailedLineReadKeepsTheModuleWithoutALineAndClaimsNoTotal() throws Exception
+    {
+        places = List.of("/0/@methods.0", "/0/@methods.1"); //$NON-NLS-1$ //$NON-NLS-2$
+        indexUses(USER_1, USER_2);
+        AtomicBoolean failed = new AtomicBoolean();
+        String report;
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            when(Activator.getDefault().getBmModelManager().getModel(any(IProject.class))).thenReturn(fixture.model);
+            doAnswer(call -> {
+                IBmTask<?> task = call.getArgument(0);
+                if ("Read reference lines".equals(task.getName()) && !failed.getAndSet(true)) //$NON-NLS-1$
+                {
+                    throw new BmLockWaitTimeoutException("locked"); //$NON-NLS-1$
+                }
+                return task.execute(null, null);
+            }).when(fixture.model).executeReadonlyTask(any());
+            report = MetadataReferenceService.formatOutput(FQN,
+                search(ReferenceSearchBound.of(20, 60_000L, now::get), fixture.model, true));
+        }
+
+        assertTrue(failed.get());
+        assertTrue(report, report.contains("**References shown:** 2\n\n" //$NON-NLS-1$
+            + MetadataReferenceService.unresolvedLinesNote(60_000L, true)));
+        assertFalse(report, report.contains("Total references found")); //$NON-NLS-1$
+        assertTrue(report, report.contains("**Lines not resolved:** not every line could be read (a read that failed is " //$NON-NLS-1$
+            + "in the EDT log). A module marked 'line not resolved' refers to the object, possibly more than once, " //$NON-NLS-1$
+            + "so the number of references is unknown.")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.User1 Module [line not resolved]\n")); //$NON-NLS-1$
+        assertTrue("the next module is still read: " + report, //$NON-NLS-1$
+            report.contains("- CommonModule.User2 Module [Line 7]\n")); //$NON-NLS-1$
+    }
+
+    /** Places on one line are one row, so more of them than the limit still give a complete total. */
+    @Test
+    public void placesThatShareALineDoNotUseUpTheLimit() throws Exception
+    {
+        places = List.of("/0/@methods.0", "/0/@methods.1", "/0/@methods.2", "/0/@methods.3"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+        String report = MetadataReferenceService.formatOutput(FQN,
+            search(ReferenceSearchBound.of(2, 60_000L, now::get)));
+
+        assertTrue(report, report.contains("**Total references found:** 2\n")); //$NON-NLS-1$
+        assertFalse(report, report.contains("not resolved")); //$NON-NLS-1$
+    }
+
+    /** A loaded module that has no line for its places is the same case as a read that failed. */
+    @Test
+    public void placesWithoutALineInALoadedModuleClaimNoTotal() throws Exception
+    {
+        places = List.of("/0/@methods.0", "/0/@methods.1"); //$NON-NLS-1$ //$NON-NLS-2$
+        line = 0;
+        indexUses(USER_1);
+
+        String report = MetadataReferenceService.formatOutput(FQN,
+            search(ReferenceSearchBound.of(20, 60_000L, now::get)));
+
+        assertTrue(report, report.contains("**References shown:** 2\n\n" //$NON-NLS-1$
+            + MetadataReferenceService.unresolvedLinesNote(60_000L, true)));
+        assertFalse(report, report.contains("Total references found")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.User1 Module [line not resolved]\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.User2 Module [line not resolved]\n")); //$NON-NLS-1$
     }
 
     @Test
