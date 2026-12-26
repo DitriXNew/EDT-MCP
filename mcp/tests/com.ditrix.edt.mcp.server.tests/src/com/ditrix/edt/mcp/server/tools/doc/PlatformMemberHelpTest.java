@@ -383,7 +383,7 @@ public class PlatformMemberHelpTest
     }
 
     /** One signature from an English and a Russian parameter name and an English and a Russian type name each. */
-    private static ParamSet typed(String... names)
+    static ParamSet typed(String... names)
     {
         ParamSet params = McoreFactory.eINSTANCE.createParamSet();
         for (int i = 0; i < names.length; i += 4)
