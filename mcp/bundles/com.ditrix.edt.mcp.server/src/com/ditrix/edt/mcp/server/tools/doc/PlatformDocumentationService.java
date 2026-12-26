@@ -114,6 +114,17 @@ public class PlatformDocumentationService
         // If not found, show available types
         if (foundType == null)
         {
+            if (index.missReason() == PlatformNameIndex.MissReason.UNKNOWN_NAME)
+            {
+                boolean members = memberName != null && !memberName.isEmpty()
+                    || memberType != null && !memberType.isEmpty() && !"all".equalsIgnoreCase(memberType); //$NON-NLS-1$
+                String function = PlatformBuiltinLookup.documentationInsteadOfType(typeName, version, members,
+                    useRussian, detailed);
+                if (function != null)
+                {
+                    return function;
+                }
+            }
             return buildTypeNotFoundBanner(typeName, index);
         }
 

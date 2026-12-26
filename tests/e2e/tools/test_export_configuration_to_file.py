@@ -38,6 +38,7 @@ from harness import (
     assert_contains,
     assert_no_diff,
     e2e_test,
+    failed_job,
     PROJECT,
     PROJECT_DIR,
     REPO_ROOT,
@@ -86,14 +87,14 @@ def _export(args):
     assert job_id, "a Pending answer must name its jobId: " + r.text[:300]
     for _ in range(_MAX_POLLS):
         s = call("get_job_status", {"jobId": job_id, "waitSeconds": 45})
+        if failed_job(s):
+            return "error", s.error_text()
         assert_ok(s, "poll the export job")
         status = _job_status(s.text)
         if status == "running":
             continue
         if status == "done":
             return "done", s.text
-        if status == "failed":
-            return "error", s.text
         return "cancelled", s.text
     call("cancel_job", {"jobId": job_id})
     raise AssertionError("the export job did not finish within %d polls" % _MAX_POLLS)

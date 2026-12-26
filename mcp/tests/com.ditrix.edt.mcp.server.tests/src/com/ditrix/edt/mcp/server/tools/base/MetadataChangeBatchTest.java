@@ -99,6 +99,60 @@ public class MetadataChangeBatchTest
         assertTrue(message, message.contains("fqn"));
     }
 
+    /** An address no configuration can hold is found while parsing, before any step can write (#1626). */
+    @Test
+    public void unknownObjectTypeOrMemberKindInALaterStepRefusesTheBatch()
+    {
+        String[][] refused = {
+            {"Catalogue.B", "Unknown metadata type 'Catalogue'"},
+            {"Catalog.A.Atribute.B", "'Catalog 'A' has no 'Atribute' members. It accepts: Attribute,"},
+            {"Справочник.A.Рекзивит.B", "has no 'Рекзивит' members"},
+            {"Catalog.A.Dimension.B", "has no 'Dimension' members"},
+            {"Catalog.A.TabularSection.T.Atribute.B", "'CatalogTabularSection 'T' has no 'Atribute' members"},
+            {"Catalog.A.Form.F.Fielld.B", "Unsupported form element kind 'Fielld'"},
+            {"Catalog.A.Form.F.Fielld.B.Handler.OnChange", "Unsupported form element kind 'Fielld'"},
+            {"Catalog.A.Form.F.Column.B", "A column belongs to a collection form attribute"},
+            {"Subsystem.S.Atribute.B", "is not a subsystem address"}};
+        for (String action : List.of("create", "modify", "delete"))
+        {
+            for (String[] sample : refused)
+            {
+                MetadataChangeBatch batch = parse("[{\"action\":\"create\",\"fqn\":\"Catalog.A\"},{\"action\":\""
+                    + action + "\",\"fqn\":\"" + sample[0] + "\"}]");
+                assertEquals(sample[0], 1, batch.errors().size());
+                Map<String, Object> error = batch.errors().get(0);
+                assertEquals(1, error.get("operationIndex"));
+                assertEquals(MetadataChangeBatch.INVALID_ARGUMENT, error.get("reason"));
+                String text = (String)error.get("error");
+                assertTrue(text, text.startsWith("operations[1] (" + action + "_metadata): "));
+                assertTrue(text, text.contains(sample[1]));
+            }
+        }
+        assertEquals(1, parse("[{\"action\":\"delete\",\"operations\":[{\"fqn\":\"Catalog.A\"},"
+            + "{\"fqn\":\"Catalogue.B\"}]}]").errors().size());
+    }
+
+    /** Every address family a delegated tool takes passes, whatever the project holds. */
+    @Test
+    public void addressesOfEveryFamilyAreLeftToTheirSteps()
+    {
+        for (String fqn : List.of("Catalog.A", "Справочники.A", "Catalog.A.Attribute.B", "Справочник.A.Реквизит.B",
+            "Catalog.A.TabularSection.T.Attribute.B", "InformationRegister.R.Dimension.D", "Enum.E.EnumValue.V",
+            "HTTPService.H.URLTemplate.U.Method.M", "WebService.W.Operation.O.Parameter.P",
+            "ExternalDataSource.E.Table.T.Field.F", "ExternalDataSource.E.Table.T.Form.F",
+            "ExternalDataSource.E.Cube.C.DimensionTable.D.Form.F", "Catalog.A.Form.F", "Catalog.A.Форма.F",
+            "Catalog.A.Form.F.Attribute.B.Column.C", "Catalog.A.Form.F.Handler.OnOpen",
+            "Catalog.A.Form.F.Field.B.Handler.OnChange", "CommonForm.F", "CommonForm.F.Command.C",
+            "Subsystem.S.Subsystem.T", "Подсистема.S.Подсистема.T", "Subsystem.S.CommandInterface",
+            "Configuration", "Configuration.CommandInterface", "XDTOPackage.X.ObjectType.T",
+            "XDTOPackage.X.ObjectType.T.Property.P", "Catalog.A.Predefined.P", "ExternalDataProcessor.D.Attribute.B",
+            "Report.R.Template.T", "Role.R", "ScheduledJob.J"))
+        {
+            MetadataChangeBatch batch = parse("[{\"action\":\"modify\",\"fqn\":\"" + fqn + "\"}]");
+            assertTrue(fqn + ": " + batch.errors(), batch.errors().isEmpty());
+        }
+    }
+
     @Test
     public void wrongTypeIsAnInvalidArgumentWithTheToolsValidatorText()
     {
@@ -168,8 +222,8 @@ public class MetadataChangeBatchTest
     public void deleteStepTargetsIncludeItsOperationsList()
     {
         MetadataChangeBatch batch = parse("[{\"action\":\"delete\",\"operations\":[{\"action\":\"delete\","
-            + "\"fqn\":\"Catalog.A.Form.F.Item.X\"}]}]");
-        assertEquals(List.of("Catalog.A.Form.F.Item.X"), batch.steps().get(0).targets());
+            + "\"fqn\":\"Catalog.A.Form.F.Field.X\"}]}]");
+        assertEquals(List.of("Catalog.A.Form.F.Field.X"), batch.steps().get(0).targets());
         assertTrue(batch.hasDelete());
     }
 
@@ -177,9 +231,9 @@ public class MetadataChangeBatchTest
     public void deleteStepTargetsIncludeAJsonEncodedOperationsList()
     {
         MetadataChangeBatch batch = parse("[{\"action\":\"delete\",\"operations\":\"[{\\\"action\\\":\\\"delete\\\","
-            + "\\\"fqn\\\":\\\"Catalog.A.Form.F.Item.X\\\"}]\"}]");
+            + "\\\"fqn\\\":\\\"Catalog.A.Form.F.Field.X\\\"}]\"}]");
         assertTrue(batch.errors().toString(), batch.errors().isEmpty());
-        assertEquals(List.of("Catalog.A.Form.F.Item.X"), batch.steps().get(0).targets());
+        assertEquals(List.of("Catalog.A.Form.F.Field.X"), batch.steps().get(0).targets());
     }
 
     @Test

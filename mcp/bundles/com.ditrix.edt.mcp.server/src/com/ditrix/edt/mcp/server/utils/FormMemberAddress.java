@@ -112,6 +112,22 @@ public final class FormMemberAddress
     }
 
     /**
+     * The refusal of an address whose kinds are not all known ({@link #addressesKnownKinds}).
+     *
+     * @param ref the parsed form-member reference
+     * @param normFqn the address
+     * @return the message naming the unknown kind token
+     */
+    public static String unsupportedKind(FormMemberRef ref, String normFqn)
+    {
+        boolean owner = ref.isItemLevel() && FormKindTokens.kindForToken(ref.itemKindToken) == null;
+        return "Unsupported form element kind '" + (owner ? ref.itemKindToken : ref.kindToken) + "' in '" //$NON-NLS-1$ //$NON-NLS-2$
+            + normFqn + "'. Supported form kinds: Attribute, Command, Parameter, Group, " //$NON-NLS-1$
+            + "Decoration, Field, Button, Table, Column ('...Attribute.AttrName.Column.ColName' " //$NON-NLS-1$
+            + "or '...Attribute.AttrName.Column.TabularSection.ColName') and Handler for events."; //$NON-NLS-1$
+    }
+
+    /**
      * Builds the canonical owned-form path {@code Type.Object.forms.FormName} — THE shape
      * {@code FormStructureReader.resolveMdForm} / {@code MetadataPathResolver} expect. Single
      * owner of the literal so the parse helpers here and external callers (e.g. the delete

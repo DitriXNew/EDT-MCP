@@ -101,6 +101,9 @@ public class GetOutgoingStructuresTool implements IMcpTool
     /** Per-record key: the call qualifier ({@code <var>}), omitted for a local structure. */
     private static final String KEY_REC_QUALIFIER = "qualifier"; //$NON-NLS-1$
 
+    /** Per-record key: the name of the method that is called and receives the argument. */
+    private static final String KEY_REC_CALLED_METHOD = "calledMethod"; //$NON-NLS-1$
+
     /** Per-record key: the enclosing method name. */
     private static final String KEY_REC_METHOD = "method"; //$NON-NLS-1$
 
@@ -167,7 +170,9 @@ public class GetOutgoingStructuresTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty(KEY_STRUCTURES,
-                "One record per outgoing qualified call, each with the collected literal keys") //$NON-NLS-1$
+                "One record per outgoing qualified call qualifier.calledMethod(arg), with the collected " //$NON-NLS-1$
+                    + "literal keys; method is the enclosing method. Empty keys: none was found, and the " //$NON-NLS-1$
+                    + "argument may be no structure") //$NON-NLS-1$
             .integerProperty(KEY_STRUCTURE_COUNT, "Number of records emitted") //$NON-NLS-1$
             .booleanProperty(KEY_TRUNCATED, "True when the record cap was hit") //$NON-NLS-1$
             .stringProperty(ToolResult.KEY_NOTE,
@@ -289,7 +294,6 @@ public class GetOutgoingStructuresTool implements IMcpTool
      */
     boolean collectMethodRecords(Method method, String qualifierFilter, int limit, JsonArray records)
     {
-        String methodName = method.getName();
         for (Iterator<EObject> iter = method.eAllContents(); iter.hasNext();) // NOSONAR guard-continue filter chain; merging into nested ifs deepens nesting and hurts readability
         {
             if (records.size() >= limit)
@@ -328,7 +332,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
             {
                 continue;
             }
-            records.add(buildRecord(inv, argVar, qualifier, methodName, method));
+            records.add(buildRecord(inv, argVar, qualifier, dfa.getName(), method));
         }
         return false;
     }
@@ -385,7 +389,7 @@ public class GetOutgoingStructuresTool implements IMcpTool
 
     /**
      * Builds the JSON record for one outgoing qualified call that carries a local-variable
-     * struct argument: qualifier, enclosing method, call-site line, the argument variable name,
+     * struct argument: qualifier, called method, enclosing method, call-site line, the argument variable name,
      * and the collected literal keys (plus {@code viaHelper}/{@code partial} flags). Callers
      * MUST have already resolved a non-{@code null} {@code argVar} (calls with no struct argument
      * are dropped before reaching here).
@@ -393,19 +397,20 @@ public class GetOutgoingStructuresTool implements IMcpTool
      * @param inv the invocation (the call site)
      * @param argVar the first-argument local variable reference (the passed Структура)
      * @param qualifier the call qualifier (may be {@code null})
-     * @param methodName the enclosing method name
+     * @param calledMethod the name of the called method
      * @param method the enclosing method (the scope for key collection)
      * @return the populated JSON record
      */
     private JsonObject buildRecord(Invocation inv, StaticFeatureAccess argVar, String qualifier,
-        String methodName, Method method)
+        String calledMethod, Method method)
     {
         JsonObject rec = new JsonObject();
         if (qualifier != null)
         {
             rec.addProperty(KEY_REC_QUALIFIER, qualifier);
         }
-        rec.addProperty(KEY_REC_METHOD, methodName);
+        rec.addProperty(KEY_REC_CALLED_METHOD, calledMethod);
+        rec.addProperty(KEY_REC_METHOD, method.getName());
         rec.addProperty(KEY_REC_LINE, BslSourceLocations.getStartLine(inv));
         rec.addProperty(KEY_REC_ARG, argVar.getName());
 

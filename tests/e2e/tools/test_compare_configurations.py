@@ -61,6 +61,7 @@ from harness import (
     assert_ok,
     call,
     e2e_test,
+    failed_job,
     rooted,
     PROJECT,
 )
@@ -143,7 +144,9 @@ def _started_comparison_id(result):
     the batch, so this names a comparison that reached EDT even when the job ended without
     a report.
     """
-    match = STARTED_LINE.search(getattr(result, "text", "") or "")
+    # A failed job is answered as an error, with the log under job.progress.
+    log = "\n".join(entry["message"] for entry in (failed_job(result) or {}).get("progress", ()))
+    match = STARTED_LINE.search((result.text or "") + "\n" + log)
     return match.group(1) if match else None
 
 
@@ -167,11 +170,10 @@ def _await_slot_taken(job_id, rounds=20, seconds=0.5):
     """
     for _ in range(rounds):
         status = call("get_job_status", {"jobId": job_id, "waitSeconds": 0})
-        text = status.text or ""
-        found = STARTED_LINE.search(text)
+        found = _started_comparison_id(status)
         if found:
-            return found.group(1)
-        if "| status | running |" not in text:
+            return found
+        if "| status | running |" not in (status.text or ""):
             return None
         time.sleep(seconds)
     return None

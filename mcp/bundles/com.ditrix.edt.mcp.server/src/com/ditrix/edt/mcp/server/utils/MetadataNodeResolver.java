@@ -344,11 +344,13 @@ public final class MetadataNodeResolver
      */
     public static List<String> childKindsFor(MdObject owner)
     {
+        return owner == null ? new ArrayList<>() : childKindsOfType(owner.eClass());
+    }
+
+    /** {@link #childKindsFor(MdObject)} for a type, when no object is at hand. */
+    static List<String> childKindsOfType(EClass owner)
+    {
         List<String> kinds = new ArrayList<>();
-        if (owner == null)
-        {
-            return kinds;
-        }
         for (String featureName : new LinkedHashSet<>(CHILD_FEATURE_BY_TOKEN.values()))
         {
             if (childFeature(owner, kindTokenForFeature(featureName)) != null)

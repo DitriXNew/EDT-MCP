@@ -95,6 +95,27 @@ def test_apply_metadata_changes_two_typos_both_named_zero_writes():
 
 
 @e2e_test(tool="apply_metadata_changes", kind="write-metadata")
+def test_apply_metadata_changes_unknown_kinds_in_later_steps_refused_before_mutation():
+    settle_or_fail("apply_metadata_changes unknown kinds")
+    r = call("apply_metadata_changes", {"projectName": PROJECT, "operations": [
+        {"action": "create", "fqn": "Catalog.E2EBatchKind"},
+        {"action": "create", "fqn": "Catalog.E2EBatchKind.Attribute.Weight"},
+        {"action": "create", "fqn": "Catalogue.E2EBatchKind2"},
+        {"action": "create", "fqn": "Catalog.E2EBatchKind.Atribute.Height"},
+    ], "confirm": True})
+    data = r.structured
+    assert data.get("success") is False and data.get("reason") == "invalidBatch", data
+    assert [(e["operationIndex"], e["reason"]) for e in data["errors"]] == [
+        (2, "invalidArgument"), (3, "invalidArgument")], data
+    assert_contains(data["errors"][0]["error"], "Unknown metadata type 'Catalogue'", "the unknown type is named")
+    assert_contains(data["errors"][1]["error"], "has no 'Atribute' members. It accepts: Attribute", "and the kind")
+    assert data["completedSteps"] == [] and data["notExecutedSteps"] == [0, 1], data
+    assert data["persistenceState"] == "unchanged" and data["retry"]["safe"] is True, data
+    assert "E2EBatchKind" not in _catalogs(), "nothing of a refused batch may be written"
+    assert_no_diff("a refused batch writes nothing")
+
+
+@e2e_test(tool="apply_metadata_changes", kind="write-metadata")
 def test_apply_metadata_changes_unknown_field_inside_operation_refused_before_mutation():
     settle_or_fail("apply_metadata_changes unknown field")
     r = call("apply_metadata_changes", {"projectName": PROJECT, "operations": [

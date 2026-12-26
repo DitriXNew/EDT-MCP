@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolCallArguments;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.MetadataAddressKinds;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -167,11 +168,20 @@ public final class MetadataChangeBatch
             return null;
         }
         Map<String, String> params = checkArguments(index, toolName, writer, arguments, projectName, errors);
+        List<String> targets = targets(action, arguments);
+        for (String target : targets)
+        {
+            String refused = MetadataAddressKinds.refusal(target);
+            if (refused != null)
+            {
+                errors.add(error(index, INVALID_ARGUMENT, prefix(index, toolName) + refused));
+            }
+        }
         if (errors.size() > before)
         {
             return null;
         }
-        return new Step(index, action, toolName, sent, params, targets(action, arguments));
+        return new Step(index, action, toolName, sent, params, targets);
     }
 
     /** The step's tool arguments: every key but {@code action}; a batch-level key is refused, not passed on. */

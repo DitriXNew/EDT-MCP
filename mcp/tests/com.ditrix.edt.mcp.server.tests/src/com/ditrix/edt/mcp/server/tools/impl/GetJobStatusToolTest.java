@@ -17,9 +17,12 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -128,6 +131,85 @@ public class GetJobStatusToolTest
         String result = tool.execute(Map.of("jobId", started.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertContains(result, "# Background job: done", "| owningTool | test_owner |", //$NON-NLS-1$ //$NON-NLS-2$
             "Accepted | safely", "Finished work", "## Result", "terminal result"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testFailedJobIsTheErrorItsOwnerAnswersInlinePlusTheJobFacts()
+    {
+        JobSnapshot started = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            progress.add("Step | one"); //$NON-NLS-1$
+            throw new IllegalStateException("Unknown git revision 'x'."); //$NON-NLS-1$
+        });
+        JobSnapshot failed = jobs.await(started.getId(), 2_000L);
+
+        String result = tool.execute(Map.of("jobId", started.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(result, ToolResult.isErrorPayload(result));
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        JsonObject job = answer.remove("job").getAsJsonObject(); //$NON-NLS-1$
+        assertEquals("the same shape as the owner's inline answer", //$NON-NLS-1$
+            JsonParser.parseString(BackgroundJobPolling.failedAnswer(failed)), answer);
+        assertEquals("Unknown git revision 'x'.", answer.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(started.getId(), answer.get("jobId").getAsString()); //$NON-NLS-1$
+        assertFalse(result, result.contains("mutation")); //$NON-NLS-1$
+
+        assertEquals("test_owner", job.get("owningTool").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("failed", job.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(job.has("elapsed")); //$NON-NLS-1$
+        JsonArray progress = job.getAsJsonArray("progress"); //$NON-NLS-1$
+        assertEquals("Accepted", progress.get(0).getAsJsonObject().get("message").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Step | one", progress.get(1).getAsJsonObject().get("message").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(progress.get(1).getAsJsonObject().has("at")); //$NON-NLS-1$
+    }
+
+    /** The owner's own error object keeps its fields, and the marker of the failure keeps its strength. */
+    @Test
+    public void testFailedJobKeepsTheOwnersErrorFieldsAndItsMarker()
+    {
+        JobSnapshot unknown = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            throw new BackgroundJobs.MarkedFailure(
+                ToolResult.error("lost").put("reason", "hashMismatch").toJson(), "mutationOutcomeUnknown"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        });
+        jobs.await(unknown.getId(), 2_000L);
+        JsonObject answer = JsonParser.parseString(tool.execute(Map.of("jobId", unknown.getId()))).getAsJsonObject(); //$NON-NLS-1$
+        assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertEquals("lost", answer.get("error").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("hashMismatch", answer.get("reason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(answer.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+
+        JobSnapshot committed = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            throw new BackgroundJobs.MarkedFailure("left a project", "mutationCommitted"); //$NON-NLS-1$ //$NON-NLS-2$
+        });
+        jobs.await(committed.getId(), 2_000L);
+        answer = JsonParser.parseString(tool.execute(Map.of("jobId", committed.getId()))).getAsJsonObject(); //$NON-NLS-1$
+        assertTrue(answer.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(answer.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+    }
+
+    /** A domain refusal inside a finished job, and a cancelled job, stay snapshots: only a FAILED job is an error. */
+    @Test
+    public void testDoneRefusalAndCancelledJobStaySnapshots() throws Exception
+    {
+        JobSnapshot refused = jobs.start("test_owner", 5_000L, "Accepted", //$NON-NLS-1$ //$NON-NLS-2$
+            progress -> ToolResult.error("refused").toJson()); //$NON-NLS-1$
+        jobs.await(refused.getId(), 2_000L);
+        String done = tool.execute(Map.of("jobId", refused.getId())); //$NON-NLS-1$
+        assertTrue(done, done.startsWith("# Background job: done")); //$NON-NLS-1$
+
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try
+        {
+            JobSnapshot held = jobs.start("test_owner", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                release.await();
+                return null;
+            });
+            jobs.cancel(held.getId());
+            String cancelled = tool.execute(Map.of("jobId", held.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(cancelled, cancelled.startsWith("# Background job: cancelled")); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
     }
 
     /** A dedicated registry's job (search_in_code) keeps on a poll the location its starting call supplied. */

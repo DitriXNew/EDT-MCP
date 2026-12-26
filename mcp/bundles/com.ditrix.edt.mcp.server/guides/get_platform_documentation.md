@@ -38,7 +38,8 @@ model-only one.
 
 - **typeName** (required): the type or symbol name. Both the English name and its Russian equivalent are accepted (e.g. the English 'ValueTable' or its Russian name).
 - **category**: `type` (platform types, the default) or `builtin` (global built-in functions).
-  For `builtin`, member filters and `limit` are ignored; the default platform version is used.
+  A global function name is answered under `type` too. With `builtin`, member filters and `limit` are ignored
+  and the default platform version is used.
 - **memberName**: case-insensitive substring in either the English or Russian name. A miss returns an error with the requested type and member name, plus nearby names from the selected member kind when available. Omit this filter to list all members, including unnamed constructors.
 - **memberType**: one of `method`, `property`, `constructor`, `event`, `all`. Default `all`. An out-of-set value is rejected with an error rather than silently matching nothing.
 - **projectName**: an EDT project name used to pin which platform version's documentation to read. Optional; omit to use the default.
@@ -54,7 +55,7 @@ model-only one.
 - Russian output: `typeName='Structure', language='ru'`.
 - What every catalog object can do: `typeName='CatalogObject'` (or `typeName='СправочникОбъект'`).
 - One member of a type set: `typeName='DocumentObject', memberName='Write'`.
-- A built-in function: `category='builtin', typeName='Message'`.
+- A built-in function: `typeName='Message'`.
 
 ## Notes
 

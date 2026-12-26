@@ -4,6 +4,7 @@ import os
 import re
 
 from harness import (
+    PROJECT,
     E2ESkip,
     assert_error,
     assert_error_quality,
@@ -11,6 +12,7 @@ from harness import (
     assert_ok,
     call,
     e2e_test,
+    failed_job,
 )
 
 
@@ -56,6 +58,32 @@ def test_get_job_status_rejects_unsafe_wait():
         names=["waitSeconds", "46", "0 to 45"],
         suggests=["Pass 0", "omit it"],
     )
+    assert_no_diff()
+
+
+@e2e_test(tool="get_job_status", kind="read")
+def test_get_job_status_reports_a_failed_job_as_an_error():
+    """The poll of a job that FAILED is an error in both channels, not a success that says failed in its text."""
+    revision = "no-such-revision-job-status-zzz"
+    started = call("compare_configurations", {
+        "projectName": PROJECT, "otherRevision": revision, "ancestorRevision": "HEAD", "waitSeconds": 0})
+    assert_ok(started, "the start only accepts the job")
+    job_id = re.search(r"^\| jobId \| ([^|]+) \|\s*$", started.text, re.MULTILINE).group(1).strip()
+    for _ in range(4):
+        polled = call("get_job_status", {"jobId": job_id, "waitSeconds": 30})
+        if polled.is_error or "| status | running |" not in polled.text:
+            break
+
+    error = assert_error(polled, "poll of a failed job")
+    # The wording is compare_configurations' own (its tests pin it); a linked worktree fails before the revision.
+    assert error and not error.lstrip().startswith(("#", "{")), "the error is the owner's message: %r" % error
+    payload = polled.structured
+    assert payload["success"] is False and payload["jobId"] == job_id, payload
+    assert polled.text.startswith(error), "the text channel carries the same error: %r" % polled.text
+    job = failed_job(polled)
+    assert job and job["owningTool"] == "compare_configurations" and job["elapsed"], payload
+    assert job["progress"] and all(entry["at"] and entry["message"] for entry in job["progress"]), job
+    assert "mutationCommitted" not in payload and "mutationOutcomeUnknown" not in payload, payload
     assert_no_diff()
 
 

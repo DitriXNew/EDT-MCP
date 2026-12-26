@@ -25,7 +25,8 @@ Result.structured (NOT Result.text — for a JSON tool r.text is just a "Done"/e
 placeholder). The frozen success envelope is:
     {"success": true,
      "structures": [
-        {"qualifier"?,          # omitted for a local (unqualified) call
+        {"qualifier"?,          # omitted when the receiver is an expression
+         "calledMethod",        # the method that is called: qualifier.calledMethod(arg)
          "method",              # enclosing method name
          "line",                # the call-site line
          "arg"?,                # the argument variable name (optional)
@@ -38,12 +39,12 @@ placeholder). The frozen success envelope is:
 On error the envelope is {"success": false, "error": "<message>"} and the protocol
 layer marks the result isError; assert_error returns that error string.
 
-Why the happy path does NOT assert fixed keys
+Why most happy paths do NOT assert fixed keys
 ---------------------------------------------
 The committed TestConfiguration fixture has NO module that both builds a Структура with
 `<var>.Вставить("...")` AND forwards it to an outgoing call, so there is no ground-truth
-key list to assert (inventing fixture data is out of scope for this slice). Instead the
-happy path pins the tool's STRUCTURAL INVARIANTS against KNOWN fixture modules, which
+key list to assert; one test seeds such a module for its own duration. The other
+happy paths pin the tool's STRUCTURAL INVARIANTS against KNOWN fixture modules, which
 break if the tool is broken regardless of how many structures exist:
   - the JSON envelope is present and well-formed (success=true),
   - "structures" is a list, "structureCount" is an int == len(structures),
@@ -80,6 +81,10 @@ from harness import (
     assert_error_quality,
     assert_no_diff,
     e2e_test,
+    read_disk,
+    module_address,
+    module_file,
+    rewrite_module,
     PROJECT,
 )
 
@@ -125,6 +130,8 @@ def _validate_record(rec, ctx):
     """Assert one structure record obeys the frozen per-record shape."""
     assert isinstance(rec, dict), "%s: record must be a dict, got %r" % (ctx, type(rec))
     # Mandatory fields.
+    assert isinstance(rec.get("calledMethod"), str) and rec.get("calledMethod"), \
+        "%s: 'calledMethod' must be a non-empty string, got %r" % (ctx, rec.get("calledMethod"))
     assert isinstance(rec.get("method"), str) and rec.get("method"), \
         "%s: 'method' must be a non-empty string, got %r" % (ctx, rec.get("method"))
     assert isinstance(rec.get("line"), int) and not isinstance(rec.get("line"), bool), \
@@ -146,6 +153,39 @@ def _validate_record(rec, ctx):
     if "partial" in rec:
         assert rec["partial"] is True, \
             "%s: 'partial' is emitted only as true, got %r" % (ctx, rec["partial"])
+
+
+CALC_FILE = module_file("CommonModules/Calc/Module.bsl", CALC, "Module")
+OUTGOING_SOURCE = ("Процедура Отправить() Экспорт\n"
+                   "\tДанные = Новый Структура;\n"
+                   "\tДанные.Вставить(\"Сумма\", 1);\n"
+                   "\tОбмен.Передать(Данные);\n"
+                   "\tОбмен.Записать(Данные);\n"
+                   "\tНомер = 1;\n"
+                   "\tОбмен.Учесть(Номер);\n"
+                   "КонецПроцедуры\n")
+
+
+@e2e_test(tool="get_outgoing_structures", kind="write-metadata")
+def test_each_record_names_the_called_method_and_the_enclosing_one():
+    """Two methods of one module called from one procedure are told apart, and the enclosing procedure is never
+    presented as the receiver. A variable that holds no structure keeps its record, with empty keys."""
+    original = read_disk("src/" + CALC_FILE).removeprefix("\ufeff")
+    assert_ok(rewrite_module(module_address(CALC_FILE), OUTGOING_SOURCE), "seed the module that makes the calls")
+    try:
+        r = call("get_outgoing_structures", {"projectName": PROJECT, "fqn": CALC})
+        s = _validate_envelope(r, "module with three outgoing calls")
+        assert s["structures"] == [
+            {"qualifier": "Обмен", "calledMethod": "Передать", "method": "Отправить", "line": 4,
+             "arg": "Данные", "keys": ["Сумма"]},
+            {"qualifier": "Обмен", "calledMethod": "Записать", "method": "Отправить", "line": 5,
+             "arg": "Данные", "keys": ["Сумма"]},
+            {"qualifier": "Обмен", "calledMethod": "Учесть", "method": "Отправить", "line": 7,
+             "arg": "Номер", "keys": []},
+        ], s["structures"]
+    finally:
+        assert_ok(rewrite_module(module_address(CALC_FILE), original), "restore Calc")
+    assert_no_diff("restored the original Calc module after reading its outgoing calls")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

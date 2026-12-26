@@ -10,11 +10,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import org.eclipse.emf.ecore.EClass;
-import org.eclipse.emf.ecore.EReference;
-
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
+import com.ditrix.edt.mcp.server.utils.MetadataAddressKinds;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
@@ -294,21 +291,8 @@ final class ProblemAddressShape
         {
             return false;
         }
-        EClass ownerType = (EClass)MdClassPackage.eINSTANCE.getEClassifier(
-            MetadataTypeUtils.toEnglishSingular(parts[0]));
-        for (int i = 2; i < parts.length; i += 2)
-        {
-            // Tokens alone do not establish a path: Field and Table also name form items.
-            // Check the actual owner EClass at EVERY step, then follow the reference's element
-            // type. This accepts EDS.Table.Field while rejecting Catalog.TabularSection.Field.
-            EReference child = MetadataNodeResolver.childFeature(ownerType, parts[i]);
-            if (child == null || !child.isMany())
-            {
-                return false;
-            }
-            ownerType = child.getEReferenceType();
-        }
-        return true;
+        // Tokens alone do not establish a path: Field and Table also name form items.
+        return MetadataAddressKinds.firstForeignKind(parts) == null;
     }
 
     /**

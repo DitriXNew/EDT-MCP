@@ -42,9 +42,10 @@ class OffUiThreadOverlapTest(unittest.TestCase):
 
         def call(tool, arguments):
             if tool == "get_job_status":
-                return self.harness._text_result(
-                    "# Background job: failed\n\n| Field | Value |\n| --- | --- |\n| jobId | %s |\n| status | failed |\n"
-                    "\n## Error\n\nthe part was not written" % JOB)
+                error = "the part was not written"
+                return self.harness.Result({"result": {
+                    "content": [{"type": "text", "text": error}], "isError": True, "structuredContent": {
+                        "success": False, "error": error, "jobId": JOB, "job": {"status": "failed"}}}})
             if tool != "write_module_source":
                 return self.harness._text_result("created")
             writes.append(arguments)

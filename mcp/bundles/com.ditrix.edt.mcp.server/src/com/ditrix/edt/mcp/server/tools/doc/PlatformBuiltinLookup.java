@@ -65,7 +65,41 @@ final class PlatformBuiltinLookup
                     + "name and memberName instead."); //$NON-NLS-1$
         }
 
-        // Build documentation for the found method
+        return render(foundMethod, version, useRussian, detailed);
+    }
+
+    /**
+     * The answer for a type lookup whose name is that of a global function: its documentation, or a banner when
+     * members of it are asked for.
+     *
+     * @param name the looked-up name, English or Russian
+     * @param version the platform version of the type lookup
+     * @param members whether the caller filtered by member name or kind
+     * @return the answer, or {@code null} when no global function has the name
+     */
+    static String documentationInsteadOfType(String name, Version version, boolean members, boolean useRussian,
+        boolean detailed)
+    {
+        IEObjectProvider provider = IEObjectProvider.Registry.INSTANCE.get(McorePackage.Literals.METHOD, version);
+        return provider == null ? null : documentationInsteadOfType(provider,
+            PlatformProjectContext.findAnyProjectResourceSet(), name, version, members, useRussian, detailed);
+    }
+
+    static String documentationInsteadOfType(IEObjectProvider provider, ResourceSet resourceSet, String name, // NOSONAR the lookup inputs of the overload above plus its two platform reads
+        Version version, boolean members, boolean useRussian, boolean detailed)
+    {
+        Method function = findBuiltinMethod(provider, name, resourceSet, new PlatformNameIndex(name));
+        if (function == null)
+        {
+            return null;
+        }
+        return members ? "Error: '" + PlatformNameIndex.oneLine(name) + "' is a global built-in function, not a type, " //$NON-NLS-1$ //$NON-NLS-2$
+            + "so it has no members. Repeat with category='builtin' and without memberName and memberType." //$NON-NLS-1$
+            : render(function, version, useRussian, detailed);
+    }
+
+    private static String render(Method function, Version version, boolean useRussian, boolean detailed)
+    {
         PlatformHelpService help;
         if (detailed)
         {
@@ -75,7 +109,7 @@ final class PlatformBuiltinLookup
         {
             help = PlatformHelpService.disabled();
         }
-        return PlatformBuiltinMarkdown.buildBuiltinMethodDocumentation(foundMethod, useRussian, help);
+        return PlatformBuiltinMarkdown.buildBuiltinMethodDocumentation(function, useRussian, help);
     }
 
     /**

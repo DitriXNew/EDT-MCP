@@ -24,8 +24,9 @@ For each outgoing qualified call `<var>.Метод(Аргумент)` the tool i
   "success": true,
   "structures": [
     {
-      "qualifier": "Модуль",      // omitted for a local (unqualified) call
-      "method": "СформироватьЗаказ",
+      "qualifier": "Модуль",      // omitted when the receiver is an expression
+      "calledMethod": "Передать",  // the call is Модуль.Передать(Параметры)
+      "method": "СформироватьЗаказ", // the method of the scanned module that makes the call
       "line": 42,                  // the call-site line
       "arg": "Параметры",         // the argument variable name (optional)
       "keys": ["Дата", "Сумма"],
@@ -37,7 +38,7 @@ For each outgoing qualified call `<var>.Метод(Аргумент)` the tool i
   "truncated": false
 }
 ```
-On error the envelope is `{"success": false, "error": "<message>"}` and the protocol layer marks the result `isError`.
+`keys` is empty when no key was found: any call whose first argument is a plain variable gets a record, so the argument may be no structure at all.
 
 ## Honest limits (read before trusting the output)
 This tool trades completeness for cheapness and safety. It deliberately does NOT do data-flow analysis. Concretely:
