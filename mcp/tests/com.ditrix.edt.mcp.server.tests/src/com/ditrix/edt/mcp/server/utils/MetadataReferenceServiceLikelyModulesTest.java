@@ -8,7 +8,9 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.resources.IProject;
@@ -48,6 +51,8 @@ public class MetadataReferenceServiceLikelyModulesTest
     private final AtomicLong now = new AtomicLong();
     private final List<String> walks = new ArrayList<>();
     private final CommonModule target = commonModule();
+    private Runnable fullWalk = () -> { };
+    private Runnable afterReferences = () -> { };
     private final IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
 
     /** A full walk over 1000 unrelated modules at 10 ms each before the two that refer to the target. */
@@ -66,6 +71,7 @@ public class MetadataReferenceServiceLikelyModulesTest
             IProgressMonitor monitor)
         {
             walks.add("all"); //$NON-NLS-1$
+            fullWalk.run();
             for (int i = 0; i < 1000; i++)
             {
                 if (monitor.isCanceled())
@@ -76,6 +82,7 @@ public class MetadataReferenceServiceLikelyModulesTest
             }
             refer(USER_1, acceptor);
             refer(USER_2, acceptor);
+            afterReferences.run();
         }
 
         private void refer(URI source, IAcceptor<IReferenceDescription> acceptor)
@@ -117,10 +124,8 @@ public class MetadataReferenceServiceLikelyModulesTest
 
     private ReferenceCollector search(ReferenceSearchBound bound) throws Exception
     {
-        IProject project = mock(IProject.class);
-        when(project.getName()).thenReturn("Shop"); //$NON-NLS-1$
         ReferenceCollector collector =
-            new ReferenceCollector(project, mock(IBmModel.class), (IBmObject)target, bound.limit(), bound)
+            new ReferenceCollector(project("Shop"), mock(IBmModel.class), (IBmObject)target, bound.limit(), bound)
             {
                 @Override
                 int resolveLine(URI sourceUri)
@@ -188,6 +193,74 @@ public class MetadataReferenceServiceLikelyModulesTest
         assertTrue(report, report.contains("**References shown:** 0\n")); //$NON-NLS-1$
         assertTrue(report, report.contains("**Search stopped early:** it was cancelled, so more references may exist")); //$NON-NLS-1$
         assertFalse(report, report.contains("time budget")); //$NON-NLS-1$
+    }
+
+    /** The interrupt of a cancellation can end the walk by an exception before the bound is polled again. */
+    @Test
+    public void aCancellationThatInterruptsTheWalkKeepsTheRowsFound() throws Exception
+    {
+        indexUses(USER_1);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        fullWalk = () -> {
+            cancelled.set(true);
+            throw new IllegalStateException("interrupted"); //$NON-NLS-1$
+        };
+
+        ReferenceCollector collector = search(ReferenceSearchBound.of(20, 60_000L, now::get, cancelled::get));
+
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("**References shown:** 1\n\n" + MetadataReferenceService.cancelStopNote(false))); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.User1 Module [Line 7]\n")); //$NON-NLS-1$
+        assertFalse(report, report.contains("**Scan incomplete:**")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCancellationBeforeTheLinesAreReadNamesTheModulesAndNoBudget() throws Exception
+    {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        afterReferences = () -> cancelled.set(true);
+
+        String report = MetadataReferenceService.formatOutput(FQN,
+            search(ReferenceSearchBound.of(20, 60_000L, now::get, cancelled::get)));
+
+        assertTrue(report, report.contains("**References shown:** 2\n\n" + MetadataReferenceService.cancelStopNote(true))); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.User1 Module [line not resolved]\n")); //$NON-NLS-1$
+        assertFalse(report, report.contains("time budget")); //$NON-NLS-1$
+    }
+
+    /** The lookups for every pair of projects poll the bound: one that ran out starts no other lookup. */
+    @Test
+    public void aBudgetThatEndsInALookupStartsNoOther() throws Exception
+    {
+        IResourceDescriptionRepository repository = mock(IResourceDescriptionRepository.class);
+        ReferenceSearchBound bound = ReferenceSearchBound.of(20, 1_000L, now::get);
+        List<String> lookups = new ArrayList<>();
+        when(repository.getResourceDescriptionsByImportedName(any(),
+            any())).thenAnswer(call -> {
+                lookups.add(((IProject)call.getArgument(1)).getName());
+                now.addAndGet(1_000_000_000L);
+                return List.of();
+            });
+
+        assertThrows(OperationCanceledException.class, () -> LikelyReferrers.of(repository, "Calc", //$NON-NLS-1$
+            List.of(project("Shop"), project("Shop.ext")), bound.monitor(() -> 0))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(List.of("Shop"), lookups); //$NON-NLS-1$
+        assertEquals(ReferenceSearchBound.StopReason.TIME_BUDGET, bound.stopReason());
+
+        now.set(0);
+        when(provider.get(IResourceDescriptionRepository.class)).thenReturn(repository);
+        ReferenceSearchBound whole = ReferenceSearchBound.of(20, 1_000L, now::get);
+        String report = MetadataReferenceService.formatOutput(FQN, search(whole));
+        assertEquals("the full walk does not start either", List.of(), walks); //$NON-NLS-1$
+        assertTrue(report, report.contains(MetadataReferenceService.timeBudgetStopNote(1_000L, 0)));
+    }
+
+    private static IProject project(String name)
+    {
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn(name);
+        return project;
     }
 
     @Test

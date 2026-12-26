@@ -492,8 +492,12 @@ public final class BackgroundJobs implements AutoCloseable
          * Hands in the result of a committed cancellation that settled WITHOUT one - an owner's handler
          * that gave up waiting and answered {@link CommittedCancellation#stopInitiated} with a
          * {@code null} result - so the job, once cancelled, still carries the work's own account of what
-         * the stop left behind. Does nothing in every other case: before any cancellation, when the
-         * cancellation already carries a result, or for a reporter that is not registry-backed.
+         * the stop left behind.
+         * <p>
+         * Work that has not committed may hand in its report too, before it returns and cancelled or not: a
+         * cancellation then ends with that report instead of the owner's
+         * {@link BackgroundJobs#uncommittedCancellationAnswer}. Without such an answer, when a committed
+         * cancellation already carries a result, or for a reporter that is not registry-backed, this does nothing.
          *
          * @param result the work's report of the stopped run
          */
@@ -1564,6 +1568,8 @@ public final class BackgroundJobs implements AutoCloseable
         private Object cancellationResult;
         /** The owner's answer for a cancellation that wins before the commit, or {@code null} for the generic one. */
         private Object uncommittedCancellationAnswer;
+        /** What the work reported before it committed; it wins over {@link #uncommittedCancellationAnswer}. */
+        private Object uncommittedReport;
         private String cancellationDetail;
         /** Terminal worker outcome held until an owner cancellation attempt is published. */
         private PendingTerminalOutcome pendingTerminalOutcome;
@@ -1668,14 +1674,26 @@ public final class BackgroundJobs implements AutoCloseable
                 cancellationResult = answer;
                 if (status == Status.CANCELLED && result == null)
                 {
-                    result = answer;
+                    result = settledCancellationResult();
                 }
             }
         }
 
-        /** See {@link ProgressReporter#cancellationResult}: fills a committed cancellation's missing result. */
+        /** The result a won cancellation publishes; see {@link ProgressReporter#cancellationResult}. */
+        private Object settledCancellationResult()
+        {
+            return cancellationOutcome == CancellationOutcome.CANCELLED && uncommittedCancellationAnswer != null
+                && uncommittedReport != null ? uncommittedReport : cancellationResult;
+        }
+
+        /** See {@link ProgressReporter#cancellationResult}. */
         synchronized void lateCancellationResult(Object late)
         {
+            if (!committed)
+            {
+                uncommittedReport = late;
+                return;
+            }
             boolean committedStop = cancellationOutcome == CancellationOutcome.TERMINATED
                 || cancellationOutcome == CancellationOutcome.TERMINATION_REQUESTED;
             if (late == null || !cancellationRequested || !committedStop || cancellationResult != null)
@@ -1734,7 +1752,7 @@ public final class BackgroundJobs implements AutoCloseable
                     ownerSlotReturned = true;
                     if (status == Status.RUNNING && cancellationRequested)
                     {
-                        markCancelled(cancellationResult);
+                        markCancelled(settledCancellationResult());
                     }
                 }
                 releaseSlotHold();

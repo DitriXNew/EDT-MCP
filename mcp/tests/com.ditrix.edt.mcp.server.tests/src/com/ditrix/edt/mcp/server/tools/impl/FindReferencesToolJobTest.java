@@ -20,6 +20,8 @@ import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
@@ -32,6 +34,8 @@ public class FindReferencesToolJobTest
     private final CountDownLatch started = new CountDownLatch(1);
     private final CountDownLatch finish = new CountDownLatch(1);
     private final AtomicReference<ReferenceSearchBound> bound = new AtomicReference<>();
+    /** What the search answers; set before it starts. */
+    private volatile String answer = "complete answer"; //$NON-NLS-1$
 
     @After
     public void closeJobs()
@@ -54,7 +58,7 @@ public class FindReferencesToolJobTest
                 {
                     Thread.currentThread().interrupt();
                 }
-                return "complete answer"; //$NON-NLS-1$
+                return answer;
             }, () -> registry, System::nanoTime);
     }
 
@@ -78,14 +82,14 @@ public class FindReferencesToolJobTest
     @Test
     public void aWaitThatEndsFirstAnswersTheJobAndTheJobDeliversTheCompleteAnswer() throws Exception
     {
-        String answer = tool(jobs).execute(params("0")); //$NON-NLS-1$
+        String running = tool(jobs).execute(params("0")); //$NON-NLS-1$
 
-        String id = startedJob(answer);
+        String id = startedJob(running);
         assertEquals("# References to CommonModule.X\n\n**References found so far:** 0\n\n" //$NON-NLS-1$
             + "**Search still running:** it continues in background job `" + id //$NON-NLS-1$
             + "`, so more references may exist and the total is unknown. Poll `get_job_status` with `jobId=\"" + id //$NON-NLS-1$
             + "\"` for the complete answer; do not call find_references again for it. `cancel_job` stops the search." //$NON-NLS-1$
-            + "\n\nNo references found yet.\n", answer); //$NON-NLS-1$
+            + "\n\nNo references found yet.\n", running); //$NON-NLS-1$
 
         finish.countDown();
         BackgroundJobs.JobSnapshot done = jobs.await(id, 30_000);
@@ -104,6 +108,38 @@ public class FindReferencesToolJobTest
 
         assertTrue(bound.get().shouldStop(0));
         assertEquals(ReferenceSearchBound.StopReason.CANCELLED, bound.get().stopReason());
+    }
+
+    @Test
+    public void aCancelledJobAnswersTheReferencesItHadFound() throws Exception
+    {
+        String report = "# References to CommonModule.X\n\n**References shown:** 1\n\n- CommonModule.User Module [Line 7]\n"; //$NON-NLS-1$
+        answer = report;
+        String id = startedJob(tool(jobs).execute(params("0"))); //$NON-NLS-1$
+        assertTrue(started.await(30, TimeUnit.SECONDS));
+
+        jobs.cancel(id);
+
+        BackgroundJobs.JobSnapshot ended = jobs.await(id, 30_000);
+        assertEquals(Status.CANCELLED, ended.getStatus());
+        assertEquals(report, ended.getResult());
+        String status = BackgroundJobRenderer.render(ended);
+        assertTrue(status, status.contains("## Cancellation\n\n" + report)); //$NON-NLS-1$
+        assertFalse(status, status.contains(McpConstants.NOTHING_RAN));
+    }
+
+    /** An error is no report: the cancelled job keeps the answer that nothing ran. */
+    @Test
+    public void aCancelledJobWhoseSearchFailedSaysThatNothingRan() throws Exception
+    {
+        answer = ToolResult.error("Project not found: P").toJson(); //$NON-NLS-1$
+        String id = startedJob(tool(jobs).execute(params("0"))); //$NON-NLS-1$
+        assertTrue(started.await(30, TimeUnit.SECONDS));
+
+        jobs.cancel(id);
+
+        String result = String.valueOf(jobs.await(id, 30_000).getResult());
+        assertTrue(result, result.contains("it was cancelled before the first change")); //$NON-NLS-1$
     }
 
     @Test

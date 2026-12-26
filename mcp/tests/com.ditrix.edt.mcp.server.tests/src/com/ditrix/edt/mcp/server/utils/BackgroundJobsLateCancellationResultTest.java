@@ -67,6 +67,46 @@ public class BackgroundJobsLateCancellationResultTest
         assertNull("an ordinary cancel keeps its null result", snapshot.getResult()); //$NON-NLS-1$
     }
 
+    /** An owner that answers uncommitted cancellations lets the work's report replace that answer, early or late. */
+    @Test(timeout = 30_000)
+    public void testAReportOfUncommittedWorkReplacesTheOwnersAnswer() throws Exception
+    {
+        assertEquals("report", cancelAnswered(true, "report")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("report", cancelAnswered(false, "report")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("nothing ran", cancelAnswered(false, null)); //$NON-NLS-1$
+    }
+
+    private Object cancelAnswered(boolean reportFirst, String report) throws Exception
+    {
+        CountDownLatch inWork = new CountDownLatch(1);
+        JobSnapshot started = jobs.start("uncommitted_report_test", 20_000, "queued", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            if (reportFirst)
+            {
+                progress.cancellationResult(report);
+            }
+            inWork.countDown();
+            try
+            {
+                new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                // the cancellation
+            }
+            if (!reportFirst)
+            {
+                progress.cancellationResult(report);
+            }
+            return report;
+        });
+        assertTrue(inWork.await(10, TimeUnit.SECONDS));
+        jobs.uncommittedCancellationAnswer(started.getId(), "nothing ran"); //$NON-NLS-1$
+        assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(started.getId()).getOutcome());
+        JobSnapshot ended = jobs.await(started.getId(), 10_000);
+        assertEquals(Status.CANCELLED, ended.getStatus());
+        return ended.getResult();
+    }
+
     /**
      * Starts a job that commits (or not), cancels it with {@code handlerOutcome}, then lets the work hand
      * in {@code late} through the reporter, and returns the terminal snapshot.

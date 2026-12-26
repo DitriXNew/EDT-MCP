@@ -154,6 +154,12 @@ public final class ReferenceSearchBound
         return false;
     }
 
+    /** @return whether the search was cancelled, noticed by a poll or not */
+    public boolean isCancelled()
+    {
+        return bounded && cancelled.getAsBoolean();
+    }
+
     /** @return whether the search may work on: not cancelled and in time; unlike {@link #shouldStop} it stops nothing */
     public boolean timeLeft()
     {

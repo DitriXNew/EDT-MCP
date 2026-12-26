@@ -844,13 +844,21 @@ def test_an_extension_without_its_base_leaves_no_search_incomplete():
                   "delete the base and leave the extension")
         states = wait_for_named_projects_ready({orphan, PROJECT, TESTS_PROJECT}, ctx="the orphan extension")
         assert states.get(orphan) == "ready" and base not in states, states
-        for project, fqn in ((orphan, "CommonModule.e_Own1468"), (PROJECT, "CommonModule.Calc"),
-                             (TESTS_PROJECT, "CommonModule.tests_MathHelper"),
-                             (TESTS_PROJECT, "ОбщийМодуль.Calc")):
+        caller = "- CommonModule.tests_SampleTests Module%s [Line %d]"
+        for project, fqn, callers in (
+                (orphan, "CommonModule.e_Own1468", []),
+                (PROJECT, "CommonModule.Calc", [caller % (" (project " + TESTS_PROJECT + ")", 68)]),
+                (TESTS_PROJECT, "CommonModule.tests_MathHelper", [caller % ("", 62)]),
+                (TESTS_PROJECT, "ОбщийМодуль.Calc", [caller % ("", 68)])):
+            where = "%s in %s" % (fqn, project)
+            name = fqn.split(".")[1]
+            rows = ["- Configuration - Common modules - commonModules",
+                    "- CommonModule.%s - Context def.%s.Source - source" % (name, name)] + callers
             r = call("find_references", {"projectName": project, "objectFqn": fqn})
-            assert_ok(r, "%s in %s" % (fqn, project))
-            assert_not_contains(r.text, "**Scan incomplete:**", "%s in %s" % (fqn, project))
-            assert_contains(r.text, "**Total references found:** ", "%s in %s" % (fqn, project))
+            assert_ok(r, where)
+            assert_not_contains(r.text, "**Scan incomplete:**", where)
+            assert_contains(r.text, "**Total references found:** %d\n" % len(rows), where)
+            assert sorted(_rows(r.text)) == sorted(rows), "%s: %s" % (where, r.text)
     finally:
         remove(orphan)
         remove(base)

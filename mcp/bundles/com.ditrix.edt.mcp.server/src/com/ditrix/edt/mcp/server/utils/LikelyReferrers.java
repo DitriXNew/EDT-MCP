@@ -9,6 +9,8 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.xtext.naming.QualifiedName;
 import org.eclipse.xtext.resource.IResourceDescription;
@@ -30,9 +32,12 @@ final class LikelyReferrers
      * @param repository EDT's store of the BSL index, or {@code null} when it has none
      * @param moduleName the name of the common module
      * @param projects the projects of the search scope: each one's own copy of the module is looked up in all of them
+     * @param monitor polled before and after every lookup and for every module it returns
      * @return the modules to search first, in index order
+     * @throws OperationCanceledException once the monitor is cancelled
      */
-    static Set<URI> of(IResourceDescriptionRepository repository, String moduleName, Collection<IProject> projects)
+    static Set<URI> of(IResourceDescriptionRepository repository, String moduleName, Collection<IProject> projects,
+        IProgressMonitor monitor)
     {
         Set<URI> referrers = new LinkedHashSet<>();
         if (repository == null)
@@ -44,13 +49,24 @@ final class LikelyReferrers
             QualifiedName usedName = usedName(owner.getName(), moduleName);
             for (IProject project : projects)
             {
+                checkCanceled(monitor);
                 for (IResourceDescription module : repository.getResourceDescriptionsByImportedName(usedName, project))
                 {
+                    checkCanceled(monitor);
                     referrers.add(module.getURI());
                 }
             }
         }
+        checkCanceled(monitor);
         return referrers;
+    }
+
+    private static void checkCanceled(IProgressMonitor monitor)
+    {
+        if (monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
     }
 
     /** The name under which EDT records the use of a common module: the lower-case URI of its text, no extension. */

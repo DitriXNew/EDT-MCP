@@ -250,7 +250,12 @@ public class FindReferencesTool implements IMcpTool
         searchScopeSettler.settle(projectName, settle.remainingMs());
         try
         {
-            return referenceSearch.find(projectName, objectFqn, bound, scope, indexPending, progress);
+            String report = referenceSearch.find(projectName, objectFqn, bound, scope, indexPending, progress);
+            if (!ToolResult.isErrorPayload(report))
+            {
+                steps.cancellationResult(report);
+            }
+            return report;
         }
         catch (RuntimeException e)
         {
