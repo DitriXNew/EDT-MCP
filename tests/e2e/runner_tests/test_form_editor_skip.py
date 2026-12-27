@@ -1,6 +1,11 @@
 """A form render refused for want of the editor skips only the tests that opted in (#1668)."""
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import sys
 import unittest
 from pathlib import Path
@@ -84,10 +89,40 @@ class FormEditorSkipTest(unittest.TestCase):
             encoding="utf-8")
         step = workflow[workflow.index('- name: "EDT setup 1/8'):workflow.index('- name: "EDT setup 2/8')]
         self.assertIn("EDT_LINE: ${{ inputs.edt }}", step)
-        gate = re.search(r'if \[ "\$EDT_LINE" = "2026\.2" \]; then\n(.*?)\n {10}fi\n', step, re.S)
-        self.assertIsNotNone(gate, "the library probe must run for 2026.2 only")
-        self.assertIn("EDT_MCP_FORM_EDITOR_LIBS_MISSING", gate.group(1))
         self.assertEqual(1, workflow.count("EDT_MCP_FORM_EDITOR_LIBS_MISSING"), "the flag is set nowhere else")
+        gate = re.search(r'^( {10})if \[ "\$EDT_LINE" = .*?^\1fi$', step, re.S | re.M)
+        self.assertIsNotNone(gate, "the library probe is gated on the EDT line")
+        probe = textwrap.dedent(gate.group(0))
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash is needed to run the library probe")
+        library = "\tlibwebkit2gtk-4.0.so.37 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.0.so.37\n"
+        # Far more than a pipe buffer after the library: a probe that stops reading early breaks the writer.
+        others = "".join("\tlibfiller%05d.so.1 (libc6,x86-64) => /usr/lib/libfiller%05d.so.1\n" % (n, n)
+                         for n in range(20000))
+        flag = "EDT_MCP_FORM_EDITOR_LIBS_MISSING=libwebkit2gtk-4.0.so.37\n"
+        cases = [("2026.2", others, 0, flag), ("2026.2", library + others, 0, ""),
+                 ("2027.1", others, 0, ""), ("2027.1", library + others, 0, ""), ("", others, 0, ""),
+                 ("2026.2", None, 1, "")]
+        for line, cache, status, expected in cases:
+            with self.subTest(edt=line, cache=None if cache is None else cache.startswith(library)), \
+                    tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                fake = folder / "ldconfig"
+                if cache is None:
+                    # ldconfig itself fails: the step must fail rather than guess either way.
+                    fake.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+                else:
+                    (folder / "cache.txt").write_text(cache, encoding="utf-8", newline="\n")
+                    fake.write_text('#!/bin/sh\ncat "$(dirname "$0")/cache.txt"\n', encoding="utf-8", newline="\n")
+                fake.chmod(0o755)
+                env_file = folder / "github_env"
+                env_file.write_text("", encoding="utf-8")
+                env = dict(os.environ, EDT_LINE=line, GITHUB_ENV=str(env_file),
+                           PATH=str(folder) + os.pathsep + os.environ.get("PATH", ""))
+                run = subprocess.run([bash, "-eo", "pipefail", "-c", probe], env=env, capture_output=True, text=True)
+                self.assertEqual(status, min(run.returncode, 1), run.stderr)
+                self.assertEqual(expected, env_file.read_text(encoding="utf-8"))
 
     def test_without_the_ci_flag_nothing_is_skipped(self):
         with mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", ""):
