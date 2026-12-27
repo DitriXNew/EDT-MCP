@@ -145,49 +145,7 @@ public final class GitModelGuard
         Set<String> unknown = new TreeSet<>();
         for (IProject project : projects)
         {
-            try
-            {
-                if (!project.isOpen())
-                {
-                    continue;
-                }
-                Boolean applicable = ProjectStateChecker.hasBmModelProjectNature(project);
-                if (Boolean.FALSE.equals(applicable))
-                {
-                    continue;
-                }
-                guarded.add(project.getName());
-                if (applicable == null)
-                {
-                    unknown.add(project.getName());
-                    continue;
-                }
-                var resolution = BmModelResolver.resolve(project);
-                if (!resolution.isAvailable())
-                {
-                    if (resolution.isRegistrationUnknown()
-                        || context.apply(project) != NotReadyReason.CONTEXT_NOT_STARTED)
-                    {
-                        unknown.add(project.getName());
-                    }
-                    continue;
-                }
-                var model = resolution.getModel();
-                var result = BmTransactions.read(model, CHECK, (tx, monitor) ->
-                    UnsavedModelContexts.inspect(List.of(project), ignored -> model));
-                if (result == null || !result.isVerified())
-                {
-                    unknown.add(project.getName());
-                }
-                else
-                {
-                    dirty.addAll(result.dirtyProjects());
-                }
-            }
-            catch (RuntimeException e) // A closing model is unverified. Never echo platform exception text.
-            {
-                unknown.add(project.getName());
-            }
+            inspectModel(project, context, guarded, dirty, unknown);
         }
         List<String> edits = new ArrayList<>();
         List<String> unverified = new ArrayList<>();
@@ -219,6 +177,55 @@ public final class GitModelGuard
         boolean edited = !edits.isEmpty();
         edits.addAll(unverified);
         return edits.isEmpty() ? null : new Refusal(String.join(". ", edits), edited); //$NON-NLS-1$
+    }
+
+    /** Adds a project that may have a model to {@code guarded}, and to {@code dirty} or {@code unknown} by its state. */
+    private static void inspectModel(IProject project, Function<IProject, NotReadyReason> context, Set<String> guarded,
+        Set<String> dirty, Set<String> unknown)
+    {
+        try
+        {
+            if (!project.isOpen())
+            {
+                return;
+            }
+            Boolean applicable = ProjectStateChecker.hasBmModelProjectNature(project);
+            if (Boolean.FALSE.equals(applicable))
+            {
+                return;
+            }
+            guarded.add(project.getName());
+            if (applicable == null)
+            {
+                unknown.add(project.getName());
+                return;
+            }
+            var resolution = BmModelResolver.resolve(project);
+            if (!resolution.isAvailable())
+            {
+                if (resolution.isRegistrationUnknown()
+                    || context.apply(project) != NotReadyReason.CONTEXT_NOT_STARTED)
+                {
+                    unknown.add(project.getName());
+                }
+                return;
+            }
+            var model = resolution.getModel();
+            var result = BmTransactions.read(model, CHECK, (tx, monitor) ->
+                UnsavedModelContexts.inspect(List.of(project), ignored -> model));
+            if (result == null || !result.isVerified())
+            {
+                unknown.add(project.getName());
+            }
+            else
+            {
+                dirty.addAll(result.dirtyProjects());
+            }
+        }
+        catch (RuntimeException e) // A closing model is unverified. Never echo platform exception text.
+        {
+            unknown.add(project.getName());
+        }
     }
 
     /** Names the modules of {@code projects} by their address, never by a file system path; {@code null} for none. */
