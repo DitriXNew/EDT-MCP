@@ -20,6 +20,7 @@ import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.texteditor.ITextEditor;
+import org.eclipse.xtext.ui.editor.XtextEditor;
 
 /**
  * The BSL module editors the workbench marks as changed, with the text each one holds now. Xtext's dirty-state manager
@@ -102,12 +103,22 @@ public final class WorkbenchModuleEditors
         return parts;
     }
 
+    /** The module editor itself, or the one an editor embeds (as the other tools find it); {@code null} for none. */
+    private static ITextEditor textEditor(IEditorPart part)
+    {
+        if (part instanceof ITextEditor text)
+        {
+            return text;
+        }
+        XtextEditor xtext = part.getAdapter(XtextEditor.class);
+        return xtext != null ? xtext : part.getAdapter(ITextEditor.class);
+    }
+
     private static void collect(Set<String> projects, List<IEditorPart> parts, Map<URI, String> editors)
     {
         for (IEditorPart part : parts)
         {
-            // The BSL editor is a text editor itself (open_editor relies on that); an editor embedding one adapts to it.
-            ITextEditor editor = part instanceof ITextEditor text ? text : part.getAdapter(ITextEditor.class);
+            ITextEditor editor = textEditor(part);
             IFile file = editor == null || editor.getEditorInput() == null ? null
                 : editor.getEditorInput().getAdapter(IFile.class);
             if (file == null || !"bsl".equals(file.getFileExtension()) //$NON-NLS-1$

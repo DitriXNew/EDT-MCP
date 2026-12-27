@@ -26,6 +26,7 @@ import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.texteditor.IDocumentProvider;
 import org.eclipse.ui.texteditor.ITextEditor;
+import org.eclipse.xtext.ui.editor.XtextEditor;
 import org.junit.Test;
 
 /** A workbench that cannot list its changed editors is never taken for one that has none. */
@@ -100,6 +101,17 @@ public class WorkbenchModuleEditorsTest
         return editor;
     }
 
+    /** An Xtext editor answering like {@code like}. */
+    private static XtextEditor xtext(ITextEditor like)
+    {
+        IEditorInput input = like.getEditorInput();
+        IDocumentProvider documents = like.getDocumentProvider();
+        var editor = mock(XtextEditor.class);
+        when(editor.getEditorInput()).thenReturn(input);
+        when(editor.getDocumentProvider()).thenReturn(documents);
+        return editor;
+    }
+
     private static URI uri(String path)
     {
         return URI.createPlatformResourceURI(path, true);
@@ -116,17 +128,22 @@ public class WorkbenchModuleEditorsTest
         ITextEditor noDocument = editor(empty, null);
         ITextEditor foreign = editor("/Other/src/CommonModules/Calc/Module.bsl", "// foreign\n"); //$NON-NLS-1$ //$NON-NLS-2$
         ITextEditor metadata = editor("/Base/src/CommonModules/Calc/Calc.mdo", "<mdo/>"); //$NON-NLS-1$ //$NON-NLS-2$
-        // An editor embedding a module editor adapts to it; one that is no text editor at all is skipped.
+        // An editor embedding a module editor adapts to it, as an Xtext editor or a text editor; one that is no text
+        // editor at all is skipped.
         IEditorPart embedding = mock(IEditorPart.class);
-        ITextEditor embedded = editor("/Base/src/CommonModules/Inner/Module.bsl", "// inner\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        when(embedding.getAdapter(ITextEditor.class)).thenReturn(embedded);
+        XtextEditor embedded = xtext(editor("/Base/src/CommonModules/Inner/Module.bsl", "// inner\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        when(embedding.getAdapter(XtextEditor.class)).thenReturn(embedded);
+        IEditorPart wrapper = mock(IEditorPart.class);
+        ITextEditor wrapped = editor("/Base/src/CommonModules/Wrapped/Module.bsl", "// wrapped\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        when(wrapper.getAdapter(ITextEditor.class)).thenReturn(wrapped);
         IEditorPart picture = mock(IEditorPart.class);
-        List<IEditorPart> parts = List.of(typed, clone, noDocument, foreign, metadata, embedding, picture);
+        List<IEditorPart> parts = List.of(typed, clone, noDocument, foreign, metadata, embedding, wrapper, picture);
 
         Map<URI, String> expected = new LinkedHashMap<>();
         expected.put(uri(calc), "// unsaved\n"); //$NON-NLS-1$
         expected.put(uri(empty), null);
         expected.put(uri("/Base/src/CommonModules/Inner/Module.bsl"), "// inner\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        expected.put(uri("/Base/src/CommonModules/Wrapped/Module.bsl"), "// wrapped\n"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(expected, WorkbenchModuleEditors.fromWorkbench(GUARDED, uiThread(), 10_000, () -> parts));
         assertEquals(expected, WorkbenchModuleEditors.fromWorkbench(GUARDED, executor(true, true), 1_000, () -> parts));
         verify(foreign, never()).getDocumentProvider();
