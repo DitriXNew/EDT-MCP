@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.WorkmateConversation.Turn;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.FailureKind;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.WorkmateResponse;
+import com.ditrix.edt.mcp.server.utils.WorkmateIntent.JsonReply;
 
 /**
  * Tests for {@link WorkmateIntent#needsContinuation(String)} - the decision that separates a
@@ -37,6 +38,8 @@ public class WorkmateGatewayContinuationTest
 {
     private static final String TEXT_TOOL_CALL =
         "{\"tool_name\":\"get_metadata_objects\",\"parameters\":{\"metadataType\":\"catalogs\"}}";
+    private static final String JSON_PROCEDURE_DESCRIPTION =
+        "{\"name\":\"CalculateTotal\",\"parameters\":[\"Price\",\"Quantity\"]}";
 
     /** The literal answer issue #427 reported as the (wrong) final result. */
     private static final String PLAN_ANSWER =
@@ -153,10 +156,52 @@ public class WorkmateGatewayContinuationTest
     }
 
     @Test
+    public void testClassifyJsonWithArrayParametersAsAnswer()
+    {
+        assertEquals(JsonReply.ANSWER, WorkmateIntent.classifyJson(JSON_PROCEDURE_DESCRIPTION));
+    }
+
+    @Test
+    public void testClassifyJsonWithNumericNameAsAnswer()
+    {
+        assertEquals(JsonReply.ANSWER, WorkmateIntent.classifyJson("{\"name\":42,\"parameters\":{}}"));
+    }
+
+    @Test
+    public void testClassifyJsonWithObjectParametersAsToolCall()
+    {
+        assertEquals(JsonReply.TOOL_CALL, WorkmateIntent.classifyJson(TEXT_TOOL_CALL));
+    }
+
+    @Test
+    public void testClassifyJsonWithStringArgumentsAsToolCall()
+    {
+        assertEquals(JsonReply.TOOL_CALL, WorkmateIntent.classifyJson(
+            "{\"name\":\"list_projects\",\"arguments\":\"{}\"}"));
+    }
+
+    @Test
     public void testLegitimateJsonAnswerIsAccepted()
         throws Exception
     {
         assertAcceptedWithoutContinuation("{\"name\":\"Catalogs\",\"count\":2,\"example\":\"I will check.\"}");
+    }
+
+    @Test
+    public void testFinalJsonProcedureDescriptionIsAcceptedWithoutContinuation()
+        throws Exception
+    {
+        String question = "Describe the CalculateTotal procedure in JSON.";
+        WorkmateResponse response = WorkmateConversation.runConversation(question, (message, session) -> {
+            assertNull("Unexpected continuation", session);
+            assertEquals(question, message);
+            return new Turn(JSON_PROCEDURE_DESCRIPTION + "\n" + WorkmateFinality.FINAL_MARKER, null, 1, new Object());
+        }, System.nanoTime() + TimeUnit.DAYS.toNanos(1), message -> { });
+
+        assertEquals(JSON_PROCEDURE_DESCRIPTION, response.getText());
+        assertEquals(0, response.getContinuations());
+        assertTrue(response.isAnswerAccepted());
+        assertTrue(response.isDeclaredFinal());
     }
 
     @Test
