@@ -54,6 +54,8 @@ FIXTURE TRUTH (TestConfiguration, English Names)
 import os
 
 from harness import (
+    needs_form_editor,
+    skip_without_form_editor,
     buffered_form_render_at_startup,
     native_form_layout_render_mode,
     png_colours,
@@ -190,13 +192,15 @@ def test_screenshot_preserves_startup_modes_and_requested_properties():
     assert_ok(before, "render flags before capture")
     before_flags = before.structured["formRenderFlags"]
     r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
-    _assert_capture(r)
     after = call("get_server_status", {})
     assert_ok(after, "render flags after capture")
     assert after.structured["formRenderFlags"] == before_flags, (
         "get_form_screenshot changed EDT's startup modes or requested JVM properties")
     assert all("forcedAtRuntime" not in state for state in before_flags.values()), before_flags
     assert_no_diff("capturing a form must not touch project files")
+    # The flags hold without the editor; only the capture itself needs it.
+    skip_without_form_editor("get_form_screenshot", r)
+    _assert_capture(r)
 
 
 # The PNG signature, base64-encoded, always begins with "iVBOR" (bytes 89 50 4E 47).
@@ -237,6 +241,7 @@ def _blob(result):
 # HAPPY PATH (render-dependent — assert the REAL observed contract)
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_capture_commonform_real_image_or_clean_render_sentinel():
     """Only legacy configurations without a usable image prerequisite may return a render sentinel."""
     r = call("get_form_screenshot", {
@@ -249,10 +254,11 @@ def test_capture_commonform_real_image_or_clean_render_sentinel():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     """An unknown showElement fails fast, before the render gate: opening the editor and
-    resolving the name need no image and no particular render mode, so nothing excuses
-    a missing not-found here. The error names the value and the searched form and lists
+    resolving the name need no image and no particular render mode, so only an editor that
+    cannot open (a host without its library, #1668) excuses a missing not-found. The error names the value and the searched form and lists
     the form's pages, so the caller needs no second call."""
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
@@ -295,6 +301,7 @@ def _form_image(result, ctx):
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_show_element_switches_the_page_and_puts_the_editor_back():
     """showElement must really switch the page, and the editor must not stay on it.
 
@@ -372,6 +379,7 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
 
 
 @e2e_test(tool="get_form_screenshot", kind="write-metadata")
+@needs_form_editor
 def test_refresh_shows_an_edit_made_after_the_last_capture():
     """refresh=true must return the form as it is after the edit, not the picture rendered before it."""
     before = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
@@ -389,6 +397,7 @@ def test_refresh_shows_an_edit_made_after_the_last_capture():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_no_fqn_captures_active_or_clean_no_active_sentinel():
     """Boundary: omit fqn entirely. This is NOT an error condition — it is
     the 'capture the currently active form editor' mode. With nothing form-focused
@@ -560,6 +569,7 @@ def test_the_retired_form_path_is_refused_not_ignored():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_russian_tokens_address_the_same_form():
     """Type tokens are bilingual: the Russian common-form token reaches the same form, so the outcome
     is the image or a render sentinel - never a resolution failure."""

@@ -15,6 +15,7 @@ import collections
 import contextlib
 import difflib
 import fnmatch
+import functools
 import hashlib
 import http.client
 import json
@@ -548,6 +549,55 @@ def dirty_calc_address():
     return address
 
 
+# Set by CI when the runner lacks a native library EDT's form editor loads (#1668). A form render refused there
+# for want of the editor page says nothing about the tool, so the test is skipped with that reason.
+FORM_EDITOR_LIBS_MISSING = os.environ.get("EDT_MCP_FORM_EDITOR_LIBS_MISSING", "")
+_FORM_RENDER_TOOLS = frozenset({"get_form_screenshot", "get_form_layout_snapshot"})
+_FORM_EDITOR_UNAVAILABLE = ("WYSIWYG page is not available", "WYSIWYG viewer is not available")
+
+
+_form_editor_needed = threading.local()
+
+
+class _FormEditorUnavailable(E2ESkip):
+    """The skip a refused form render gets on a host without the editor's library; needs_form_editor tells it
+    from a test's own skips."""
+
+
+def needs_form_editor(fn):
+    """Mark a test that cannot pass without EDT's form editor (put it under @e2e_test). Only inside such a
+    test does a form render refused for want of the editor become a skip; a test whose refusal must come
+    before the editor is touched (an invalid mode, an unknown argument) still fails if it reaches the editor.
+    The project must still be clean when that skip comes: the refused render opened the editor, and a change
+    it left on disk fails the test. A marked test therefore makes no edit before its first render."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        _form_editor_needed.on = True
+        try:
+            return fn(*args, **kwargs)
+        except _FormEditorUnavailable:
+            assert_no_diff("a form render refused for want of the editor")
+            raise
+        finally:
+            _form_editor_needed.on = False
+    return wrapper
+
+
+def _skip_without_form_editor(tool, result):
+    if getattr(_form_editor_needed, "on", False):
+        skip_without_form_editor(tool, result)
+
+
+def skip_without_form_editor(tool, result):
+    """Skip now if CI reported the editor's library missing and this render was refused for want of the editor.
+    For a test that first checks what holds without the editor (state unchanged by the call) and only then
+    needs a rendered answer: call it after those checks instead of marking the whole test."""
+    if (FORM_EDITOR_LIBS_MISSING and tool in _FORM_RENDER_TOOLS and result.is_error
+            and any(s in result.error_text() for s in _FORM_EDITOR_UNAVAILABLE)):
+        raise _FormEditorUnavailable(
+            "the form editor cannot open on this host: %s is missing (#1668)" % FORM_EDITOR_LIBS_MISSING)
+
+
 def requires_live_infobase(reason=""):
     """Gate an ATTENDED live-infobase test. Raises E2ESkip unless EDT_MCP_LIVE_INFOBASE
     is set, so the test is skipped (not failed) in a normal headless run. Call this as
@@ -1023,6 +1073,7 @@ def call(tool, arguments):
                 return result
             _record_outcome(tool, arguments, result.is_error, result.structured)
             _validate_tool_output(tool, result)
+            _skip_without_form_editor(tool, result)
             return result
         attempt += 1
         time.sleep(min(2 * attempt, 10))
