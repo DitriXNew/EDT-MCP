@@ -42,7 +42,8 @@ public final class GitModelGuard
         + "stays unreadable, ask the user to save any edits first, then " + BmModelResolver.MODEL_RECOVERY; //$NON-NLS-1$
     private static final String UNVERIFIED = "Could not verify unsaved EDT model changes in this work tree. " + RETRY; //$NON-NLS-1$
     private static final String EDITORS_UNVERIFIED = "Could not verify unsaved text in module editors. Wait until " //$NON-NLS-1$
-        + "EDT finishes starting. If this repeats, ask the user to save any edits and restart EDT"; //$NON-NLS-1$
+        + "EDT has started and its window responds. If this repeats, ask the user to save any edits and " //$NON-NLS-1$
+        + "restart EDT"; //$NON-NLS-1$
     private static final String IDLE_EDITOR = " (if such an editor shows no unsaved changes, close it)"; //$NON-NLS-1$
     private static final int MAX_NAMED_MODULES = 10;
 

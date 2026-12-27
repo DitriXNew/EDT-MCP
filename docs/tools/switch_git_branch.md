@@ -26,7 +26,7 @@ The tool checks the following conditions in order.
 
 - **Unsaved changes.** Ask the user to save or discard the edits in EDT.
 - **Unreadable model.** Check `list_projects` and wait briefly for `ready`. If a project's model stays unreadable, ask the user to save any edits first, then run `clean_project` on it or close and reopen the project in EDT.
-- **Module editors not verified.** Wait until EDT finishes starting. If this repeats, ask the user to save any edits and restart EDT.
+- **Module editors not verified.** Wait until EDT has started and its window responds. If this repeats, ask the user to save any edits and restart EDT.
 
 To create a branch at the current HEAD while edits are still unsaved, use `create_git_branch` with `checkout: false`.
 

@@ -66,7 +66,7 @@ In windowed EDT, the tool checks open projects under the work tree, including ex
 
 - **Unsaved changes.** Ask the user to save or discard the edits in EDT.
 - **Unreadable model.** Check `list_projects` and wait briefly for `ready`. If a project's model stays unreadable, ask the user to save any edits first, then run `clean_project` on it or close and reopen the project in EDT.
-- **Module editors not verified.** Wait until EDT finishes starting. If this repeats, ask the user to save any edits and restart EDT.
+- **Module editors not verified.** Wait until EDT has started and its window responds. If this repeats, ask the user to save any edits and restart EDT.
 
 This applies to `checkout` (including `checkout -- <path>`), `switch`, `pull` (including `--rebase`), `merge`, `cherry-pick`, `revert`, work tree restores and stash operations that can change files (including plain `stash`, `push`, `save`, `apply`, `pop` and `branch`). Reads, `fetch`, `stash list`, `stash show` and a simple index-only `restore --staged -- <path>` skip this check. If the options leave it unclear whether files can change, save your edits first.
 

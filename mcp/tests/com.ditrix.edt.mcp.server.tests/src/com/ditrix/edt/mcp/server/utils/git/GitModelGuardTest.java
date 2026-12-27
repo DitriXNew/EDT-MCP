@@ -253,8 +253,8 @@ public class GitModelGuardTest
         assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE,
             GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
         editors.workbenchFails(new IllegalStateException("private UI text"));
-        assertEquals("Could not verify unsaved text in module editors. Wait until EDT finishes starting. If "
-            + "this repeats, ask the user to save any edits and restart EDT",
+        assertEquals("Could not verify unsaved text in module editors. Wait until EDT has started and its window "
+            + "responds. If this repeats, ask the user to save any edits and restart EDT",
             GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
     }
 
@@ -273,8 +273,8 @@ public class GitModelGuardTest
             withSettings().extraInterfaces(IDirtyStateManagerExtension.class));
         when(((IDirtyStateManagerExtension)unlinked).getDirtyResourceURIs())
             .thenThrow(new NoClassDefFoundError("private bundle text"));
-        String unverified = "Could not verify unsaved text in module editors. Wait until EDT finishes starting. If "
-            + "this repeats, ask the user to save any edits and restart EDT";
+        String unverified = "Could not verify unsaved text in module editors. Wait until EDT has started and its window "
+            + "responds. If this repeats, ask the user to save any edits and restart EDT";
         try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call())
         {
             git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
