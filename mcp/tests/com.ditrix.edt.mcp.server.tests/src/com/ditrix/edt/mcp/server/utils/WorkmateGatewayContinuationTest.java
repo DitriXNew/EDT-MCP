@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.TimeUnit;
@@ -18,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.WorkmateConversation.Turn;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway.FailureKind;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.WorkmateResponse;
 
 /**
@@ -32,6 +35,9 @@ import com.ditrix.edt.mcp.server.utils.WorkmateGateway.WorkmateResponse;
  */
 public class WorkmateGatewayContinuationTest
 {
+    private static final String TEXT_TOOL_CALL =
+        "{\"tool_name\":\"get_metadata_objects\",\"parameters\":{\"metadataType\":\"catalogs\"}}";
+
     /** The literal answer issue #427 reported as the (wrong) final result. */
     private static final String PLAN_ANSWER =
         "\u0414\u043B\u044F \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u043F\u043E\u0434\u0440\u043E\u0431\u043D\u043E\u0439 \u0441\u043F\u0440\u0430\u0432\u043A\u0438 \u043F\u043E \u043E\u0431\u044A\u0435\u043A\u0442\u0443 \u0422\u0430\u0431\u043B\u0438\u0446\u0430\u0417\u043D\u0430\u0447\u0435\u043D\u0438\u0439 \u044F \u0432\u043E\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u044E\u0441\u044C \u043F\u043E\u0438\u0441\u043A\u043E\u043C \u043F\u043E \u0434\u043E\u043A\u0443\u043C\u0435\u043D\u0442\u0430\u0446\u0438\u0438 1\u0421:\u041F\u0440\u0435\u0434\u043F\u0440\u0438\u044F\u0442\u0438\u044F."; //$NON-NLS-1$
@@ -76,6 +82,103 @@ public class WorkmateGatewayContinuationTest
         assertTrue(response.wentQuiet());
         assertFalse(response.isAnswerAccepted());
         assertFalse(response.isDeclaredFinal());
+    }
+
+    @Test
+    public void testTextToolCallIsContinuedInTheSameSession()
+        throws Exception
+    {
+        assertContinuedTextToolCall(TEXT_TOOL_CALL);
+    }
+
+    @Test
+    public void testFencedTextToolCallIsContinuedEvenWithFinalMarker()
+        throws Exception
+    {
+        assertContinuedTextToolCall("```json\r\n{\"name\":\"list_projects\",\"arguments\":{}}\r\n```\n"
+            + WorkmateFinality.FINAL_MARKER);
+        assertContinuedTextToolCall("~~~\n" + TEXT_TOOL_CALL + "\n~~~~");
+    }
+
+    private static void assertContinuedTextToolCall(String text)
+        throws Exception
+    {
+        Object conversation = new Object();
+        WorkmateResponse response = WorkmateConversation.runConversation("question", (message, session) -> {
+            if (session == null)
+            {
+                assertEquals("question", message);
+                return new Turn(text, null, 1, conversation);
+            }
+            assertSame(conversation, session);
+            assertEquals("Your previous message was a tool call written as text. No tool ran from that text. "
+                + "Make a real tool call or answer the original question in plain words.", message);
+            return new Turn("There are two catalogs.", null, 3, conversation);
+        }, System.nanoTime() + TimeUnit.DAYS.toNanos(1), message -> { });
+
+        assertEquals("There are two catalogs.", response.getText());
+        assertEquals(1, response.getContinuations());
+        assertEquals(Integer.valueOf(4), response.getAssistantMessageCount());
+        assertTrue(response.isAnswerAccepted());
+    }
+
+    @Test
+    public void testTextToolCallExhaustsContinuationsAndFailsWithoutEchoingTheCall()
+    {
+        Object conversation = new Object();
+        AtomicInteger sends = new AtomicInteger();
+        GatewayException failure = assertThrows(GatewayException.class, () ->
+            WorkmateConversation.runConversation("question", (message, session) -> {
+                assertSame(sends.getAndIncrement() == 0 ? null : conversation, session);
+                return new Turn(TEXT_TOOL_CALL, null, 1, conversation);
+            }, System.nanoTime() + TimeUnit.DAYS.toNanos(1), message -> { }));
+
+        assertEquals(6, sends.get());
+        assertEquals(FailureKind.FAILED_AFTER_DISPATCH, failure.getKind());
+        assertEquals("1C:Workmate returned a tool call as text after 5 continuation(s). "
+            + "No tool ran from that text. Try skillName 'edt' or ask a narrower question.", failure.getDetail());
+    }
+
+    @Test
+    public void testQuietContinuationDoesNotReturnTheTextToolCall()
+    {
+        GatewayException failure = assertThrows(GatewayException.class, () ->
+            WorkmateConversation.runConversation("question", (message, session) ->
+                session == null ? new Turn(TEXT_TOOL_CALL, null, 1, new Object()) : null,
+                System.nanoTime() + TimeUnit.DAYS.toNanos(1), message -> { }));
+
+        assertEquals(FailureKind.FAILED_AFTER_DISPATCH, failure.getKind());
+        assertEquals("1C:Workmate returned a tool call as text after 1 continuation(s). "
+            + "No tool ran from that text. Try skillName 'edt' or ask a narrower question.", failure.getDetail());
+    }
+
+    @Test
+    public void testLegitimateJsonAnswerIsAccepted()
+        throws Exception
+    {
+        assertAcceptedWithoutContinuation("{\"name\":\"Catalogs\",\"count\":2,\"example\":\"I will check.\"}");
+    }
+
+    @Test
+    public void testProseWithJsonIsAccepted()
+        throws Exception
+    {
+        assertAcceptedWithoutContinuation("Example payload: " + TEXT_TOOL_CALL);
+        assertAcceptedWithoutContinuation(TEXT_TOOL_CALL + " is the example payload.");
+    }
+
+    private static void assertAcceptedWithoutContinuation(String text)
+        throws Exception
+    {
+        WorkmateResponse response = WorkmateConversation.runConversation("question", (message, session) -> {
+            assertEquals("question", message);
+            assertNull(session);
+            return new Turn(text, null, 1, new Object());
+        }, System.nanoTime() + TimeUnit.DAYS.toNanos(1), message -> { });
+
+        assertEquals(text, response.getText());
+        assertEquals(0, response.getContinuations());
+        assertTrue(response.isAnswerAccepted());
     }
 
     @Test

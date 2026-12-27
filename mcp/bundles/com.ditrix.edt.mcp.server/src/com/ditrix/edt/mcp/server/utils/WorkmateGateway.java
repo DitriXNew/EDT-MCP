@@ -56,11 +56,11 @@ public class WorkmateGateway
 
     private final WorkmateSessions sessions = new WorkmateSessions();
 
-    /**
-     * Skill that makes the conversation facade run Workmate's tool loop instead of
-     * answering from the model alone. It is the skill Workmate's own autopilot uses.
-     */
-    public static final String DEFAULT_SKILL = "custom"; //$NON-NLS-1$
+    /** Answer-mode skill for the Eclipse project request layout. */
+    public static final String DEFAULT_SKILL = "edt"; //$NON-NLS-1$
+
+    /** Answer-mode skill for the legacy project wrapper request layout. */
+    public static final String LEGACY_DEFAULT_SKILL = "custom"; //$NON-NLS-1$
 
     /**
      * Stable id under which {@link #ensureChatSession()} registers a JShell session.

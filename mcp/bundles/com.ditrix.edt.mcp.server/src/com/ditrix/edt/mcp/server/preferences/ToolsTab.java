@@ -101,6 +101,10 @@ public class ToolsTab
 
     private Button progressiveDisclosureCheck;
 
+    /** Pending choice to share this server's tools with Workmate (committed on performOk) */
+    private boolean workmateSharesTools;
+    private Button workmateSharesToolsCheck;
+
     /** Flag to avoid recursion when updating check states (SWT is single-threaded) */
     private boolean updatingChecks = false;
 
@@ -130,6 +134,7 @@ public class ToolsTab
         selectedPreset = ToolPreset.fromId(ToolSettingsService.getInstance().getStoredPresetId());
         destructiveAllowedTools = new HashSet<>(ConsentSettingsService.getInstance().getAllowedTools());
         progressiveDisclosure = ToolSettingsService.getInstance().getStoredProgressiveDisclosure();
+        workmateSharesTools = ToolSettingsService.getInstance().workmateSharesTools();
         loadAllValues();
     }
 
@@ -242,6 +247,13 @@ public class ToolsTab
         unavailableGroup.setEnabled(false);
         unavailableGroup.setText(ToolGroup.WORKMATE.getDisplayName() + " — " + snapshot.status());
         unavailableGroup.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+        workmateSharesToolsCheck = new Button(composite, SWT.CHECK);
+        workmateSharesToolsCheck.setText(Messages.ToolsTab_WorkmateSharesTools);
+        workmateSharesToolsCheck.setToolTipText(Messages.ToolsTab_WorkmateSharesTools_Tooltip);
+        workmateSharesToolsCheck.setSelection(workmateSharesTools);
+        workmateSharesToolsCheck.addListener(SWT.Selection,
+            event -> workmateSharesTools = workmateSharesToolsCheck.getSelection());
 
         var display = composite.getDisplay();
         Job.create("Check Workmate tools", monitor -> {
@@ -941,6 +953,7 @@ public class ToolsTab
         if (workmate.enabled()) { ToolSettingsService.getInstance().setWorkmateEnabled(true); }
         ConsentSettingsService.getInstance().setAllowedTools(destructiveAllowedTools);
         ToolSettingsService.getInstance().setProgressiveDisclosure(progressiveDisclosure);
+        ToolSettingsService.getInstance().setWorkmateSharesTools(workmateSharesTools);
         boolean overwriteBefore = WholeModuleOverwrite.enabled();
         for (Map.Entry<String, Integer> entry : pendingValues.entrySet())
         {
@@ -976,6 +989,11 @@ public class ToolsTab
         if (progressiveDisclosureCheck != null)
         {
             progressiveDisclosureCheck.setSelection(progressiveDisclosure);
+        }
+        workmateSharesTools = PreferenceConstants.DEFAULT_WORKMATE_SHARE_TOOLS;
+        if (workmateSharesToolsCheck != null)
+        {
+            workmateSharesToolsCheck.setSelection(workmateSharesTools);
         }
         refreshCheckStates();
         selectSelectedPreset();

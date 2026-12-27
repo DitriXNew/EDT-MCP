@@ -1,6 +1,6 @@
 # ask_workmate
 
-Start a background question to the 1C:Workmate plugin and return its jobId. Hands the question to an EXTERNAL agent: by default (shareMcpTools) Workmate may call EDT-MCP's own tools through this plugin, so it can READ the project and CHANGE code and metadata; workmateTool mode runs a named Workmate tool directly (JShell included). Poll the job with get_job_status instead of calling ask_workmate again. Requires a compatible Workmate installation in the same EDT JVM. Full parameters and examples: call get_tool_guide('ask_workmate').
+Start a background question to the 1C:Workmate plugin and return its jobId. Hands the question to an EXTERNAL agent that can READ the project and CHANGE code and metadata with its own tools, and with EDT-MCP's when shareMcpTools is on (off unless the user enabled it in preferences or the call passes true); workmateTool mode runs a named Workmate tool directly (JShell included). Poll the job with get_job_status instead of calling ask_workmate again. Requires a compatible Workmate installation in the same EDT JVM. Full parameters and examples: call get_tool_guide('ask_workmate').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -8,13 +8,13 @@ Start a background question to the 1C:Workmate plugin and return its jobId. Hand
 | question | — | string | Non-empty question or instruction to send to 1C:Workmate. Required unless workmateTool selects direct tool mode. |
 | projectName | — | string | Optional open EDT project name used as Workmate's context. It may be omitted only on builds with a default project context; newer builds require it for conversations. |
 | maxToolRounds | — | integer | Optional positive limit for Workmate's internal tool-call rounds; it applies per assistant turn, so a conversation continued to reach a final answer spends it again on each turn. |
-| skillName | — | string | Optional Workmate skill name. Omit to use 'custom', the skill under which Workmate runs its own tool loop; Workmate's plain 'raw' skill answers from the model alone and inspects nothing. |
+| skillName | — | string | Optional Workmate skill name. Defaults to 'edt' on the current API and 'custom' on the legacy API. The 'raw' skill answers from the model alone. |
 | timeoutSeconds | — | integer | Total wall-clock budget for the background job across all get_job_status polls, in seconds; defaults to 300 and accepts 1 to 3600. After this budget the job is failed - unless the request has already reached Workmate, which cannot be taken back: the job then reports Workmate's own outcome rather than a retryable timeout, because a retry would run the same work twice. This is not the per-call waitSeconds budget. |
 | waitSeconds | — | integer | Maximum time this start call may wait for completion before returning its job snapshot, in seconds; defaults to 5, accepts 0 to 45. Use 0 to return immediately. This does not extend the job's total timeoutSeconds budget. |
 | workmateTool | — | string | Exact name of a Workmate tool to invoke directly, e.g. 'JShellSession', 'JShellManual' or 'JShell'. Passing this parameter selects the direct tool mode by itself: question and mode are not used, and no language model is involved, so the tool either runs or returns its own error. |
 | workmateArgs | — | string | Direct tool mode only: JSON OBJECT with that tool's arguments, e.g. {} or {"scope":"eclipse","code":"..."}. Defaults to an empty object. |
-| shareMcpTools | — | boolean | When true, the question is prefixed with instructions that let Workmate call EDT-MCP's own tools through this plugin's in-process bridge, so it can inspect the real project instead of answering from general 1C knowledge. Defaults to true for mode 'answer' and to false for mode 'chat', where the project's own .workmate rules already carry the same instructions; pass true there for a project that has no such rules. |
-| mode | — | string | 'answer' (default) runs Workmate's tool loop and RETURNS its answer as text: it inspects the project with its own tools and, through this plugin's bridge, with EDT-MCP's, so it can also change code and metadata. 'chat' hands the same question to Workmate's agentic chat instead; the work happens there and its answer is rendered in the EDT chat panel for a human, so it is NOT returned here. Prefer 'answer' unless a human should continue the conversation in the panel. |
+| shareMcpTools | — | boolean | When true, the question is prefixed with instructions that let Workmate call EDT-MCP's own tools through this plugin's in-process bridge; they take up Workmate's context. Defaults, in both modes, to the user's preference, which is off unless they enabled it. |
+| mode | — | string | 'answer' (default) runs Workmate's tool loop and RETURNS its answer as text: it inspects the project with its own tools and, when shareMcpTools is on, with EDT-MCP's, so it can also change code and metadata. 'chat' hands the same question to Workmate's agentic chat instead; the work happens there and its answer is rendered in the EDT chat panel for a human, so it is NOT returned here. Prefer 'answer' unless a human should continue the conversation in the panel. |
 
 ## Guide
 ## Parameter details
@@ -40,11 +40,9 @@ headless hosts always allow direct calls. Ordinary conversations do not trigger 
   Workmate reports no tool-round count back, only an assistant-message count, so
   a remaining-rounds budget cannot be tracked across turns without inventing it;
   bound the whole job with `timeoutSeconds` instead.
-- `skillName` applies only when starting and optionally selects a Workmate skill.
-  Omit it: this tool then sends `custom`, the skill under which Workmate runs its
-  own tool loop. Workmate's `raw` skill is NOT the default here and is worth
-  knowing about only to avoid it - under `raw` the cloud answers from the model
-  alone, calls no tools and inspects nothing.
+- `skillName` selects the Workmate skill in answer mode. Omit it to use `edt`
+  with the current API or `custom` with the legacy API. An explicit skill
+  overrides the default. The `raw` skill answers from the model alone.
 - `timeoutSeconds` is the total wall-clock budget for the background job across
   every `get_job_status` poll. It must be positive and defaults to 300 seconds. When this budget
   expires, the job becomes `failed` - unless the request has already reached
@@ -57,18 +55,18 @@ headless hosts always allow direct calls. Ordinary conversations do not trigger 
   `timeoutSeconds` budget.
 - `mode` applies only when starting and selects what happens to the question.
   `answer` (the default) runs Workmate's tool loop and returns its answer as
-  text: it inspects the project with its own tools and, through this plugin's
-  bridge, with EDT-MCP's, so it can also change code and metadata. `chat` hands
+  text: it inspects the project with its own tools and, when `shareMcpTools` is
+  on, with EDT-MCP's, so it can also change code and metadata. `chat` hands
   the same question to Workmate's agentic chat instead; the work happens there
   and the answer is rendered in the EDT chat panel for a human, so it is **not**
   returned through MCP - the job completes with a handoff note. Prefer `answer`
   unless a human should carry the conversation on in the panel.
 - `shareMcpTools` prefixes the question with the instructions Workmate needs to
-  call EDT-MCP's tools through this plugin's in-process bridge. It defaults to
-  true for `answer`, where nothing else would tell Workmate the bridge exists,
-  and to false for `chat`, which loads the project's own `.workmate` rules and
-  already finds the same instructions there. Pass it explicitly for a chat on a
-  project that carries no such rules.
+  call EDT-MCP's tools through this plugin's in-process bridge, which takes up
+  Workmate's context. In both modes it defaults to the user's preference **Let
+  1C:Workmate call EDT-MCP tools** (*MCP Server → Tools*), which is off unless
+  they enabled it; a value in the call wins. `chat` also loads the project's own
+  `.workmate` rules, which may already carry the same instructions.
 - `workmateTool` runs one of Workmate's OWN tools directly, with no language
   model in the loop, so the tool either runs or returns its own error. Pass the
   exact tool name, for example `JShellSession`, `JShellManual` or `JShell`.
@@ -139,29 +137,26 @@ up in the documentation" exactly as it happens on a finished answer. Reporting
 that first turn is what made `mode="answer"` return a plan - or nothing at all -
 instead of a result (#427).
 
-So a turn that is empty, or short and phrased as an announcement of intent, is
-not accepted as the answer: the same conversation is continued (up to five
-times) with an instruction to answer the original question now — and to answer
-from its own knowledge when the tool it wants is not in its toolset, which is
-what keeps a model that asked for a documentation search from announcing that
-search over and over. Continuing the conversation is exactly what Workmate's own
-autopilot does with this facade. The
-continuations are bounded by the job's `timeoutSeconds` budget, count into
-`assistantMessages`, and are visible in the progress journal. A long answer is
-always taken at face value, so a finished reference answer is never re-asked.
+The same conversation can continue up to five times, within the job's
+`timeoutSeconds` budget. Follow-up turns count into `assistantMessages` and
+appear in the progress journal.
 
 How a turn is judged finished, in order of authority:
 
-1. **Workmate says so.** This adapter appends one instruction to EVERY request it sends -
-   the caller's question and each continuation alike - asking Workmate to end a FINAL answer
-   with the marker `<!end>`. A turn carrying it is final whatever it sounds like, in any
-   language. The marker is stripped before the answer reaches you.
-2. **Phrasing, as a fallback.** A turn that declared nothing is judged by whether it reads as
-   an announcement of work ("I will search the documentation", «я воспользуюсь поиском»)
-   rather than a result. This is a heuristic and knows only Russian and English.
+1. **Tool calls written as text.** A standalone JSON object with `tool_name` or
+   `name` and `parameters` or `arguments` triggers a continuation, even inside a
+   Markdown code fence or with a final marker. Workmate is told that the text
+   ran no tool and asked for a real tool call or a plain-language answer. If
+   this persists, the job fails and suggests `skillName: "edt"` or a narrower
+   question. Other JSON answers and JSON examples in prose can pass through.
+2. **Final marker.** Every request asks Workmate to end a final answer with
+   `<!end>`. The adapter strips the marker before returning the answer.
+3. **Phrasing.** An empty turn or a short announcement in English or Russian
+   triggers a continuation asking for a result. If the desired tool is
+   unavailable, this prompt asks Workmate to answer from its own knowledge.
 
 A turn that goes SILENT for two minutes ends the conversation instead of holding the job
-open: you get whatever Workmate produced so far. Silence, not elapsed time - a turn that is
+open. A tool call written as text still fails. Silence, not elapsed time - a turn that is
 working keeps its clock reset, and "working" means a call it started through this plugin's
 bridge or one still running there, so a tool loop that legitimately runs for minutes is never
 cut off.

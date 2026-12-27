@@ -39,6 +39,8 @@ public class WorkmateVersionCompatTest
         assertNotNull(request);
         assertSame(FakeProjectId.class, request.getParameterTypes()[0]);
         assertFalse(WorkmateCompatibility.takesEclipseProject(request.getParameterTypes()[0]));
+        assertEquals("custom", WorkmatePrompts.effectiveSkill(null, request.getParameterTypes()[0])); //$NON-NLS-1$
+        assertEquals("raw", WorkmatePrompts.effectiveSkill("raw", request.getParameterTypes()[0])); //$NON-NLS-1$ //$NON-NLS-2$
 
         Constructor<?> context =
             WorkmateCompatibility.findAiContextConstructor(LegacyAiContext.class, IDocument.class);
@@ -55,6 +57,8 @@ public class WorkmateVersionCompatTest
             ModernRequest.class, FakeSession.class);
         assertNotNull(request);
         assertSame(IProject.class, request.getParameterTypes()[0]);
+        assertEquals("edt", WorkmatePrompts.effectiveSkill(null, request.getParameterTypes()[0])); //$NON-NLS-1$
+        assertEquals("custom", WorkmatePrompts.effectiveSkill("custom", request.getParameterTypes()[0])); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(WorkmateCompatibility.takesEclipseProject(request.getParameterTypes()[0]));
         assertFalse(WorkmateCompatibility.takesEclipseProject(IResource.class));
         assertFalse(WorkmateCompatibility.takesEclipseProject(Object.class));

@@ -23,19 +23,19 @@ a conversation. The bridge checks this before sending the question.
   `callTool` goes through the same dispatcher as MCP `tools/call` and returns its
   JSON-RPC response.
 
-Two details decide whether this actually works. Both were measured against Workmate
-1.0.5:
-
-- **The skill.** `ConversationFacade` defaults to `raw` in 1.0.5 and to `edt` in 1.0.7
-  and 1.1.0. Under `raw` the cloud answers from the model alone — one assistant message,
-  no tool call, no look at the project. In answer mode `ask_workmate` therefore sends `custom` unless you pass `skillName` (the skill Workmate's own
-  autopilot uses), which runs the full tool loop. Override with `skillName` only
-  if you know the name is accepted; the cloud refuses most others outright.
-- **The question carries the bridge.** Workmate's chat reads a project's
-  `.workmate` rules, but this Java path does not, so `ask_workmate` prefixes the
-  question with the bridge instructions and the list of tool NAMES (full
+- **The skill.** In answer mode, `ask_workmate` defaults to `edt` when the
+  Workmate request takes an Eclipse project, as in Workmate 1.1.1. It uses
+  `custom` with the legacy project wrapper. An explicit `skillName` overrides
+  either default. The `raw` skill answers from the model alone.
+- **The question can carry the bridge.** Workmate's chat reads a project's
+  `.workmate` rules, but this Java path does not. `ask_workmate` can therefore prefix
+  the question with the bridge instructions and the list of tool NAMES (full
   descriptions stay behind `get_tool_guide`, which it calls when it needs one).
-  Pass `shareMcpTools=false` to send the question verbatim instead.
+  The prefix takes up Workmate's context, so it is **off by default** and the question
+  is sent verbatim. To turn it on for every call, check **Let 1C:Workmate call EDT-MCP
+  tools (ask_workmate)** in *Preferences → MCP Server → Tools* (preference
+  `mcpWorkmateShareTools`). `shareMcpTools=true` or `false` in a call wins over the
+  preference, in both modes.
 
 The same instance is published under the JDK types `BiFunction<String,String,String>`
 (`callTool`) and `Supplier<String>` (`listTools`), both carrying the service property

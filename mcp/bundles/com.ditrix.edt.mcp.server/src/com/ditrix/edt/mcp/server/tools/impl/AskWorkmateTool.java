@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IProject;
 
+import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -121,9 +122,10 @@ public class AskWorkmateTool implements IMcpTool
     public String getDescription()
     {
         return "Start a background question to the 1C:Workmate plugin and return its jobId. " //$NON-NLS-1$
-            + "Hands the question to an EXTERNAL agent: by default (shareMcpTools) Workmate may call " //$NON-NLS-1$
-            + "EDT-MCP's own tools through this plugin, so it can READ the project and CHANGE code and " //$NON-NLS-1$
-            + "metadata; workmateTool mode runs a named Workmate tool directly (JShell included). " //$NON-NLS-1$
+            + "Hands the question to an EXTERNAL agent that can READ the project and CHANGE code and " //$NON-NLS-1$
+            + "metadata with its own tools, and with EDT-MCP's when shareMcpTools is on (off unless the " //$NON-NLS-1$
+            + "user enabled it in preferences or the call passes true); " //$NON-NLS-1$
+            + "workmateTool mode runs a named Workmate tool directly (JShell included). " //$NON-NLS-1$
             + "Poll the job with get_job_status instead of calling ask_workmate again. Requires " //$NON-NLS-1$
             + "a compatible Workmate installation in the same EDT JVM. Full parameters and examples: call " //$NON-NLS-1$
             + "get_tool_guide('ask_workmate')."; //$NON-NLS-1$
@@ -163,10 +165,9 @@ public class AskWorkmateTool implements IMcpTool
                     + "rounds; it applies per assistant turn, so a conversation continued to " //$NON-NLS-1$
                     + "reach a final answer spends it again on each turn.") //$NON-NLS-1$
             .stringProperty(KEY_SKILL_NAME,
-                "Optional Workmate skill name. Omit to use '" //$NON-NLS-1$
-                    + WorkmateGateway.DEFAULT_SKILL + "', the skill under which Workmate runs " //$NON-NLS-1$
-                    + "its own tool loop; Workmate's plain 'raw' skill answers from the model " //$NON-NLS-1$
-                    + "alone and inspects nothing.") //$NON-NLS-1$
+                "Optional Workmate skill name. Defaults to '" + WorkmateGateway.DEFAULT_SKILL //$NON-NLS-1$
+                    + "' on the current API and '" + WorkmateGateway.LEGACY_DEFAULT_SKILL //$NON-NLS-1$
+                    + "' on the legacy API. The 'raw' skill answers from the model alone.") //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT_SECONDS,
                 "Total wall-clock budget for the background job across all get_job_status " //$NON-NLS-1$
                     + "polls, in seconds; defaults to " + DEFAULT_TIMEOUT_SECONDS //$NON-NLS-1$
@@ -193,15 +194,12 @@ public class AskWorkmateTool implements IMcpTool
             .booleanProperty(KEY_SHARE_MCP_TOOLS,
                 "When true, the question is prefixed with instructions that " //$NON-NLS-1$
                     + "let Workmate call EDT-MCP's own tools through this plugin's in-process " //$NON-NLS-1$
-                    + "bridge, so it can inspect the real project instead of answering from " //$NON-NLS-1$
-                    + "general 1C knowledge. Defaults to true for mode '" + MODE_ANSWER //$NON-NLS-1$
-                    + "' and to false for mode '" + MODE_CHAT //$NON-NLS-1$
-                    + "', where the project's own .workmate rules already carry the same " //$NON-NLS-1$
-                    + "instructions; pass true there for a project that has no such rules.") //$NON-NLS-1$
+                    + "bridge; they take up Workmate's context. Defaults, in both modes, to the " //$NON-NLS-1$
+                    + "user's preference, which is off unless they enabled it.") //$NON-NLS-1$
             .stringProperty(KEY_MODE,
                 "'" + MODE_ANSWER + "' (default) runs Workmate's tool loop " //$NON-NLS-1$ //$NON-NLS-2$
                     + "and RETURNS its answer as text: it inspects the project with its own " //$NON-NLS-1$
-                    + "tools and, through this plugin's bridge, with EDT-MCP's, so it can " //$NON-NLS-1$
+                    + "tools and, when shareMcpTools is on, with EDT-MCP's, so it can " //$NON-NLS-1$
                     + "also change code and metadata. '" + MODE_CHAT //$NON-NLS-1$
                     + "' hands the same question to Workmate's agentic chat instead; the work " //$NON-NLS-1$
                     + "happens there and its answer is rendered in the EDT chat panel for a " //$NON-NLS-1$
@@ -495,14 +493,9 @@ public class AskWorkmateTool implements IMcpTool
 
         final boolean chatMode = MODE_CHAT.equals(mode);
 
-        // The facade path knows nothing about the bridge, so it gets the preamble by default -
-        // without it the model has no way to learn that EDT-MCP is reachable at all. The
-        // agentic chat loads the project's own .workmate rules instead, which already carry
-        // the same instructions, so there the DEFAULT is off; an explicit true is still
-        // honoured, and that is what makes the bridge reachable from a chat opened on a
-        // project that has no .workmate rules of its own.
-        final boolean shareMcpTools =
-            JsonUtils.extractBooleanArgument(params, KEY_SHARE_MCP_TOOLS, !chatMode);
+        // The preamble costs Workmate context, so the user's preference is the default in both modes.
+        final boolean shareMcpTools = JsonUtils.extractBooleanArgument(params, KEY_SHARE_MCP_TOOLS,
+            ToolSettingsService.getInstance().workmateSharesTools());
         final String jobQuestion =
             shareMcpTools ? mcpBridgePreamble(projectName) + question : question;
 

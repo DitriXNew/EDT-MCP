@@ -1209,6 +1209,24 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
         }
     }
 
+    /** @return whether {@code ask_workmate} shares this server's tools when the call does not say */
+    public boolean workmateSharesTools()
+    {
+        IPreferenceStore store = getStore();
+        return store == null ? PreferenceConstants.DEFAULT_WORKMATE_SHARE_TOOLS
+            : store.getBoolean(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS);
+    }
+
+    /** Saves the choice. It does not change {@code tools/list}, so clients are not notified. */
+    void setWorkmateSharesTools(boolean enabled)
+    {
+        IPreferenceStore store = getStore();
+        if (store != null)
+        {
+            store.setValue(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS, enabled);
+        }
+    }
+
     private IPreferenceStore getStore()
     {
         PluginContext activator = PluginState.current();

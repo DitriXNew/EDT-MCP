@@ -11,6 +11,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,11 +26,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
@@ -98,6 +102,11 @@ public class AskWorkmateToolTest
         assertTrue(properties.has("mode")); //$NON-NLS-1$
         assertTrue(properties.has("shareMcpTools")); //$NON-NLS-1$
         assertEquals(10, properties.size());
+        assertEquals("When true, the question is prefixed with instructions that let Workmate call " //$NON-NLS-1$
+            + "EDT-MCP's own tools through this plugin's in-process bridge; they take up Workmate's " //$NON-NLS-1$
+            + "context. Defaults, in both modes, to the user's preference, which is off unless they " //$NON-NLS-1$
+            + "enabled it.", properties.getAsJsonObject("shareMcpTools") //$NON-NLS-1$ //$NON-NLS-2$
+                .get("description").getAsString()); //$NON-NLS-1$
 
         String projectDescription = properties.getAsJsonObject("projectName") //$NON-NLS-1$
             .get("description").getAsString(); //$NON-NLS-1$
@@ -112,12 +121,11 @@ public class AskWorkmateToolTest
         assertTrue(modeDescription.contains("chat")); //$NON-NLS-1$
         assertTrue(modeDescription.contains("NOT returned here")); //$NON-NLS-1$
 
-        // The default skill is what makes Workmate run its tool loop at all, so the
-        // schema must name it rather than say "Workmate's default".
         String skillDescription = properties.getAsJsonObject("skillName") //$NON-NLS-1$
             .get("description").getAsString(); //$NON-NLS-1$
-        assertTrue(skillDescription.contains(WorkmateGateway.DEFAULT_SKILL));
-        assertTrue(skillDescription.contains("answers from the model alone")); //$NON-NLS-1$
+        assertEquals("Optional Workmate skill name. Defaults to 'edt' on the current API " //$NON-NLS-1$
+            + "and 'custom' on the legacy API. The 'raw' skill answers from the model alone.", //$NON-NLS-1$
+            skillDescription);
 
         JsonArray required = schema.getAsJsonArray("required"); //$NON-NLS-1$
         assertEquals(0, required.size());
@@ -452,10 +460,63 @@ public class AskWorkmateToolTest
     }
 
     @Test
-    public void testQuestionCarriesTheBridgePreambleUnlessTheCallerOptsOut()
+    public void testToolsAreNotSharedInEitherModeWhileThePreferenceIsOff() throws Exception
+    {
+        for (String mode : List.of("answer", "chat")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertEquals(mode, "Which catalogs exist?", sentWith(false, mode, null)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testThePreferenceSharesToolsInBothModes() throws Exception
+    {
+        for (String mode : List.of("answer", "chat")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertCarriesPreamble(mode, sentWith(true, mode, null));
+        }
+    }
+
+    @Test
+    public void testAnExplicitChoiceWinsOverThePreferenceInBothDirections() throws Exception
+    {
+        for (String mode : List.of("answer", "chat")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertCarriesPreamble(mode, sentWith(false, mode, "true")); //$NON-NLS-1$
+            assertEquals(mode, "Which catalogs exist?", sentWith(true, mode, "false")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    private static void assertCarriesPreamble(String mode, String sent)
+    {
+        assertEquals(mode, AskWorkmateTool.mcpBridgePreamble(null) + "Which catalogs exist?", sent); //$NON-NLS-1$
+    }
+
+    /** What Workmate receives for one question with the stored preference and an optional explicit choice. */
+    private String sentWith(boolean preference, String mode, String explicit) throws Exception
+    {
+        PreferenceStore store = new PreferenceStore();
+        store.setValue(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS, preference);
+        AtomicReference<String> sent = new AtomicReference<>();
+        Map<String, String> params = modeParams(mode, "Which catalogs exist?"); //$NON-NLS-1$
+        if (explicit != null)
+        {
+            params.put("shareMcpTools", explicit); //$NON-NLS-1$
+        }
+        try (ActivatorSwap swap = ActivatorSwap.install(
+            activator -> when(activator.getPreferenceStore()).thenReturn(store)))
+        {
+            tool("chat".equals(mode) ? chatGateway(sent) : questionCapturingGateway(sent)) //$NON-NLS-1$
+                .execute(params);
+        }
+        return sent.get();
+    }
+
+    @Test
+    public void testASharedQuestionCarriesTheBridgePreamble()
     {
         AtomicReference<String> sent = new AtomicReference<>();
-        Map<String, String> params = params("question", "Which catalogs exist?"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = sharedParams("Which catalogs exist?"); //$NON-NLS-1$
         tool(questionCapturingGateway(sent)).execute(params);
 
         String withPreamble = sent.get();
@@ -465,10 +526,6 @@ public class AskWorkmateToolTest
         assertTrue(withPreamble.contains("then JShellSession, then JShell with scope=eclipse")); //$NON-NLS-1$
         // The question itself must survive verbatim and come last.
         assertTrue(withPreamble.endsWith("Question:\nWhich catalogs exist?")); //$NON-NLS-1$
-
-        params.put("shareMcpTools", "false"); //$NON-NLS-1$ //$NON-NLS-2$
-        tool(questionCapturingGateway(sent)).execute(params);
-        assertEquals("Which catalogs exist?", sent.get()); //$NON-NLS-1$
     }
 
     @Test
@@ -480,7 +537,7 @@ public class AskWorkmateToolTest
         try
         {
             AtomicReference<String> sent = new AtomicReference<>();
-            tool(questionCapturingGateway(sent)).execute(params("question", "q")); //$NON-NLS-1$ //$NON-NLS-2$
+            tool(questionCapturingGateway(sent)).execute(sharedParams("q")); //$NON-NLS-1$
 
             String preamble = sent.get();
             // Names only - the full specifications are far too large to prepend.
@@ -508,7 +565,7 @@ public class AskWorkmateToolTest
     public void testPreambleWithoutAProjectShowsAnExampleThatRunsAsWritten()
     {
         AtomicReference<String> sent = new AtomicReference<>();
-        tool(questionCapturingGateway(sent)).execute(params("question", "q")); //$NON-NLS-1$ //$NON-NLS-2$
+        tool(questionCapturingGateway(sent)).execute(sharedParams("q")); //$NON-NLS-1$
 
         String preamble = sent.get();
         assertFalse("a placeholder would be executed verbatim: " + preamble, //$NON-NLS-1$
@@ -609,25 +666,6 @@ public class AskWorkmateToolTest
         assertEquals("find the usages", pushed.get()); //$NON-NLS-1$
         // The handoff answer must not read like a real answer to the question.
         assertContains(result, "chat panel", "mode='answer'"); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * The chat reads the project's own .workmate rules, so it does not need the preamble and
-     * must not be handed a wall of instructions by default - but a project without those rules
-     * has no other way to learn about the bridge, so an explicit request still works.
-     */
-    @Test
-    public void testChatModeLeavesOutTheBridgePreambleUnlessItIsAskedFor()
-    {
-        AtomicReference<String> pushed = new AtomicReference<>();
-        Map<String, String> params = modeParams("chat", "Which catalogs exist?"); //$NON-NLS-1$ //$NON-NLS-2$
-        tool(chatGateway(pushed)).execute(params);
-        assertEquals("Which catalogs exist?", pushed.get()); //$NON-NLS-1$
-
-        params.put("shareMcpTools", "true"); //$NON-NLS-1$ //$NON-NLS-2$
-        tool(chatGateway(pushed)).execute(params);
-        assertTrue(pushed.get().contains("edt.mcp.bridge=v1")); //$NON-NLS-1$
-        assertTrue(pushed.get().endsWith("Question:\nWhich catalogs exist?")); //$NON-NLS-1$
     }
 
     /**
@@ -803,6 +841,13 @@ public class AskWorkmateToolTest
         {
             return ResponseType.TEXT;
         }
+    }
+
+    private static Map<String, String> sharedParams(String question)
+    {
+        Map<String, String> params = params("question", question); //$NON-NLS-1$
+        params.put("shareMcpTools", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        return params;
     }
 
     private static Map<String, String> modeParams(String mode, String question)

@@ -89,6 +89,7 @@ def test_ask_workmate_real_answer_or_actionable_environment_error():
             "to this question, and no other text. "
             "Do not call tools."
         ),
+        "shareMcpTools": True,
         "maxToolRounds": 1,
         "timeoutSeconds": 30,
         "waitSeconds": 5,
@@ -199,6 +200,15 @@ def test_ask_workmate_real_answer_or_actionable_environment_error():
                 suggests=["Do NOT simply repeat", "get_project_errors",
                           "start a new ask_workmate job"],
             )
+            if "returned a tool call as text" in error:
+                assert failed_job(result)["owningTool"] == "ask_workmate", result.structured
+                assert result.structured["success"] is False, result.structured
+                assert result.structured["mutationOutcomeUnknown"] is True, result.structured
+                assert re.search(
+                    r"1C:Workmate returned a tool call as text after [0-5] continuation\(s\)\. "
+                    r"No tool ran from that text\. Try skillName 'edt' or ask a narrower question\.",
+                    error,
+                ), error
         else:
             raise AssertionError("unexpected ask_workmate error contract: " + error)
     else:
