@@ -45,6 +45,22 @@ class FormEditorSkipTest(unittest.TestCase):
         self.harness.needs_form_editor(lambda: None)()
         self.assertTrue(self.render().is_error, "the opt-in must end with the test that set it")
 
+    def test_both_refusal_texts_skip(self):
+        viewer = {"result": {"isError": True, "content": [{"type": "text", "text": "WYSIWYG viewer is not available"}]}}
+        with mock.patch.object(self.harness, "_post", return_value=viewer), \
+                self.assertRaises(self.harness.E2ESkip):
+            self.harness.needs_form_editor(self.render)()
+
+    def test_only_a_refused_form_render_skips(self):
+        refused = self.render()
+        succeeded = self.harness.Result({"result": {"isError": False, "content": [
+            {"type": "text", "text": "WYSIWYG page is not available"}]}})
+        self.harness.skip_without_form_editor("get_form_screenshot", succeeded)
+        for tool in ("get_form_layout", "open_editor"):
+            self.harness.skip_without_form_editor(tool, refused)
+        with self.assertRaises(self.harness.E2ESkip):
+            self.harness.skip_without_form_editor("get_form_layout_snapshot", refused)
+
     def test_another_render_error_still_fails_a_marked_test(self):
         other = {"result": {"isError": True, "content": [
             {"type": "text", "text": "WYSIWYG representation is not available for this form"}]}}
