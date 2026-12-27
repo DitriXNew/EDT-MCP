@@ -7,11 +7,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
@@ -33,7 +32,7 @@ public final class ModuleEditors implements AutoCloseable
     private final IResourceServiceProvider services = mock(IResourceServiceProvider.class);
     private volatile List<URI> unsaved = List.of();
     private final Map<URI, String> texts = new ConcurrentHashMap<>();
-    private final Map<URI, String> workbench = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final List<WorkbenchModuleEditors.Buffer> workbench = new CopyOnWriteArrayList<>();
     private volatile RuntimeException workbenchFailure;
 
     private ModuleEditors()
@@ -52,10 +51,7 @@ public final class ModuleEditors implements AutoCloseable
             {
                 throw workbenchFailure;
             }
-            synchronized (workbench)
-            {
-                return new LinkedHashMap<>(workbench);
-            }
+            return List.copyOf(workbench);
         });
         previous = IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap().put(BSL, services);
     }
@@ -79,13 +75,14 @@ public final class ModuleEditors implements AutoCloseable
     }
 
     /**
-     * An editor the workbench marks as changed while the dirty-state manager need not list it.
+     * One more editor the workbench marks as changed, while the dirty-state manager need not list it; a second call on
+     * the same path is a second editor of that module.
      *
      * @param path workspace path, {@code /Project/src/...}; {@code text} is what its document holds, {@code null} for none
      */
     public void changedInWorkbench(String path, String text)
     {
-        workbench.put(URI.createPlatformResourceURI(path, true), text);
+        workbench.add(new WorkbenchModuleEditors.Buffer(URI.createPlatformResourceURI(path, true), text));
     }
 
     /** The workbench cannot list its editors: {@code failure} is thrown; {@code null} answers again. */

@@ -388,6 +388,25 @@ public class SavedModuleSourceTest
         }
     }
 
+    /** Two editors of one module: the module is unsaved when either buffer differs from the saved file or has none. */
+    @Test public void everyBufferOfAModuleIsComparedNotOnlyTheFirst() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String[][] cases = { { "SavedFirst", SAVED, UNSAVED }, { "UnsavedFirst", UNSAVED, SAVED }, //$NON-NLS-1$ //$NON-NLS-2$
+                { "NoneFirst", null, SAVED }, { "NoneLast", SAVED, null }, { "BothSaved", SAVED, SAVED } }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            for (String[] buffers : cases)
+            {
+                project.file("src/CommonModules/" + buffers[0] + "/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                String path = "/" + project.name() + "/src/CommonModules/" + buffers[0] + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                editors.changedInWorkbench(path, buffers[1]);
+                editors.changedInWorkbench(path, buffers[2]);
+            }
+            assertEquals(List.of("SavedFirst", "UnsavedFirst", "NoneFirst", "NoneLast"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())).stream().map(uri -> uri.segment(4)).toList());
+        }
+    }
+
     private static IDirtyResource editor(URI uri, String copy, String document)
     {
         var editor = mock(IDirtyResource.class, withSettings().extraInterfaces(IDirtyResource.InitializationAware.class));

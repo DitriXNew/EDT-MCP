@@ -180,10 +180,10 @@ public final class SavedModuleSource
         Set<URI> dirty = new LinkedHashSet<>();
         manager.getDirtyResourceURIs().stream().filter(uri -> isGuardedModule(projects, uri))
             .filter(uri -> !editorMatchesSavedFile(provider, uri)).forEach(dirty::add);
-        WorkbenchModuleEditors.changed(projects).forEach((uri, text) -> {
-            if (isGuardedModule(projects, uri) && !textMatchesSavedFile(uri, text))
+        WorkbenchModuleEditors.changed(projects).forEach(buffer -> {
+            if (isGuardedModule(projects, buffer.uri()) && !textMatchesSavedFile(buffer.uri(), buffer.text()))
             {
-                dirty.add(uri);
+                dirty.add(buffer.uri());
             }
         });
         return List.copyOf(dirty);
