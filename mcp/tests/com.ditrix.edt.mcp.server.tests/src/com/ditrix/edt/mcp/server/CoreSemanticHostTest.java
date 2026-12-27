@@ -347,12 +347,18 @@ public class CoreSemanticHostTest
         assertEquals("com.ditrix.edt.mcp.server.feature", include.getAttribute("id"));
         assertEquals("0.0.0", include.getAttribute("version"));
         var category = parser.parse(root.resolve("mcp/repositories/com.ditrix.edt.mcp.server.repository/category.xml").toFile());
-        var definitions = category.getElementsByTagName("category-def");
-        boolean optionalCategory = false;
-        for (int i = 0; i < definitions.getLength(); i++) {
-            optionalCategory |= "edt-mcp-semantic".equals(((org.w3c.dom.Element) definitions.item(i)).getAttribute("name"));
+        // The optional feature is listed in the server category: the oldest supported EDT runs it.
+        var listed = category.getElementsByTagName("feature");
+        boolean inServerCategory = false;
+        for (int i = 0; i < listed.getLength(); i++) {
+            var element = (org.w3c.dom.Element) listed.item(i);
+            if ("com.ditrix.edt.mcp.server.semantic.feature".equals(element.getAttribute("id"))) {
+                inServerCategory = "edt-mcp".equals(
+                    ((org.w3c.dom.Element) element.getElementsByTagName("category").item(0)).getAttribute("name"));
+            }
         }
-        assertTrue(optionalCategory);
+        assertTrue(inServerCategory);
+        assertEquals(1, category.getElementsByTagName("category-def").getLength());
         var core = parser.parse(root.resolve("mcp/repositories/com.ditrix.edt.mcp.server.core.repository/category.xml").toFile());
         var features = core.getElementsByTagName("feature");
         assertEquals(1, features.getLength());
