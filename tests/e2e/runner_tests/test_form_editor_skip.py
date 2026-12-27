@@ -45,6 +45,13 @@ class FormEditorSkipTest(unittest.TestCase):
         self.harness.needs_form_editor(lambda: None)()
         self.assertTrue(self.render().is_error, "the opt-in must end with the test that set it")
 
+    def test_another_render_error_still_fails_a_marked_test(self):
+        other = {"result": {"isError": True, "content": [
+            {"type": "text", "text": "WYSIWYG representation is not available for this form"}]}}
+        with mock.patch.object(self.harness, "_post", return_value=other):
+            with self.assertRaises(self.harness.E2EAssertion):
+                self.snapshot.test_snapshot_common_form_returns_render_dependent_yaml()
+
     def test_a_refusal_that_must_come_before_the_editor_still_fails(self):
         with mock.patch.object(self.harness, "assert_no_diff"):
             with self.assertRaises(self.harness.E2EAssertion):
