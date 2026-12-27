@@ -358,6 +358,36 @@ public class SavedModuleSourceTest
         }
     }
 
+    /**
+     * Xtext forgets a module when the editor it listed closes, while a clone on the same document still holds the text;
+     * the workbench still marks that clone as changed.
+     */
+    @Test public void aChangedEditorTheDirtyStateManagerDoesNotListIsTakenFromTheWorkbench() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String clone = "/" + project.name() + "/src/CommonModules/Clone/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String erased = "/" + project.name() + "/src/CommonModules/Erased/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String both = "/" + project.name() + "/src/CommonModules/Both/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            project.file("src/CommonModules/Clone/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Erased/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Both/Module.bsl", SAVED); //$NON-NLS-1$
+            editors.unsaved(both);
+            editors.text(both, UNSAVED);
+            editors.changedInWorkbench(both, UNSAVED);
+            editors.changedInWorkbench(clone, UNSAVED);
+            // Typed and erased: marked as changed, yet the text equals the saved file.
+            editors.changedInWorkbench(erased, SAVED);
+            editors.changedInWorkbench("/Other/src/CommonModules/Elsewhere/Module.bsl", UNSAVED); //$NON-NLS-1$
+            assertEquals(List.of(URI.createPlatformResourceURI(both, true), URI.createPlatformResourceURI(clone, true)),
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+            // An editor without a document cannot be compared, so it is kept.
+            editors.changedInWorkbench(erased, null);
+            assertEquals(List.of(URI.createPlatformResourceURI(both, true), URI.createPlatformResourceURI(clone, true),
+                URI.createPlatformResourceURI(erased, true)), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+        }
+    }
+
     private static IDirtyResource editor(URI uri, String copy, String document)
     {
         var editor = mock(IDirtyResource.class, withSettings().extraInterfaces(IDirtyResource.InitializationAware.class));

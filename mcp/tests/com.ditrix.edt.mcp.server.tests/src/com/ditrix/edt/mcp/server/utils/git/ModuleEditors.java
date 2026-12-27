@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -17,7 +19,12 @@ import org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvid
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.ui.editor.IDirtyStateManagerExtension;
 
-/** Stands for EDT's dirty-state manager, bound to the BSL language the way production looks it up. */
+import com.ditrix.edt.mcp.server.utils.WorkbenchModuleEditors;
+
+/**
+ * Stands for EDT's dirty-state manager, bound to the BSL language the way production looks it up, and for the
+ * workbench's changed editors, which list none until {@link #changedInWorkbench} says so.
+ */
 public final class ModuleEditors implements AutoCloseable
 {
     private static final String BSL = "bsl";
@@ -26,6 +33,8 @@ public final class ModuleEditors implements AutoCloseable
     private final IResourceServiceProvider services = mock(IResourceServiceProvider.class);
     private volatile List<URI> unsaved = List.of();
     private final Map<URI, String> texts = new ConcurrentHashMap<>();
+    private final Map<URI, String> workbench = Collections.synchronizedMap(new LinkedHashMap<>());
+    private volatile RuntimeException workbenchFailure;
 
     private ModuleEditors()
     {
@@ -38,6 +47,16 @@ public final class ModuleEditors implements AutoCloseable
         when(actual.getContent(any())).thenAnswer(call -> texts.get(call.getArgument(0)));
         when(manager.getActualContentProvider()).thenReturn(actual);
         bind(manager);
+        WorkbenchModuleEditors.replaceForTest(projects -> {
+            if (workbenchFailure != null)
+            {
+                throw workbenchFailure;
+            }
+            synchronized (workbench)
+            {
+                return new LinkedHashMap<>(workbench);
+            }
+        });
         previous = IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap().put(BSL, services);
     }
 
@@ -59,6 +78,22 @@ public final class ModuleEditors implements AutoCloseable
         texts.put(URI.createPlatformResourceURI(path, true), text);
     }
 
+    /**
+     * An editor the workbench marks as changed while the dirty-state manager need not list it.
+     *
+     * @param path workspace path, {@code /Project/src/...}; {@code text} is what its document holds, {@code null} for none
+     */
+    public void changedInWorkbench(String path, String text)
+    {
+        workbench.put(URI.createPlatformResourceURI(path, true), text);
+    }
+
+    /** The workbench cannot list its editors: {@code failure} is thrown; {@code null} answers again. */
+    public void workbenchFails(RuntimeException failure)
+    {
+        workbenchFailure = failure;
+    }
+
     /** What the BSL language answers for its content provider; {@code null} when none is bound. */
     public void bind(IExternalContentProvider provider)
     {
@@ -68,6 +103,7 @@ public final class ModuleEditors implements AutoCloseable
     @Override
     public void close()
     {
+        WorkbenchModuleEditors.replaceForTest(null);
         var map = IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap();
         if (previous == null)
         {

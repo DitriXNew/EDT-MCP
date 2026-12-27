@@ -242,6 +242,22 @@ public class GitModelGuardTest
         assertEquals(ten + " and 2 more" + IDLE, GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
     }
 
+    /** A clone of an editor can hold unsaved text that the dirty-state manager no longer lists. */
+    @Test
+    public void anEditorOnlyTheWorkbenchMarksRefusesAndAWorkbenchThatCannotAnswerRefusesAsNotVerified() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        IBmModel clean = model(false);
+        when(manager.getModel(base)).thenReturn(clean);
+        editors.changedInWorkbench("/Base/src/CommonModules/Calc/Module.bsl", "// unsaved\n");
+        assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE,
+            GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
+        editors.workbenchFails(new IllegalStateException("private UI text"));
+        assertEquals("Could not verify unsaved text in module editors. Wait until EDT finishes starting. If "
+            + "this repeats, ask the user to save any edits and restart EDT",
+            GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
+    }
+
     @Test
     public void aWindowedHostThatCannotListTheEditorsRefusesAsNotVerified() throws Exception
     {
