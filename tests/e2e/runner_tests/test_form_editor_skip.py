@@ -55,8 +55,7 @@ class FormEditorSkipTest(unittest.TestCase):
                                    "content": [{"type": "text", "text": "status"}]}}
             return _REFUSED
         with mock.patch.object(self.harness, "_post", side_effect=answer), \
-                mock.patch.object(self.harness, "_validate_tool_output"), \
-                mock.patch.object(self.screenshot, "assert_no_diff"):
+                mock.patch.object(self.harness, "_validate_tool_output"):
             self.screenshot.test_screenshot_preserves_startup_modes_and_requested_properties()
 
     def test_a_capture_that_changes_render_flags_fails_even_without_the_editor(self):
@@ -66,6 +65,11 @@ class FormEditorSkipTest(unittest.TestCase):
     def test_unchanged_render_flags_then_skip_for_the_missing_editor(self):
         with self.assertRaises(self.harness.E2ESkip):
             self.flags_test(changed=False)
+
+    def test_a_capture_that_left_a_change_fails_before_the_explicit_skip(self):
+        with mock.patch.object(self.harness, "_status_porcelain", return_value=" M src/CommonForms/Form/Form.form"):
+            with self.assertRaises(self.harness.E2EAssertion):
+                self.flags_test(changed=False)
 
     def test_a_refused_render_that_left_a_change_on_disk_fails_instead_of_skipping(self):
         marked = self.snapshot.test_snapshot_common_form_returns_render_dependent_yaml
@@ -83,7 +87,7 @@ class FormEditorSkipTest(unittest.TestCase):
         gate = re.search(r'if \[ "\$EDT_LINE" = "2026\.2" \]; then\n(.*?)\n {10}fi\n', step, re.S)
         self.assertIsNotNone(gate, "the library probe must run for 2026.2 only")
         self.assertIn("EDT_MCP_FORM_EDITOR_LIBS_MISSING", gate.group(1))
-        self.assertEqual(1, step.count("EDT_MCP_FORM_EDITOR_LIBS_MISSING"), "the flag is set nowhere else")
+        self.assertEqual(1, workflow.count("EDT_MCP_FORM_EDITOR_LIBS_MISSING"), "the flag is set nowhere else")
 
     def test_without_the_ci_flag_nothing_is_skipped(self):
         with mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", ""):
