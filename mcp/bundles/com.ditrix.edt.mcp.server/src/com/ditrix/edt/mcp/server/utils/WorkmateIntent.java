@@ -6,9 +6,16 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** Recognizes brief announcements of future action, accounting for negations. */
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+
+/** Recognizes textual tool calls and brief announcements of future action. */
 final class WorkmateIntent
 {
     private WorkmateIntent()
@@ -21,6 +28,59 @@ final class WorkmateIntent
      * one of the markers below is not, and must never be thrown away by a continuation.
      */
     private static final int PLAN_TEXT_MAX_CHARS = 400;
+
+    private static final Pattern CODE_FENCE = Pattern.compile(
+        "(`{3,}+|~{3,}+)[^\\r\\n]*+\\R(.*)\\R[ \\t]{0,3}(?=\\1)(?:`++|~++)", Pattern.DOTALL); //$NON-NLS-1$
+
+    enum JsonReply
+    {
+        NONE, ANSWER, TOOL_CALL
+    }
+
+    static JsonReply classifyJson(String text)
+    {
+        if (text == null)
+        {
+            return JsonReply.NONE;
+        }
+        Matcher fence = CODE_FENCE.matcher(text);
+        String payload = fence.matches() ? fence.group(2).strip() : text;
+        if (!payload.startsWith("{") && !payload.startsWith("[") && !payload.startsWith("\"")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            return JsonReply.NONE;
+        }
+
+        try (JsonReader reader = new JsonReader(new StringReader(payload)))
+        {
+            boolean hasName = false;
+            boolean hasArguments = false;
+            if (reader.peek() == JsonToken.BEGIN_OBJECT)
+            {
+                reader.beginObject();
+                while (reader.hasNext())
+                {
+                    String key = reader.nextName();
+                    hasName |= "tool_name".equals(key) || "name".equals(key); //$NON-NLS-1$ //$NON-NLS-2$
+                    hasArguments |= "parameters".equals(key) || "arguments".equals(key); //$NON-NLS-1$ //$NON-NLS-2$
+                    reader.skipValue();
+                }
+                reader.endObject();
+            }
+            else
+            {
+                reader.skipValue();
+            }
+            if (reader.peek() != JsonToken.END_DOCUMENT)
+            {
+                return JsonReply.NONE;
+            }
+            return hasName && hasArguments ? JsonReply.TOOL_CALL : JsonReply.ANSWER;
+        }
+        catch (IOException e)
+        {
+            return JsonReply.NONE;
+        }
+    }
 
     /** The Russian negation particle that turns any of the verbs below into a refusal. */
     private static final String NEGATION_PARTICLE = "\u043D\u0435"; // не

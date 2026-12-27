@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.ProgressListener;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.WorkmateResponse;
+import com.ditrix.edt.mcp.server.utils.WorkmateIntent.JsonReply;
 
 /** Tracks accepted answers and bounded continuations within one conversation. */
 final class WorkmateConversation
@@ -18,9 +19,7 @@ final class WorkmateConversation
     }
 
     /**
-     * How many times a plan-shaped answer is pushed to continue in the SAME conversation before
-     * the last one is reported as the result. Five is Workmate's own number: its {@code
-     * DevAutopilot} drives the very same facade with {@code while (autoContinue <= 5)}.
+     * Maximum follow-up turns in the same conversation.
      */
     private static final int MAX_CONTINUATIONS = 5;
 
@@ -39,6 +38,11 @@ final class WorkmateConversation
         + "\u043F\u0440\u044F\u043C\u043E \u0441\u0435\u0439\u0447\u0430\u0441. \u041D\u0435 \u043E\u043F\u0438\u0441\u044B\u0432\u0430\u0439 \u043D\u0430\u043C\u0435\u0440\u0435\u043D\u0438\u044F \u0438 \u043D\u0435 \u043F\u0438\u0448\u0438 " //$NON-NLS-1$
         + "\u043F\u043B\u0430\u043D. \u0415\u0441\u043B\u0438 \u043D\u0443\u0436\u043D\u044B\u0439 \u0438\u043D\u0441\u0442\u0440\u0443\u043C\u0435\u043D\u0442 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D, " //$NON-NLS-1$
         + "\u043E\u0442\u0432\u0435\u0442\u044C \u0438\u0437 \u0441\u043E\u0431\u0441\u0442\u0432\u0435\u043D\u043D\u044B\u0445 \u0437\u043D\u0430\u043D\u0438\u0439."; //$NON-NLS-1$
+
+    private static final String TEXT_TOOL_CALL_EFFECT = "No tool ran from that text."; //$NON-NLS-1$
+    private static final String TEXT_TOOL_CALL_PROMPT =
+        "Your previous message was a tool call written as text. " + TEXT_TOOL_CALL_EFFECT //$NON-NLS-1$
+            + " Make a real tool call or answer the original question in plain words."; //$NON-NLS-1$
 
     @FunctionalInterface
     interface TurnSender
@@ -71,10 +75,11 @@ final class WorkmateConversation
                 return result.finish(continuations, false, progress);
             }
             session = turn.session;
-            message = CONTINUATION_PROMPT;
+            message = result.lastTextWasToolCall ? TEXT_TOOL_CALL_PROMPT : CONTINUATION_PROMPT;
             continuations++;
-            progress.onProgress("Workmate answered with an intention rather than a result; " //$NON-NLS-1$
-                + "continuing the same conversation (" + continuations + " of " //$NON-NLS-1$ //$NON-NLS-2$
+            String reason = result.lastTextWasToolCall ? "Workmate wrote a tool call as text." //$NON-NLS-1$
+                : "Workmate answered with an intention rather than a result."; //$NON-NLS-1$
+            progress.onProgress(reason + " Continuing the same conversation (" + continuations + " of " //$NON-NLS-1$ //$NON-NLS-2$
                 + MAX_CONTINUATIONS + ")."); //$NON-NLS-1$
         }
     }
@@ -85,6 +90,7 @@ final class WorkmateConversation
         private String answer;
         private String reasoning;
         private String lastAnnouncement;
+        private boolean lastTextWasToolCall;
         private boolean declaredFinal;
         // Nullable on purpose: "the platform did not report a count" is not "zero", and the
         // renderer omits the field for the former. One turn without a count makes the whole
@@ -94,26 +100,23 @@ final class WorkmateConversation
         boolean accept(Turn turn)
         {
             assistantMessages = addMessages(assistantMessages, turn.messages);
-            // The DECLARATION wins: a turn that marked itself final is final, whatever it
-            // sounds like. Only an undeclared turn is judged by phrasing.
             boolean declared = WorkmateFinality.declaresFinal(turn.text);
             String stripped = WorkmateFinality.stripFinalMarker(turn.text);
-            // A marker with no answer in front of it is not an answer: accepting it would
-            // report emptiness as a result, or fall back to an earlier announcement.
-            declaredFinal = declared && stripped != null;
-            boolean isAnswer =
-                stripped != null && (declared || !WorkmateIntent.needsContinuation(turn.text));
-            // Two DIFFERENT things are remembered, and the difference is the whole point of
-            // this loop: an accepted answer, and the last announcement. A later empty turn
-            // must not erase an answer already produced - but an announcement must never be
-            // promoted to "the answer" just because nothing better followed it, which is the
-            // very behaviour issue #427 reported.
+            if (stripped == null)
+            {
+                return false;
+            }
+            JsonReply json = WorkmateIntent.classifyJson(stripped);
+            lastTextWasToolCall = json == JsonReply.TOOL_CALL;
+            declaredFinal = declared && !lastTextWasToolCall;
+            boolean isAnswer = !lastTextWasToolCall
+                && (declared || json == JsonReply.ANSWER || !WorkmateIntent.needsContinuation(turn.text));
             if (isAnswer)
             {
                 answer = stripped;
                 reasoning = turn.reasoning;
             }
-            else if (stripped != null)
+            else if (!lastTextWasToolCall)
             {
                 lastAnnouncement = stripped;
             }
@@ -123,6 +126,12 @@ final class WorkmateConversation
         WorkmateResponse finish(int continuations, boolean wentQuiet, ProgressListener progress)
             throws GatewayException
         {
+            if (lastTextWasToolCall)
+            {
+                throw GatewayException.failedAfterDispatch("1C:Workmate returned a tool call as text after " //$NON-NLS-1$
+                    + continuations + " continuation(s). " + TEXT_TOOL_CALL_EFFECT //$NON-NLS-1$
+                    + " Try skillName '" + WorkmateGateway.DEFAULT_SKILL + "' or ask a narrower question."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
             if (answer == null && lastAnnouncement != null && !wentQuiet)
             {
                 // Workmate said something every time and never finished. Reporting its last

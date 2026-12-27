@@ -54,7 +54,8 @@ final class WorkmatePrompts
                 + "selected: none; detected public constructors: " //$NON-NLS-1$
                 + WorkmateFailures.publicConstructorShapes(requestClass));
         }
-        Object requestProject = WorkmateCompatibility.projectArgument(requestConstructor.getParameterTypes()[0],
+        Class<?> projectParameterType = requestConstructor.getParameterTypes()[0];
+        Object requestProject = WorkmateCompatibility.projectArgument(projectParameterType,
             project, "SendUserMessageRequest"); //$NON-NLS-1$
         Class<?> cancellationTokenClass = WorkmateBundles.requireClass(aiBundle, WorkmateCancellation.CANCELLATION_TOKEN);
         Method sendAsync = WorkmateCompatibility.findSendAsync(facadeClass, requestClass, cancellationTokenClass);
@@ -70,25 +71,12 @@ final class WorkmatePrompts
         }
         Class<?> resultClass = WorkmateBundles.requireClass(aiBundle, SEND_RESULT);
 
-        String effectiveSkill =
-            skillName == null || skillName.isEmpty() ? WorkmateGateway.DEFAULT_SKILL : skillName;
+        String effectiveSkill = effectiveSkill(skillName, projectParameterType);
         return (message, session) -> {
             Object request = WorkmateReflection.create(requestConstructor, requestProject,
                 message + WorkmateFinality.FINALITY_INSTRUCTION, session,
                 session == null,
-                // chat = FALSE matches Workmate's OWN default (ConversationFacade maps a null
-                // getChat() to false), and it is NOT what decides whether Workmate works the
-                // task with its tools: with TRUE and with FALSE alike, a "raw" request came
-                // back in ~1.2 s with assistantMessages = 1 and no tool round at all.
-                //
-                // The SKILL is what decides it, measured live against Workmate 1.0.5. Under
-                // ConversationFacade's own default "raw" the cloud answers from the model
-                // alone. Under WorkmateGateway.DEFAULT_SKILL the same facade runs Workmate's full tool loop:
-                // the model called JShellManual, JShellSession and JShell, reached this plugin
-                // through IEdtMcpBridge and answered from real EDT-MCP output (7 assistant
-                // messages). Not every name is accepted - "chat"/"agent"/"git-review" are
-                // refused by the cloud with "Failed to create conversation" in ~35 ms - so do
-                // not treat this as a free-form field.
+                // The skill selects the tool loop. The chat flag stays at the facade's default.
                 effectiveSkill, Boolean.FALSE, maxToolRounds);
 
             if (session == null)
@@ -101,6 +89,16 @@ final class WorkmatePrompts
                     : "Asked Workmate to continue in the same conversation.", //$NON-NLS-1$
                 progress, dispatched);
         };
+    }
+
+    static String effectiveSkill(String skillName, Class<?> projectParameterType)
+    {
+        if (skillName != null && !skillName.isEmpty())
+        {
+            return skillName;
+        }
+        return WorkmateCompatibility.takesEclipseProject(projectParameterType)
+            ? WorkmateGateway.DEFAULT_SKILL : WorkmateGateway.LEGACY_DEFAULT_SKILL;
     }
 
     private static void commitQuestion(long deadlineNanos, ProgressListener progress) throws GatewayException

@@ -121,12 +121,11 @@ public class AskWorkmateToolTest
         assertTrue(modeDescription.contains("chat")); //$NON-NLS-1$
         assertTrue(modeDescription.contains("NOT returned here")); //$NON-NLS-1$
 
-        // The default skill is what makes Workmate run its tool loop at all, so the
-        // schema must name it rather than say "Workmate's default".
         String skillDescription = properties.getAsJsonObject("skillName") //$NON-NLS-1$
             .get("description").getAsString(); //$NON-NLS-1$
-        assertTrue(skillDescription.contains(WorkmateGateway.DEFAULT_SKILL));
-        assertTrue(skillDescription.contains("answers from the model alone")); //$NON-NLS-1$
+        assertEquals("Optional Workmate skill name. Defaults to 'edt' on the current API " //$NON-NLS-1$
+            + "and 'custom' on the legacy API. The 'raw' skill answers from the model alone.", //$NON-NLS-1$
+            skillDescription);
 
         JsonArray required = schema.getAsJsonArray("required"); //$NON-NLS-1$
         assertEquals(0, required.size());

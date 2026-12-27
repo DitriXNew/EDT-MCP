@@ -188,6 +188,7 @@ public class AgentTextOwnersTest
             "utils/ModuleRollback.java"), //$NON-NLS-1$
         excluded(TOOL_STEP, "the rollback did not run", "utils/ModuleRollback.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(TOOL_STEP, " never ran", "utils/WrittenObjectMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(TOOL_STEP, "No tool ran from that text.", "utils/WorkmateConversation.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // What state something EDT runs is in, not what became of the call.
         excluded(STATE, "has not started", "tools/impl/CleanProjectTool.java", "utils/ProjectContext.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "utils/StandaloneServerRestoration.java", "utils/StartingLaunches.java"), //$NON-NLS-1$ //$NON-NLS-2$

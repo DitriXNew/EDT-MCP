@@ -165,10 +165,9 @@ public class AskWorkmateTool implements IMcpTool
                     + "rounds; it applies per assistant turn, so a conversation continued to " //$NON-NLS-1$
                     + "reach a final answer spends it again on each turn.") //$NON-NLS-1$
             .stringProperty(KEY_SKILL_NAME,
-                "Optional Workmate skill name. Omit to use '" //$NON-NLS-1$
-                    + WorkmateGateway.DEFAULT_SKILL + "', the skill under which Workmate runs " //$NON-NLS-1$
-                    + "its own tool loop; Workmate's plain 'raw' skill answers from the model " //$NON-NLS-1$
-                    + "alone and inspects nothing.") //$NON-NLS-1$
+                "Optional Workmate skill name. Defaults to '" + WorkmateGateway.DEFAULT_SKILL //$NON-NLS-1$
+                    + "' on the current API and '" + WorkmateGateway.LEGACY_DEFAULT_SKILL //$NON-NLS-1$
+                    + "' on the legacy API. The 'raw' skill answers from the model alone.") //$NON-NLS-1$
             .integerProperty(KEY_TIMEOUT_SECONDS,
                 "Total wall-clock budget for the background job across all get_job_status " //$NON-NLS-1$
                     + "polls, in seconds; defaults to " + DEFAULT_TIMEOUT_SECONDS //$NON-NLS-1$
