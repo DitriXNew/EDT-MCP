@@ -107,6 +107,20 @@ public class MessagesParityTest
         }
     }
 
+    /** The label stays true whatever a client is called, so neither locale names one. */
+    @Test
+    public void testPlainTextModeLabelNamesNoClient() throws IOException
+    {
+        Properties english = loadProperties(PREFS_EN);
+        Properties russian = loadProperties(PREFS_RU);
+        assertEquals("Plain text mode (legacy)", english.getProperty("GeneralTab_PlainTextMode"));
+        assertEquals("\u0420\u0435\u0436\u0438\u043c \u043f\u0440\u043e\u0441\u0442\u043e\u0433\u043e "
+            + "\u0442\u0435\u043a\u0441\u0442\u0430 (\u0443\u0441\u0442\u0430\u0440\u0435\u0432\u0448\u0438\u0439)",
+            russian.getProperty("GeneralTab_PlainTextMode"));
+        assertFalse(english.getProperty("GeneralTab_PlainTextMode_Tooltip").contains("Cursor"));
+        assertFalse(russian.getProperty("GeneralTab_PlainTextMode_Tooltip").contains("Cursor"));
+    }
+
     /** The tag dialogs' NLS bundle: English keys == Russian keys. */
     @Test
     public void testTagsUiMessagesKeyParity() throws IOException

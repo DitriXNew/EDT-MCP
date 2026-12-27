@@ -178,7 +178,7 @@ public final class ToolInvocation
                     signal = call != null ? call.consumeUserSignal() : null;
                 }
 
-                // Check if plain text mode is enabled (Cursor compatibility).
+                // Check if plain text mode (legacy) is enabled.
                 boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
 
                 // Return response based on tool's declared response type

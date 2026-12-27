@@ -70,6 +70,7 @@ public class ToolsTabProvenanceTest
         setField("destructiveAllowedTools", new HashSet<String>());
         setField("currentSpinners", new ArrayList<>());
         setField("pendingValues", new LinkedHashMap<>());
+        setField("toolList", new ToolsTabModel(ToolGroup::getToolNames));
         setField("treeViewer", mock(CheckboxTreeViewer.class));
         presetCombo = mock(Combo.class);
         setField("presetCombo", presetCombo);

@@ -25,7 +25,7 @@ progressive-disclosure visibility and does not enable disabled tools:
 | **Comparison** | Three-way configuration comparison: start one against two git revisions, expand a node, and read or author the merge-rules file | `compare_configurations`, `get_comparison_node`, `merge_rules` |
 | **Git** | Git operations: the `git` command tool (disabled by default), branch listing/switching, and the branch-to-infobase binding | `git`, `list_git_branches`, `switch_git_branch`, `create_git_branch`, `set_branch_infobase` |
 
-Enable or disable entire groups or individual tools from the **Tools** tab in **Window → Preferences → MCP Server**. Disabled tools are filtered out of `tools/list` responses. If a client calls a disabled tool directly through `tools/call`, the server returns a message explaining that the tool is disabled.
+Enable or disable entire groups or individual tools from the **Tools** tab in **Window → Preferences → MCP Server**. The search field above the tool tree lists the tools whose name contains the text, without their groups; clearing it brings the groups back. **Enable all**, **Disable all** and the presets always act on every tool, not only on the found ones. Disabled tools are filtered out of `tools/list` responses. If a client calls a disabled tool directly through `tools/call`, the server returns a message explaining that the tool is disabled.
 
 `open_editor` additionally requires **Allow UI navigation** in **MCP Server > General**
 (off by default). It opens metadata objects, members and managed forms by `fqn`, or a BSL module
