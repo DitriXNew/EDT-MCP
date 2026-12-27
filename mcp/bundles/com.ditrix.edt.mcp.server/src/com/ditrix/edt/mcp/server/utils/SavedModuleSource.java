@@ -4,6 +4,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +23,7 @@ import org.eclipse.emf.ecore.resource.URIConverter;
 import org.eclipse.emf.ecore.resource.URIHandler;
 import org.eclipse.xtext.resource.IExternalContentSupport;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.ui.editor.IDirtyStateManagerExtension;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -160,12 +162,89 @@ public final class SavedModuleSource
         return HostKind.current() != HostKind.HEADLESS && hasEditorContent(BslModuleModels.moduleUri(file));
     }
 
+    /**
+     * The BSL modules of {@code projects} whose open editors hold unsaved text, from any thread and without the UI.
+     * For a windowed host: a dirty-state manager that is missing or cannot list its files throws, and so does a
+     * workbench that cannot list its changed editors in time, so that no caller takes either for clean. Both are asked:
+     * Xtext keeps one editor per module and forgets the module when that editor closes, even while a clone of it still
+     * holds the text. Xtext lists an editor once an edit might start (content assist is enough), so an editor whose text
+     * equals the saved file is left out; editors of other projects are neither read nor compared.
+     */
+    public static List<URI> dirtyModuleUris(Set<String> projects)
+    {
+        IExternalContentSupport.IExternalContentProvider provider = editorContent(BslModuleUtils.BSL_LOOKUP_URI);
+        if (!(provider instanceof IDirtyStateManagerExtension manager))
+        {
+            throw new IllegalStateException("The BSL language has no dirty-state manager that lists its files"); //$NON-NLS-1$
+        }
+        Set<URI> dirty = new LinkedHashSet<>();
+        manager.getDirtyResourceURIs().stream().filter(uri -> isGuardedModule(projects, uri))
+            .filter(uri -> !editorMatchesSavedFile(provider, uri)).forEach(dirty::add);
+        WorkbenchModuleEditors.changed(projects).forEach(buffer -> {
+            if (isGuardedModule(projects, buffer.uri()) && !textMatchesSavedFile(buffer.uri(), buffer.text()))
+            {
+                dirty.add(buffer.uri());
+            }
+        });
+        return List.copyOf(dirty);
+    }
+
+    private static boolean isGuardedModule(Set<String> projects, URI uri)
+    {
+        return isBslModule(uri) && projects.contains(new Path(uri.toPlatformString(true)).segment(0));
+    }
+
+    /**
+     * True only when the text the editor holds now equals the saved file, a UTF-8 BOM aside; anything else keeps the
+     * editor. The manager's own {@code getContent} is the copy Xtext took at its last state update, which typing in a
+     * method body does not refresh; the actual content provider reads the editor's document.
+     */
+    private static boolean editorMatchesSavedFile(IExternalContentSupport.IExternalContentProvider provider, URI uri)
+    {
+        try
+        {
+            IExternalContentSupport.IExternalContentProvider actual = provider.getActualContentProvider();
+            return textMatchesSavedFile(uri, actual == null ? null : actual.getContent(uri));
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+    }
+
+    /** True only when {@code editor} equals the saved file of {@code uri}, a UTF-8 BOM aside. */
+    private static boolean textMatchesSavedFile(URI uri, String editor)
+    {
+        try
+        {
+            IFile file = editor == null ? null : ProjectContext.workspaceFile(new Path(uri.toPlatformString(true)));
+            if (file == null || !file.exists())
+            {
+                return false;
+            }
+            return withoutBom(editor).equals(BslModuleText.readSavedTextStrict(file));
+        }
+        catch (Exception e)
+        {
+            return false;
+        }
+    }
+
+    private static String withoutBom(String text)
+    {
+        return text.startsWith("\uFEFF") ? text.substring(1) : text; //$NON-NLS-1$
+    }
+
     private static boolean hasEditorContent(URI uri)
     {
-        IResourceServiceProvider services = IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(uri);
-        IExternalContentSupport.IExternalContentProvider provider = services == null ? null
-            : services.get(IExternalContentSupport.IExternalContentProvider.class);
+        IExternalContentSupport.IExternalContentProvider provider = editorContent(uri);
         return provider != null && provider.hasContent(uri);
+    }
+
+    private static IExternalContentSupport.IExternalContentProvider editorContent(URI uri)
+    {
+        IResourceServiceProvider services = IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(uri);
+        return services == null ? null : services.get(IExternalContentSupport.IExternalContentProvider.class);
     }
 
     static boolean isBslModule(URI uri)

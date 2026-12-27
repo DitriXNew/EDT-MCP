@@ -14,14 +14,20 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider;
+import org.eclipse.xtext.ui.editor.IDirtyStateManagerExtension;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -31,12 +37,14 @@ import org.junit.rules.TemporaryFolder;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.NotReadyReason;
+import com.google.gson.JsonParser;
 
 public class GitModelGuardTest
 {
@@ -46,22 +54,26 @@ public class GitModelGuardTest
     private static final String RECOVERY = "Check list_projects and wait briefly for 'ready'. If a project's model "
         + "stays unreadable, ask the user to save any edits first, then run clean_project on it or close and reopen "
         + "the project in EDT";
+    private static final String IDLE = " (if such an editor shows no unsaved changes, close it)";
 
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
 
     private final IBmModelManager manager = mock(IBmModelManager.class);
     private ActivatorSwap swap;
+    private ModuleEditors editors;
 
     @Before
     public void installManager() throws Exception
     {
         swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+        editors = ModuleEditors.install();
     }
 
     @After
     public void restoreManager() throws Exception
     {
+        editors.close();
         swap.close();
     }
 
@@ -143,6 +155,196 @@ public class GitModelGuardTest
         assertEquals("Unsaved EDT model changes in 'Dirty'. "
             + "Could not verify unsaved EDT model changes in 'Absent', 'Broken', 'Unknown'. "
             + RECOVERY, result.getMessage());
+    }
+
+    @Test
+    public void unsavedModuleEditorsRefuseWhileTheModelsAreClean() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        IProject extension = project("Tests", EXTENSION);
+        IBmModel clean = model(false);
+        when(manager.getModel(any(IProject.class))).thenReturn(clean);
+        editors.unsaved("/Base/src/Catalogs/Goods/ObjectModule.bsl", "/Base/src/CommonModules/Calc/Module.bsl");
+        var refusal = assertThrows(GitModelGuard.Refusal.class,
+            () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base, extension)));
+        assertEquals("Unsaved module editors in 'Base': Catalog.Goods ObjectModule, CommonModule.Calc Module" + IDLE,
+            refusal.getMessage());
+        assertEquals("EDT did not start switch_git_branch: " + refusal.getMessage() + ". Nothing ran. Ask the user to "
+            + "save or discard the edits in EDT. Retry the same call once that is done.",
+            JsonParser.parseString(refusal.nothingChanged("switch_git_branch")).getAsJsonObject().get("error")
+                .getAsString());
+        assertEquals(refusal.getMessage() + ". Ask the user to save or discard the edits in EDT",
+            refusal.afterCreation());
+
+        // A sibling of the addressed project, a Cyrillic module name and a stray file outside the metadata tree.
+        editors.unsaved("/Tests/src/CommonModules/\u0426\u0435\u043d\u044b/Module.bsl", "/Tests/notes/draft.bsl",
+            "/Base/src/CommonModules/Calc/Module.bsl");
+        assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module; 'Tests': "
+            + "CommonModule.\u0426\u0435\u043d\u044b Module, notes/draft.bsl (outsideMetadata)" + IDLE,
+            GitModelGuard.refusal(List.of(base, extension), p -> NotReadyReason.NONE).getMessage());
+    }
+
+    @Test
+    public void editorsOutsideTheGuardedProjectsAndOtherFilesDoNotCount() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        IProject closed = project("Closed", CONFIGURATION);
+        when(closed.isOpen()).thenReturn(false);
+        IBmModel clean = model(false);
+        when(manager.getModel(base)).thenReturn(clean);
+        var projects = List.of(base, closed, project("Plain", "other.nature"));
+        editors.unsaved("/Base2/src/CommonModules/Calc/Module.bsl", "/Closed/src/CommonModules/Calc/Module.bsl",
+            "/Plain/src/CommonModules/Calc/Module.bsl", "/Base/src/CommonModules/Calc/Calc.mdo");
+        assertNull(GitModelGuard.refusal(projects, p -> NotReadyReason.NONE));
+        editors.unsaved("/Base2/src/CommonModules/Calc/Module.bsl", "/Base/src/CommonModules/Calc/Module.bsl");
+        assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE,
+            GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
+    }
+
+    @Test
+    public void unsavedModuleTextJoinsTheModelPartWhetherItIsDirtyUnverifiedOrNotStarted() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        editors.unsaved("/Base/src/CommonModules/Calc/Module.bsl");
+        String text = "Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE;
+        assertEquals(text,
+            GitModelGuard.refusal(List.of(base), p -> NotReadyReason.CONTEXT_NOT_STARTED).getMessage());
+        var unverified = GitModelGuard.refusal(List.of(base), p -> NotReadyReason.CONTEXT_STARTING);
+        assertEquals(text + ". Could not verify unsaved EDT model changes in 'Base'. " + RECOVERY,
+            unverified.getMessage());
+        assertTrue(unverified.nothingChanged("git pull").contains("Ask the user to save or discard the edits in EDT."));
+        IBmModel dirty = model(true);
+        when(manager.getModel(base)).thenReturn(dirty);
+        assertEquals("Unsaved EDT model changes in 'Base'. " + text,
+            GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
+    }
+
+    @Test
+    public void aLongListOfModulesIsCutAtTenAndCounted() throws Exception
+    {
+        IBmModel clean = model(false);
+        when(manager.getModel(any(IProject.class))).thenReturn(clean);
+        var projects = List.of(project("Base", CONFIGURATION), project("Tests", EXTENSION));
+        var paths = new ArrayList<String>();
+        var names = new ArrayList<String>();
+        for (char letter = 'A'; letter < 'J'; letter++)
+        {
+            paths.add("/Base/src/CommonModules/" + letter + "/Module.bsl");
+            names.add("CommonModule." + letter + " Module");
+        }
+        paths.add("/Tests/src/CommonModules/K/Module.bsl");
+        String ten = "Unsaved module editors in 'Base': " + String.join(", ", names) + "; 'Tests': CommonModule.K Module";
+        editors.unsaved(paths.toArray(String[]::new));
+        assertEquals(ten + IDLE, GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
+        paths.add("/Tests/src/CommonModules/L/Module.bsl");
+        paths.add("/Tests/src/CommonModules/M/Module.bsl");
+        editors.unsaved(paths.toArray(String[]::new));
+        assertEquals(ten + " and 2 more" + IDLE, GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
+    }
+
+    /** A clone of an editor can hold unsaved text that the dirty-state manager no longer lists. */
+    @Test
+    public void anEditorOnlyTheWorkbenchMarksRefusesAndAWorkbenchThatCannotAnswerRefusesAsNotVerified() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        IBmModel clean = model(false);
+        when(manager.getModel(base)).thenReturn(clean);
+        editors.changedInWorkbench("/Base/src/CommonModules/Calc/Module.bsl", "// unsaved\n");
+        assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE,
+            GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
+        editors.workbenchFails(new IllegalStateException("private UI text"));
+        assertEquals("Could not verify unsaved text in module editors. Wait until EDT has started and its window "
+            + "responds. If this repeats, ask the user to save any edits and restart EDT",
+            GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE).getMessage());
+    }
+
+    @Test
+    public void aWindowedHostThatCannotListTheEditorsRefusesAsNotVerified() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        IBmModel clean = model(false);
+        when(manager.getModel(base)).thenReturn(clean);
+        assertNull(GitModelGuard.refusal(List.of(base), p -> NotReadyReason.NONE));
+        var failing = mock(IExternalContentProvider.class,
+            withSettings().extraInterfaces(IDirtyStateManagerExtension.class));
+        when(((IDirtyStateManagerExtension)failing).getDirtyResourceURIs())
+            .thenThrow(new IllegalStateException("private service text"));
+        var unlinked = mock(IExternalContentProvider.class,
+            withSettings().extraInterfaces(IDirtyStateManagerExtension.class));
+        when(((IDirtyStateManagerExtension)unlinked).getDirtyResourceURIs())
+            .thenThrow(new NoClassDefFoundError("private bundle text"));
+        String unverified = "Could not verify unsaved text in module editors. Wait until EDT has started and its window "
+            + "responds. If this repeats, ask the user to save any edits and restart EDT";
+        try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call())
+        {
+            git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
+                .setCommitter("t", "t@example.invalid").call();
+            git.branchCreate().setName("target").call();
+            var repo = git.getRepository();
+            // No provider, a provider without the list, one that fails, and one whose classes cannot load.
+            for (var provider : Arrays.asList(null, mock(IExternalContentProvider.class), failing, unlinked))
+            {
+                Class<?> thrown = provider == unlinked ? NoClassDefFoundError.class : IllegalStateException.class;
+                try (PluginLog logged = PluginLog.of(s -> s.getMessage().startsWith("Cannot list unsaved module editors")))
+                {
+                    editors.bind(provider);
+                    var refusal = assertThrows(GitModelGuard.Refusal.class,
+                        () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base)));
+                    assertEquals(unverified, refusal.getMessage());
+                    assertTrue(refusal.nothingChanged("git pull").contains(". Nothing ran. Retrying is safe"));
+                    var result = GitCheckoutSupport.checkout(base, repo, "refs/heads/target",
+                        GitCheckoutSupport.CheckoutSteps.NONE);
+                    assertTrue(String.valueOf(result.jobError()), result.jobError() instanceof GitModelGuard.Refusal);
+                    assertEquals(unverified, result.jobError().getMessage());
+                    assertFalse(result.ranToCompletion());
+                    assertEquals("refs/heads/trunk", repo.getFullBranch());
+                    GitModelGuard.check(HostKind.HEADLESS, () -> List.of(base));
+                    // No EDT project in the work tree: no editor to ask about.
+                    assertNull(GitModelGuard.refusal(List.of(project("Plain", "other.nature")), p -> NotReadyReason.NONE));
+                    // One warning per failed lookup: the exception type only, no message, no attached throwable.
+                    assertFalse(logged.records().isEmpty());
+                    for (IStatus status : logged.records())
+                    {
+                        assertEquals(IStatus.WARNING, status.getSeverity());
+                        assertEquals("Cannot list unsaved module editors before Git: " + thrown.getName(), status.getMessage());
+                        assertNull(status.getException());
+                        assertFalse(status.getMessage().contains("private"));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void checkoutJobReadsTheEditorsAgainAfterAdmission() throws Exception
+    {
+        IProject project = project("Typed1658", CONFIGURATION);
+        IBmModel clean = model(false);
+        when(manager.getModel(project)).thenReturn(clean);
+        try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call())
+        {
+            git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
+                .setCommitter("t", "t@example.invalid").call();
+            git.branchCreate().setName("target").call();
+            var repo = git.getRepository();
+            assertNull(GitModelGuard.checkoutRefusal("switch_git_branch", project, repo.getWorkTree()));
+            var result = GitCheckoutSupport.checkout(project, repo, "refs/heads/target",
+                new GitCheckoutSupport.CheckoutSteps()
+                {
+                    @Override
+                    public boolean beforeCheckout()
+                    {
+                        editors.unsaved("/Typed1658/src/CommonModules/Calc/Module.bsl");
+                        return true;
+                    }
+                });
+            assertTrue(result.jobError() instanceof GitModelGuard.Refusal);
+            assertEquals("Unsaved module editors in 'Typed1658': CommonModule.Calc Module" + IDLE,
+                result.jobError().getMessage());
+            assertFalse(result.ranToCompletion());
+            assertFalse(CheckoutReloads.isPending(project.getName()));
+            assertEquals("refs/heads/trunk", repo.getFullBranch());
+        }
     }
 
     @Test

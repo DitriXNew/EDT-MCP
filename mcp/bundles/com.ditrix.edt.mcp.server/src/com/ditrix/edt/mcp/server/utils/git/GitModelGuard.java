@@ -3,24 +3,33 @@
 package com.ditrix.edt.mcp.server.utils.git;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.Path;
+import org.eclipse.emf.common.util.URI;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.NotReadyReason;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 import com.ditrix.edt.mcp.server.utils.UnsavedModelContexts;
 import com.ditrix.edt.mcp.server.utils.WorkHold;
 
@@ -32,6 +41,11 @@ public final class GitModelGuard
     private static final String RETRY = "Check list_projects and wait briefly for 'ready'. If a project's model " //$NON-NLS-1$
         + "stays unreadable, ask the user to save any edits first, then " + BmModelResolver.MODEL_RECOVERY; //$NON-NLS-1$
     private static final String UNVERIFIED = "Could not verify unsaved EDT model changes in this work tree. " + RETRY; //$NON-NLS-1$
+    private static final String EDITORS_UNVERIFIED = "Could not verify unsaved text in module editors. Wait until " //$NON-NLS-1$
+        + "EDT has started and its window responds. If this repeats, ask the user to save any edits and " //$NON-NLS-1$
+        + "restart EDT"; //$NON-NLS-1$
+    private static final String IDLE_EDITOR = " (if such an editor shows no unsaved changes, close it)"; //$NON-NLS-1$
+    private static final int MAX_NAMED_MODULES = 10;
 
     private GitModelGuard()
     {
@@ -126,6 +140,7 @@ public final class GitModelGuard
     /** Inspect one model per read transaction. Never nest transactions or keep one across Git or a refresh. */
     static Refusal refusal(List<IProject> projects, Function<IProject, NotReadyReason> context)
     {
+        Set<String> guarded = new HashSet<>();
         Set<String> dirty = new TreeSet<>();
         Set<String> unknown = new TreeSet<>();
         for (IProject project : projects)
@@ -141,6 +156,7 @@ public final class GitModelGuard
                 {
                     continue;
                 }
+                guarded.add(project.getName());
                 if (applicable == null)
                 {
                     unknown.add(project.getName());
@@ -173,17 +189,70 @@ public final class GitModelGuard
                 unknown.add(project.getName());
             }
         }
-        if (dirty.isEmpty() && unknown.isEmpty())
+        List<String> edits = new ArrayList<>();
+        List<String> unverified = new ArrayList<>();
+        if (!dirty.isEmpty())
+        {
+            edits.add("Unsaved EDT model changes in '" + String.join("', '", dirty) + "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        if (!unknown.isEmpty())
+        {
+            unverified.add("Could not verify unsaved EDT model changes in '" //$NON-NLS-1$
+                + String.join("', '", unknown) + "'. " + RETRY); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (!guarded.isEmpty())
+        {
+            try
+            {
+                String modules = unsavedModules(guarded, SavedModuleSource.dirtyModuleUris(guarded));
+                if (modules != null)
+                {
+                    edits.add(modules);
+                }
+            }
+            catch (RuntimeException | LinkageError e) // A failed editor check is not a clean editor. Never echo its text.
+            {
+                Log.warning("Cannot list unsaved module editors before Git: " + e.getClass().getName()); //$NON-NLS-1$
+                unverified.add(EDITORS_UNVERIFIED);
+            }
+        }
+        boolean edited = !edits.isEmpty();
+        edits.addAll(unverified);
+        return edits.isEmpty() ? null : new Refusal(String.join(". ", edits), edited); //$NON-NLS-1$
+    }
+
+    /** Names the modules of {@code projects} by their address, never by a file system path; {@code null} for none. */
+    private static String unsavedModules(Set<String> projects, List<URI> dirtyModules)
+    {
+        Map<String, Set<String>> byProject = new TreeMap<>();
+        for (URI uri : dirtyModules)
+        {
+            var path = new Path(uri.toPlatformString(true));
+            if (projects.contains(path.segment(0)))
+            {
+                byProject.computeIfAbsent(path.segment(0), name -> new TreeSet<>())
+                    .add(ModuleAddressAnswer.ofPath(path.removeFirstSegments(1).toString()).label());
+            }
+        }
+        if (byProject.isEmpty())
         {
             return null;
         }
-        String edits = dirty.isEmpty() ? "" : "Unsaved EDT model changes in '" //$NON-NLS-1$ //$NON-NLS-2$
-            + String.join("', '", dirty) + "'"; //$NON-NLS-1$ //$NON-NLS-2$
-        if (unknown.isEmpty())
+        List<String> shown = new ArrayList<>();
+        int left = MAX_NAMED_MODULES;
+        int total = 0;
+        for (var entry : byProject.entrySet())
         {
-            return new Refusal(edits, true);
+            var labels = entry.getValue().stream().limit(left).toList();
+            if (!labels.isEmpty())
+            {
+                shown.add("'" + entry.getKey() + "': " + String.join(", ", labels)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+            left -= labels.size();
+            total += entry.getValue().size();
         }
-        return new Refusal((edits.isEmpty() ? "" : edits + ". ") + "Could not verify unsaved EDT model changes in '" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + String.join("', '", unknown) + "'. " + RETRY, !dirty.isEmpty()); //$NON-NLS-1$ //$NON-NLS-2$
+        return "Unsaved module editors in " + String.join("; ", shown) //$NON-NLS-1$ //$NON-NLS-2$
+            + (total > MAX_NAMED_MODULES ? " and " + (total - MAX_NAMED_MODULES) + " more" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + IDLE_EDITOR;
     }
 }

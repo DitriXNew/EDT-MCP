@@ -167,6 +167,15 @@ public final class BslModuleText
     }
 
     /**
+     * Strict read of the saved file, bypassing the workspace cache: a leading UTF-8 BOM is dropped and malformed
+     * bytes throw, so a caller comparing against it never takes a replaced character for a match.
+     */
+    public static String readSavedTextStrict(IFile file) throws Exception
+    {
+        return decodeText(file.getContents(true), file, true);
+    }
+
+    /**
      * Decodes bytes just written to {@code file} exactly as {@link #readFileText(IFile)} would decode them when it
      * reads the file back: a leading UTF-8 BOM is dropped, and without one the file's declared charset applies. A
      * writer hashes this to answer the token a later read reports (#978), without reading the file again.

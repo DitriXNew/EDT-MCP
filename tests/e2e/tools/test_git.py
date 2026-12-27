@@ -45,6 +45,7 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_no_diff,
+    dirty_calc_address,
     e2e_test,
     follow_pending,
     E2ESkip,
@@ -275,3 +276,31 @@ def test_an_unfinished_fetch_returns_a_job_that_delivers_the_ordinary_answer():
         raise AssertionError("the final answer is the ordinary one, got %r" % data)
 
     assert_no_diff("a failed fetch must not touch the project on disk")
+
+
+@e2e_test(tool="git", kind="read")
+def test_unsaved_module_editor_stops_a_file_changing_command():
+    """A dirty module editor refuses the command before git starts, and names the module by its address.
+
+    The pathspec matches no file, so a server without the check gets git's own exit code and the fixture
+    stays as it is.
+    """
+    _requires_enabled_git()
+    address = dirty_calc_address()
+
+    command = "checkout -- no_such_file_e2e_1658.txt"
+    r = call("git", {"projectName": PROJECT, "command": command})
+    err = assert_error(r, "checkout under an unsaved module editor")
+    assert_error_quality(err, names=["Unsaved module editors in", "'%s': " % PROJECT, address["fqn"] + " Module"],
+                         suggests=["Nothing ran. Ask the user to save or discard the edits in EDT."],
+                         ctx="the refusal must name the module and say what to do")
+    data = r.structured or {}
+    if not (data.get("error") or "").startswith("EDT did not start git checkout: "):
+        raise AssertionError("git must not have started, got: %r" % data)
+    if "Module.bsl" in err:
+        raise AssertionError("the refusal must name modules by address, not by path: %r" % err)
+    if "exitCode" in data or data.get("command") != "git " + command:
+        raise AssertionError("expected the refused command and no exit code, got %r" % data)
+
+    assert_ok(call("git", {"projectName": PROJECT, "command": "status --short"}), "a read runs under the same editor")
+    assert_no_diff("a refused checkout must not touch the project on disk")

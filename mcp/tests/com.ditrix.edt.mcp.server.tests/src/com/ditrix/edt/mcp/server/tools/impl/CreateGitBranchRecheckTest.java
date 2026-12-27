@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.git.GitModelProject;
+import com.ditrix.edt.mcp.server.utils.git.ModuleEditors;
 import com.google.gson.JsonParser;
 
 /**
@@ -72,13 +73,51 @@ public class CreateGitBranchRecheckTest
     }
 
     @Test
+    public void unsavedModuleTextRefusesBeforeRefCreationOrSwitchButAllowsCreationAlone() throws Exception
+    {
+        withRepository(git -> {
+            var repo = git.getRepository();
+            var manager = mock(IBmModelManager.class);
+            try (var fixture = GitModelProject.open(repo.getWorkTree().toPath(), "Typed1658");
+                var sibling = GitModelProject.open(repo.getWorkTree().toPath(), "Sibling1658");
+                var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+                var editors = ModuleEditors.install())
+            {
+                var clean = GitModelProject.model(false);
+                when(manager.getModel(fixture.project())).thenReturn(clean);
+                when(manager.getModel(sibling.project())).thenReturn(clean);
+                // The edited module belongs to a project the call does not address but the checkout rewrites.
+                editors.unsaved("/Sibling1658/src/CommonModules/Calc/Module.bsl");
+                var project = fixture.project();
+                var create = new CreateGitBranchTool();
+                for (String answer : List.of(create.createBranch(project, repo, "blocked", null, 0, null, false),
+                    new SwitchGitBranchTool().switchBranch(project, repo, "feature", 0)))
+                {
+                    var json = JsonParser.parseString(answer).getAsJsonObject();
+                    assertFalse(answer, json.get("success").getAsBoolean());
+                    assertTrue(answer, json.get("error").getAsString().endsWith(": Unsaved module editors in "
+                        + "'Sibling1658': CommonModule.Calc Module (if such an editor shows no unsaved changes, "
+                        + "close it). Nothing ran. Ask the user to save or discard the "
+                        + "edits in EDT. Retry the same call once that is done."));
+                    assertFalse(answer, json.has(ToolResult.KEY_MUTATION_COMMITTED));
+                }
+                assertNull(repo.exactRef("refs/heads/blocked"));
+                assertEquals("refs/heads/master", repo.getFullBranch());
+                String answer = create.createBranch(project, repo, "allowed", null, null, null, false);
+                assertTrue(answer, JsonParser.parseString(answer).getAsJsonObject().get("created").getAsBoolean());
+            }
+        });
+    }
+
+    @Test
     public void editAfterCreationRefusesCheckoutAndSkipsTheRequestedBinding() throws Exception
     {
         withRepository(git -> {
             var repo = git.getRepository();
             var manager = mock(IBmModelManager.class);
             try (var fixture = GitModelProject.open(repo.getWorkTree().toPath(), "Created1592");
-                var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager)))
+                var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+                var editors = ModuleEditors.install())
             {
                 var project = fixture.project();
                 var clean = GitModelProject.model(false);

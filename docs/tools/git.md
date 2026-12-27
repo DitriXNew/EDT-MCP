@@ -72,16 +72,17 @@ A minimal, deliberately-small set - inspection and the dev loop:
 Anything else is **rejected** with an actionable error naming the supported set. Deliberately excluded: `config` (it can set `core.sshCommand`/aliases = arbitrary code), `clean` / `gc` / `reset` (irrecoverable data loss), `rebase` (its `--exec`/`-x` runs a command per step), `submodule` / `worktree` / `filter-branch` / `daemon` / `credential`.
 
 ## Unsaved EDT changes
-**Save module text first.** The tool does not check for unsaved text in module editors.
+**Save module text first.** An editor whose text equals the saved file does not block; after a checkout, its Save writes that older text back.
 
-In windowed EDT, the tool checks open projects under the work tree, including extensions and external objects, before asking for consent and again just before starting Git. It skips a project if its EDT context never started and it has no registered model. Unsaved model changes or an unreadable model stop the command. Headless EDT skips this editor check.
+In windowed EDT, the tool checks open projects under the work tree, including extensions and external objects, before asking for consent and again just before starting Git. It skips the model check for a project if its EDT context never started and it has no registered model. Unsaved model changes, unsaved module text or an unreadable model stop the command. Headless EDT skips this editor check.
 
 - **Unsaved changes.** Ask the user to save or discard the edits in EDT.
 - **Unreadable model.** Check `list_projects` and wait briefly for `ready`. If a project's model stays unreadable, ask the user to save any edits first, then run `clean_project` on it or close and reopen the project in EDT.
+- **Module editors not verified.** Wait until EDT has started and its window responds. If this repeats, ask the user to save any edits and restart EDT.
 
 This applies to `checkout` (including `checkout -- <path>`), `switch`, `pull` (including `--rebase`), `merge`, `cherry-pick`, `revert`, work tree restores and stash operations that can change files (including plain `stash`, `push`, `save`, `apply`, `pop` and `branch`). Reads, `fetch`, `stash list`, `stash show` and a simple index-only `restore --staged -- <path>` skip this check. If the options leave it unclear whether files can change, save your edits first.
 
-In windowed EDT, `checkout -b x` and `switch -c x` require saved models even at the current HEAD, so use `branch x` to create the branch without checkout.
+In windowed EDT, `checkout -b x` and `switch -c x` require saved models and module text even at the current HEAD, so use `branch x` to create the branch without checkout.
 
 ## `init` - a new repository for a project
 `init` is the one subcommand that runs where there is **no** repository yet: it creates one in the **project's own folder** (`projectName`), nowhere else.

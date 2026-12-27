@@ -58,6 +58,7 @@ import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.git.GitModelProject;
+import com.ditrix.edt.mcp.server.utils.git.ModuleEditors;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -138,6 +139,7 @@ public class GitRepositoryJobsTest
         IBmModelManager manager = mock(IBmModelManager.class);
         try (var fixture = GitModelProject.open(repository, PROJECT);
             var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+            var editors = ModuleEditors.install();
             Git setup = Git.open(workTree()))
         {
             var dirty = GitModelProject.model(true);
@@ -177,11 +179,47 @@ public class GitRepositoryJobsTest
     }
 
     @Test
+    public void unsavedModuleTextStopsTheFileChangingFormsAndNoOthers() throws Exception
+    {
+        var manager = mock(IBmModelManager.class);
+        try (var fixture = GitModelProject.open(repository, PROJECT);
+            var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+            var editors = ModuleEditors.install())
+        {
+            var clean = GitModelProject.model(false);
+            when(manager.getModel(fixture.project())).thenReturn(clean);
+            editors.unsaved("/" + PROJECT + "/src/CommonModules/Calc/Module.bsl");
+            Files.writeString(repository.resolve("tracked.txt"), "local\n");
+            for (String command : List.of("checkout -- tracked.txt", "switch side", "pull", "merge side",
+                "restore tracked.txt", "cherry-pick side", "revert HEAD", "stash", "stash pop"))
+            {
+                var args = argv(command);
+                var result = json(GitRepositoryCommand.runGitWith(args, workTree(), change -> {
+                    throw new AssertionError("Unexpected process or refresh for " + command);
+                }));
+                assertEquals(command, "EDT did not start git " + args.get(1) + ": Unsaved module editors in '"
+                    + PROJECT + "': CommonModule.Calc Module (if such an editor shows no unsaved changes, close it). "
+                    + "Nothing ran. Ask the user to save or discard the edits "
+                    + "in EDT. Retry the same call once that is done.", result.get("error").getAsString());
+                assertUnmarked(result);
+                assertFalse(command, CheckoutReloads.isPending(PROJECT));
+                assertEquals(command, "local\n", Files.readString(repository.resolve("tracked.txt")));
+            }
+            for (String command : List.of("status", "stash list", "restore --staged tracked.txt"))
+            {
+                var result = json(GitRepositoryCommand.runGitWith(argv(command), workTree(), change -> { }));
+                assertEquals(command, 0, result.get("exitCode").getAsInt());
+            }
+        }
+    }
+
+    @Test
     public void pullRefusedAtTheFinalCheckRedactsTheCommandAndNeverReportsAStart() throws Exception
     {
         var manager = mock(IBmModelManager.class);
         try (var fixture = GitModelProject.open(repository, PROJECT);
-            var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager)))
+            var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+            var editors = ModuleEditors.install())
         {
             var dirty = GitModelProject.model(true);
             when(manager.getModel(fixture.project())).thenReturn(dirty);

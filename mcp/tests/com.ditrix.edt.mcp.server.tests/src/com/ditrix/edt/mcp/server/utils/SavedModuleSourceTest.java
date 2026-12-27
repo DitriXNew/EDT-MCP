@@ -3,19 +3,30 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.xtext.resource.ExternalContentSupport;
 import org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider;
+import org.eclipse.xtext.ui.editor.DirtyStateManager;
+import org.eclipse.xtext.ui.editor.IDirtyResource;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.git.ModuleEditors;
 
 /** The saved file is what the read tools parse when an editor holds unsaved changes (#1225, option A). */
 public class SavedModuleSourceTest
@@ -275,6 +286,157 @@ public class SavedModuleSourceTest
             assertEquals("An open editor has unsaved changes in " + file.getFullPath()
                 + "; this answer shows the saved file. Save the editor to read its text.",
                 com.google.gson.JsonParser.parseString(answer).getAsJsonObject().get("note").getAsString());
+        }
+    }
+
+    /** Content assist lists an editor as dirty without changing its text (#1658 review). */
+    @Test public void anEditorWhoseTextEqualsTheSavedFileIsNotListedAsUnsaved() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String plain = "/" + project.name() + "/src/CommonModules/Plain/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String marked = "/" + project.name() + "/src/CommonModules/Marked/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String missing = "/" + project.name() + "/src/CommonModules/Missing/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            project.file("src/CommonModules/Plain/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Marked/Module.bsl", "\uFEFF" + SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+            editors.unsaved(plain, marked, missing);
+            editors.text(plain, SAVED);
+            editors.text(marked, SAVED);
+            editors.text(missing, SAVED);
+            assertEquals(List.of(URI.createPlatformResourceURI(missing, true)), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+            editors.text(plain, "\uFEFF" + SAVED); //$NON-NLS-1$
+            editors.text(marked, UNSAVED);
+            assertEquals(List.of(URI.createPlatformResourceURI(marked, true), URI.createPlatformResourceURI(missing, true)),
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+            editors.text(plain, SAVED + " "); //$NON-NLS-1$
+            editors.unsaved(plain);
+            assertEquals(List.of(URI.createPlatformResourceURI(plain, true)), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+        }
+    }
+
+    /**
+     * Xtext's own dirty-state manager: its {@code getContent} is the copy taken at the last state update, so text typed
+     * in a method body since then is only in the editor's document.
+     */
+    @Test public void theComparisonReadsTheEditorDocumentNotTheDirtyStateCopy() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            project.file("src/CommonModules/Typed/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Saved/Module.bsl", SAVED); //$NON-NLS-1$
+            URI typed = URI.createPlatformResourceURI(
+                "/" + project.name() + "/src/CommonModules/Typed/Module.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+            URI saved = URI.createPlatformResourceURI(
+                "/" + project.name() + "/src/CommonModules/Saved/Module.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+            var manager = new DirtyStateManager();
+            // Typed after the copy was taken, not saved.
+            manager.manageDirtyState(editor(typed, SAVED, SAVED + "// typed\n")); //$NON-NLS-1$
+            // Saved after the copy was taken, then listed again by content assist.
+            manager.manageDirtyState(editor(saved, UNSAVED, SAVED));
+            editors.bind(manager);
+            assertEquals(List.of(typed), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+        }
+    }
+
+    /** A slow or unreadable editor in a project the command does not touch may not spend or fail its check. */
+    @Test public void editorsOfOtherProjectsAreNeitherReadNorListed() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            project.file("src/CommonModules/Typed/Module.bsl", SAVED); //$NON-NLS-1$
+            URI typed = URI.createPlatformResourceURI(
+                "/" + project.name() + "/src/CommonModules/Typed/Module.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+            URI other = URI.createPlatformResourceURI("/Other/src/CommonModules/Elsewhere/Module.bsl", true); //$NON-NLS-1$
+            var manager = new DirtyStateManager();
+            manager.manageDirtyState(editor(typed, SAVED, UNSAVED));
+            IDirtyResource elsewhere = editor(other, SAVED, UNSAVED);
+            manager.manageDirtyState(elsewhere);
+            editors.bind(manager);
+            assertEquals(List.of(typed), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+            verify((IDirtyResource.InitializationAware)elsewhere, never()).getActualContentsIfInitialized();
+            verify(elsewhere, never()).getActualContents();
+        }
+    }
+
+    /**
+     * Xtext forgets a module when the editor it listed closes, while a clone on the same document still holds the text;
+     * the workbench still marks that clone as changed.
+     */
+    @Test public void aChangedEditorTheDirtyStateManagerDoesNotListIsTakenFromTheWorkbench() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String clone = "/" + project.name() + "/src/CommonModules/Clone/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String erased = "/" + project.name() + "/src/CommonModules/Erased/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String both = "/" + project.name() + "/src/CommonModules/Both/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            project.file("src/CommonModules/Clone/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Erased/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Both/Module.bsl", SAVED); //$NON-NLS-1$
+            editors.unsaved(both);
+            editors.text(both, UNSAVED);
+            editors.changedInWorkbench(both, UNSAVED);
+            editors.changedInWorkbench(clone, UNSAVED);
+            // Typed and erased: marked as changed, yet the text equals the saved file.
+            editors.changedInWorkbench(erased, SAVED);
+            editors.changedInWorkbench("/Other/src/CommonModules/Elsewhere/Module.bsl", UNSAVED); //$NON-NLS-1$
+            assertEquals(List.of(URI.createPlatformResourceURI(both, true), URI.createPlatformResourceURI(clone, true)),
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+            // An editor without a document cannot be compared, so it is kept.
+            editors.changedInWorkbench(erased, null);
+            assertEquals(List.of(URI.createPlatformResourceURI(both, true), URI.createPlatformResourceURI(clone, true),
+                URI.createPlatformResourceURI(erased, true)), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+        }
+    }
+
+    /** Two editors of one module: the module is unsaved when either buffer differs from the saved file or has none. */
+    @Test public void everyBufferOfAModuleIsComparedNotOnlyTheFirst() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String[][] cases = { { "SavedFirst", SAVED, UNSAVED }, { "UnsavedFirst", UNSAVED, SAVED }, //$NON-NLS-1$ //$NON-NLS-2$
+                { "NoneFirst", null, SAVED }, { "NoneLast", SAVED, null }, { "BothSaved", SAVED, SAVED } }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            for (String[] buffers : cases)
+            {
+                project.file("src/CommonModules/" + buffers[0] + "/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                String path = "/" + project.name() + "/src/CommonModules/" + buffers[0] + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                editors.changedInWorkbench(path, buffers[1]);
+                editors.changedInWorkbench(path, buffers[2]);
+            }
+            assertEquals(List.of("SavedFirst", "UnsavedFirst", "NoneFirst", "NoneLast"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())).stream().map(uri -> uri.segment(4)).toList());
+        }
+    }
+
+    private static IDirtyResource editor(URI uri, String copy, String document)
+    {
+        var editor = mock(IDirtyResource.class, withSettings().extraInterfaces(IDirtyResource.InitializationAware.class));
+        when(editor.getURI()).thenReturn(uri);
+        when(((IDirtyResource.InitializationAware)editor).getContentsIfInitialized()).thenReturn(copy);
+        when(((IDirtyResource.InitializationAware)editor).getActualContentsIfInitialized()).thenReturn(document);
+        return editor;
+    }
+
+    @Test public void aSavedFileThatCannotBeReadStrictlyKeepsItsEditorListed() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String broken = "/" + project.name() + "/src/CommonModules/Broken/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String gone = "/" + project.name() + "/src/CommonModules/Gone/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            // A byte that is not UTF-8: a lenient decode reads it as U+FFFD and would match this editor text.
+            var file = project.file("src/CommonModules/Broken/Module.bsl", SAVED); //$NON-NLS-1$
+            file.setCharset(StandardCharsets.UTF_8.name(), null);
+            byte[] text = SAVED.getBytes(StandardCharsets.UTF_8);
+            byte[] malformed = java.util.Arrays.copyOf(text, text.length + 1);
+            malformed[text.length] = (byte)0xFF;
+            file.setContents(new ByteArrayInputStream(malformed), true, false, null);
+            // Listed in the workspace but gone from the disk, so the saved text cannot be read.
+            project.file("src/CommonModules/Gone/Module.bsl", SAVED); //$NON-NLS-1$
+            project.deleteOnDiskOnly("src/CommonModules/Gone/Module.bsl"); //$NON-NLS-1$
+            editors.unsaved(broken, gone);
+            editors.text(broken, SAVED + "\uFFFD"); //$NON-NLS-1$
+            editors.text(gone, SAVED);
+            assertEquals(List.of(URI.createPlatformResourceURI(broken, true), URI.createPlatformResourceURI(gone, true)),
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
         }
     }
 
