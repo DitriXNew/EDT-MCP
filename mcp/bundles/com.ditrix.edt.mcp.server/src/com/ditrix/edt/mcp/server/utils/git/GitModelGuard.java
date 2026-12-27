@@ -203,7 +203,7 @@ public final class GitModelGuard
         {
             try
             {
-                String modules = unsavedModules(guarded, SavedModuleSource.dirtyModuleUris());
+                String modules = unsavedModules(guarded, SavedModuleSource.dirtyModuleUris(guarded));
                 if (modules != null)
                 {
                     edits.add(modules);

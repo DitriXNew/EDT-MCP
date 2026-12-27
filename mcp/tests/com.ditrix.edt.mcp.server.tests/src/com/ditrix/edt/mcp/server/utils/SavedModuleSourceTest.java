@@ -4,6 +4,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -11,6 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.ResourceSet;
@@ -300,14 +303,14 @@ public class SavedModuleSourceTest
             editors.text(plain, SAVED);
             editors.text(marked, SAVED);
             editors.text(missing, SAVED);
-            assertEquals(List.of(URI.createPlatformResourceURI(missing, true)), SavedModuleSource.dirtyModuleUris());
+            assertEquals(List.of(URI.createPlatformResourceURI(missing, true)), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
             editors.text(plain, "\uFEFF" + SAVED); //$NON-NLS-1$
             editors.text(marked, UNSAVED);
             assertEquals(List.of(URI.createPlatformResourceURI(marked, true), URI.createPlatformResourceURI(missing, true)),
-                SavedModuleSource.dirtyModuleUris());
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
             editors.text(plain, SAVED + " "); //$NON-NLS-1$
             editors.unsaved(plain);
-            assertEquals(List.of(URI.createPlatformResourceURI(plain, true)), SavedModuleSource.dirtyModuleUris());
+            assertEquals(List.of(URI.createPlatformResourceURI(plain, true)), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
         }
     }
 
@@ -331,7 +334,27 @@ public class SavedModuleSourceTest
             // Saved after the copy was taken, then listed again by content assist.
             manager.manageDirtyState(editor(saved, UNSAVED, SAVED));
             editors.bind(manager);
-            assertEquals(List.of(typed), SavedModuleSource.dirtyModuleUris());
+            assertEquals(List.of(typed), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+        }
+    }
+
+    /** A slow or unreadable editor in a project the command does not touch may not spend or fail its check. */
+    @Test public void editorsOfOtherProjectsAreNeitherReadNorListed() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            project.file("src/CommonModules/Typed/Module.bsl", SAVED); //$NON-NLS-1$
+            URI typed = URI.createPlatformResourceURI(
+                "/" + project.name() + "/src/CommonModules/Typed/Module.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+            URI other = URI.createPlatformResourceURI("/Other/src/CommonModules/Elsewhere/Module.bsl", true); //$NON-NLS-1$
+            var manager = new DirtyStateManager();
+            manager.manageDirtyState(editor(typed, SAVED, UNSAVED));
+            IDirtyResource elsewhere = editor(other, SAVED, UNSAVED);
+            manager.manageDirtyState(elsewhere);
+            editors.bind(manager);
+            assertEquals(List.of(typed), SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
+            verify((IDirtyResource.InitializationAware)elsewhere, never()).getActualContentsIfInitialized();
+            verify(elsewhere, never()).getActualContents();
         }
     }
 
@@ -364,7 +387,7 @@ public class SavedModuleSourceTest
             editors.text(broken, SAVED + "\uFFFD"); //$NON-NLS-1$
             editors.text(gone, SAVED);
             assertEquals(List.of(URI.createPlatformResourceURI(broken, true), URI.createPlatformResourceURI(gone, true)),
-                SavedModuleSource.dirtyModuleUris());
+                SavedModuleSource.dirtyModuleUris(Set.of(project.name())));
         }
     }
 

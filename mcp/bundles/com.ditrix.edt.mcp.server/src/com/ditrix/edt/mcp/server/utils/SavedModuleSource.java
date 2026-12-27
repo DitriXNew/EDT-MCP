@@ -162,17 +162,18 @@ public final class SavedModuleSource
     }
 
     /**
-     * The BSL modules whose open editors hold unsaved text, from any thread and without the UI. For a windowed host:
-     * a dirty-state manager that is missing or cannot list its files throws, so that no caller takes it for clean.
-     * Xtext lists an editor once an edit might start (content assist is enough), so an editor whose text equals the
-     * saved file is left out.
+     * The BSL modules of {@code projects} whose open editors hold unsaved text, from any thread and without the UI.
+     * For a windowed host: a dirty-state manager that is missing or cannot list its files throws, so that no caller
+     * takes it for clean. Xtext lists an editor once an edit might start (content assist is enough), so an editor whose
+     * text equals the saved file is left out; editors of other projects are neither read nor compared.
      */
-    public static List<URI> dirtyModuleUris()
+    public static List<URI> dirtyModuleUris(Set<String> projects)
     {
         IExternalContentSupport.IExternalContentProvider provider = editorContent(BslModuleUtils.BSL_LOOKUP_URI);
         if (provider instanceof IDirtyStateManagerExtension manager)
         {
             return manager.getDirtyResourceURIs().stream().filter(SavedModuleSource::isBslModule)
+                .filter(uri -> projects.contains(new Path(uri.toPlatformString(true)).segment(0)))
                 .filter(uri -> !editorMatchesSavedFile(provider, uri)).toList();
         }
         throw new IllegalStateException("The BSL language has no dirty-state manager that lists its files"); //$NON-NLS-1$
