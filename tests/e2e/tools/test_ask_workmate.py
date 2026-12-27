@@ -89,6 +89,7 @@ def test_ask_workmate_real_answer_or_actionable_environment_error():
             "to this question, and no other text. "
             "Do not call tools."
         ),
+        "shareMcpTools": True,
         "maxToolRounds": 1,
         "timeoutSeconds": 30,
         "waitSeconds": 5,

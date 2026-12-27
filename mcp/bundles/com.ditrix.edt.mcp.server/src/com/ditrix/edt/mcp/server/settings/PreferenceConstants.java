@@ -80,6 +80,12 @@ public final class PreferenceConstants
 
     public static final String PREF_WORKMATE_TOOLS = "mcpWorkmateTools";
 
+    /** Whether {@code ask_workmate} tells Workmate about this server's tools when the call does not say. */
+    public static final String PREF_WORKMATE_SHARE_TOOLS = "mcpWorkmateShareTools"; //$NON-NLS-1$
+
+    /** Default: off, the bridge instructions take up Workmate's context. */
+    public static final boolean DEFAULT_WORKMATE_SHARE_TOOLS = false;
+
     /** Comma-separated list of disabled tool names */
     public static final String PREF_DISABLED_TOOLS = "mcpDisabledTools"; //$NON-NLS-1$
 

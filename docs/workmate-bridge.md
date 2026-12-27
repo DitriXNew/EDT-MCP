@@ -31,11 +31,15 @@ Two details decide whether this actually works. Both were measured against Workm
   no tool call, no look at the project. In answer mode `ask_workmate` therefore sends `custom` unless you pass `skillName` (the skill Workmate's own
   autopilot uses), which runs the full tool loop. Override with `skillName` only
   if you know the name is accepted; the cloud refuses most others outright.
-- **The question carries the bridge.** Workmate's chat reads a project's
-  `.workmate` rules, but this Java path does not, so `ask_workmate` prefixes the
-  question with the bridge instructions and the list of tool NAMES (full
+- **The question can carry the bridge.** Workmate's chat reads a project's
+  `.workmate` rules, but this Java path does not. `ask_workmate` can therefore prefix
+  the question with the bridge instructions and the list of tool NAMES (full
   descriptions stay behind `get_tool_guide`, which it calls when it needs one).
-  Pass `shareMcpTools=false` to send the question verbatim instead.
+  The prefix takes up Workmate's context, so it is **off by default** and the question
+  is sent verbatim. To turn it on for every call, check **Let 1C:Workmate call EDT-MCP
+  tools (ask_workmate)** in *Preferences → MCP Server → Tools* (preference
+  `mcpWorkmateShareTools`). `shareMcpTools=true` or `false` in a call wins over the
+  preference, in both modes.
 
 The same instance is published under the JDK types `BiFunction<String,String,String>`
 (`callTool`) and `Supplier<String>` (`listTools`), both carrying the service property

@@ -50,6 +50,8 @@ public class PreferenceInitializer extends AbstractPreferenceInitializer
         // Tool enablement
         store.setDefault(PreferenceConstants.PREF_DISABLED_TOOLS,
             PreferenceConstants.DEFAULT_DISABLED_TOOLS);
+        store.setDefault(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS,
+            PreferenceConstants.DEFAULT_WORKMATE_SHARE_TOOLS);
 
         // Progressive tool disclosure (dynamic toolsets)
         store.setDefault(PreferenceConstants.PREF_PROGRESSIVE_DISCLOSURE,

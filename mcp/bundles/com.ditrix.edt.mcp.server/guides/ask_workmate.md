@@ -38,18 +38,18 @@ headless hosts always allow direct calls. Ordinary conversations do not trigger 
   `timeoutSeconds` budget.
 - `mode` applies only when starting and selects what happens to the question.
   `answer` (the default) runs Workmate's tool loop and returns its answer as
-  text: it inspects the project with its own tools and, through this plugin's
-  bridge, with EDT-MCP's, so it can also change code and metadata. `chat` hands
+  text: it inspects the project with its own tools and, when `shareMcpTools` is
+  on, with EDT-MCP's, so it can also change code and metadata. `chat` hands
   the same question to Workmate's agentic chat instead; the work happens there
   and the answer is rendered in the EDT chat panel for a human, so it is **not**
   returned through MCP - the job completes with a handoff note. Prefer `answer`
   unless a human should carry the conversation on in the panel.
 - `shareMcpTools` prefixes the question with the instructions Workmate needs to
-  call EDT-MCP's tools through this plugin's in-process bridge. It defaults to
-  true for `answer`, where nothing else would tell Workmate the bridge exists,
-  and to false for `chat`, which loads the project's own `.workmate` rules and
-  already finds the same instructions there. Pass it explicitly for a chat on a
-  project that carries no such rules.
+  call EDT-MCP's tools through this plugin's in-process bridge, which takes up
+  Workmate's context. In both modes it defaults to the user's preference **Let
+  1C:Workmate call EDT-MCP tools** (*MCP Server → Tools*), which is off unless
+  they enabled it; a value in the call wins. `chat` also loads the project's own
+  `.workmate` rules, which may already carry the same instructions.
 - `workmateTool` runs one of Workmate's OWN tools directly, with no language
   model in the loop, so the tool either runs or returns its own error. Pass the
   exact tool name, for example `JShellSession`, `JShellManual` or `JShell`.

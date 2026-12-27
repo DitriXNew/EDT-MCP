@@ -194,6 +194,38 @@ public class ToolsTabProgressiveDisclosureTest extends ToolsTabWidgetTestSupport
         assertTrue(checkbox().getSelection());
     }
 
+    @Test
+    public void theWorkmateSharingCheckboxSavesOnOkAndResetsWithDefaults() throws Exception
+    {
+        Button check = (Button)field("workmateSharesToolsCheck"); //$NON-NLS-1$
+        assertEquals(Messages.ToolsTab_WorkmateSharesTools, check.getText());
+        assertEquals(Messages.ToolsTab_WorkmateSharesTools_Tooltip, check.getToolTipText());
+        assertFalse("sharing ships off", check.getSelection()); //$NON-NLS-1$
+
+        check.setSelection(true);
+        check.notifyListeners(SWT.Selection, new Event());
+        assertFalse("a tick alone must not write preferences", //$NON-NLS-1$
+            store.getBoolean(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS));
+        assertFalse("sharing does not change the tool set, so it must not restart the server", //$NON-NLS-1$
+            tab.hasChanges());
+        tab.performOk();
+        assertTrue(store.getBoolean(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS));
+
+        tab.dispose();
+        shell.dispose();
+        shell = new Shell(display);
+        tab = new ToolsTab(shell);
+        check = (Button)field("workmateSharesToolsCheck"); //$NON-NLS-1$
+        assertTrue("the stored value is shown", check.getSelection()); //$NON-NLS-1$
+
+        tab.performDefaults();
+        assertFalse("Restore Defaults unticks it", check.getSelection()); //$NON-NLS-1$
+        assertTrue("defaults are pending until OK", //$NON-NLS-1$
+            store.getBoolean(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS));
+        tab.performOk();
+        assertFalse(store.getBoolean(PreferenceConstants.PREF_WORKMATE_SHARE_TOOLS));
+    }
+
     private Button checkbox() throws Exception
     {
         Field field = ToolsTab.class.getDeclaredField("progressiveDisclosureCheck"); //$NON-NLS-1$
