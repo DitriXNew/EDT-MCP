@@ -4,7 +4,7 @@ Switch a project's git repository to another branch via a headless EGit checkout
 - `branch` accepts either a short local name (`feature/x`) or a full ref (`refs/heads/feature/x`). A **remote-tracking** ref (e.g. resolving to `refs/remotes/origin/feature/x`) is rejected: create a local branch tracking it first (EDT's Team menu, or a git client), then switch to that local branch. This tool never auto-creates a tracking branch.
 
 ## Pre-checks (before any mutation)
-**Save module text first.** The check reads EDT's dirty-state tracking, which can miss an edit made by an editor command right after a save.
+**Save module text first.** An editor whose text equals the saved file does not block; after a checkout, its Save writes that older text back.
 
 The tool checks the following conditions in order.
 1. **The branch must resolve.** A short name such as `release` selects `refs/heads/release` even if a tag has the same name. An explicit `refs/tags/release` is still rejected. An unknown name is rejected with the requested name and the current branch.
