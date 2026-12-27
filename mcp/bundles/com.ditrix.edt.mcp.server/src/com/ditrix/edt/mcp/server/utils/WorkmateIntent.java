@@ -60,8 +60,10 @@ final class WorkmateIntent
                 while (reader.hasNext())
                 {
                     String key = reader.nextName();
-                    hasName |= "tool_name".equals(key) || "name".equals(key); //$NON-NLS-1$ //$NON-NLS-2$
-                    hasArguments |= "parameters".equals(key) || "arguments".equals(key); //$NON-NLS-1$ //$NON-NLS-2$
+                    JsonToken value = reader.peek();
+                    hasName |= value == JsonToken.STRING && ("tool_name".equals(key) || "name".equals(key)); //$NON-NLS-1$ //$NON-NLS-2$
+                    hasArguments |= ("parameters".equals(key) && value == JsonToken.BEGIN_OBJECT) //$NON-NLS-1$
+                        || ("arguments".equals(key) && (value == JsonToken.BEGIN_OBJECT || value == JsonToken.STRING)); //$NON-NLS-1$
                     reader.skipValue();
                 }
                 reader.endObject();
