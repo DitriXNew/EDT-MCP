@@ -2,11 +2,15 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.emf.common.util.URI;
@@ -15,7 +19,7 @@ import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.xtext.ui.editor.XtextEditor;
+import org.eclipse.ui.texteditor.ITextEditor;
 
 /**
  * The BSL module editors the workbench marks as changed, with the text each one holds now. Xtext's dirty-state manager
@@ -53,18 +57,23 @@ public final class WorkbenchModuleEditors
 
     private static Map<URI, String> fromWorkbench(Set<String> projects)
     {
-        return fromWorkbench(projects, BoundedUiCall.workbenchExecutorOrNull(), UI_TIMEOUT_MILLIS);
+        return fromWorkbench(projects, BoundedUiCall.workbenchExecutorOrNull(), UI_TIMEOUT_MILLIS,
+            WorkbenchModuleEditors::dirtyEditorParts);
     }
 
-    /** Seam: {@code executor} stands for the workbench display; {@code null} for none. */
-    static Map<URI, String> fromWorkbench(Set<String> projects, BoundedUiCall.UiExecutor executor, long timeoutMillis)
+    /**
+     * Seam: {@code executor} stands for the workbench display ({@code null} for none); {@code dirtyParts} lists the
+     * changed editor parts and is called on the UI thread.
+     */
+    static Map<URI, String> fromWorkbench(Set<String> projects, BoundedUiCall.UiExecutor executor, long timeoutMillis,
+        Supplier<List<IEditorPart>> dirtyParts)
     {
         Map<URI, String> editors = new LinkedHashMap<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Runnable work = () -> {
             try
             {
-                collect(projects, editors);
+                collect(projects, dirtyParts.get(), editors);
             }
             catch (RuntimeException | LinkageError e)
             {
@@ -80,28 +89,36 @@ public final class WorkbenchModuleEditors
         return editors;
     }
 
-    private static void collect(Set<String> projects, Map<URI, String> editors)
+    private static List<IEditorPart> dirtyEditorParts()
     {
+        List<IEditorPart> parts = new ArrayList<>();
         for (IWorkbenchWindow window : PlatformUI.getWorkbench().getWorkbenchWindows())
         {
             for (IWorkbenchPage page : window.getPages())
             {
-                for (IEditorPart part : page.getDirtyEditors())
-                {
-                    XtextEditor editor = part.getAdapter(XtextEditor.class);
-                    IFile file = editor == null || editor.getEditorInput() == null ? null
-                        : editor.getEditorInput().getAdapter(IFile.class);
-                    if (file == null || !"bsl".equals(file.getFileExtension()) //$NON-NLS-1$
-                        || !projects.contains(file.getProject().getName()))
-                    {
-                        continue;
-                    }
-                    IDocument document = editor.getDocumentProvider() == null ? null
-                        : editor.getDocumentProvider().getDocument(editor.getEditorInput());
-                    editors.putIfAbsent(URI.createPlatformResourceURI(file.getFullPath().toString(), true),
-                        document == null ? null : document.get());
-                }
+                parts.addAll(Arrays.asList(page.getDirtyEditors()));
             }
+        }
+        return parts;
+    }
+
+    private static void collect(Set<String> projects, List<IEditorPart> parts, Map<URI, String> editors)
+    {
+        for (IEditorPart part : parts)
+        {
+            // The BSL editor is a text editor itself (open_editor relies on that); an editor embedding one adapts to it.
+            ITextEditor editor = part instanceof ITextEditor text ? text : part.getAdapter(ITextEditor.class);
+            IFile file = editor == null || editor.getEditorInput() == null ? null
+                : editor.getEditorInput().getAdapter(IFile.class);
+            if (file == null || !"bsl".equals(file.getFileExtension()) //$NON-NLS-1$
+                || !projects.contains(file.getProject().getName()))
+            {
+                continue;
+            }
+            IDocument document = editor.getDocumentProvider() == null ? null
+                : editor.getDocumentProvider().getDocument(editor.getEditorInput());
+            editors.putIfAbsent(URI.createPlatformResourceURI(file.getFullPath().toString(), true),
+                document == null ? null : document.get());
         }
     }
 }
