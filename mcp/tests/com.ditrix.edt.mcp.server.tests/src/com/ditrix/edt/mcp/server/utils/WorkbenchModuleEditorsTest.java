@@ -12,6 +12,27 @@ import org.junit.Test;
 /** A workbench that cannot list its changed editors is never taken for one that has none. */
 public class WorkbenchModuleEditorsTest
 {
+    /** A UI thread of its own: the listing runs there, after the caller has started waiting. */
+    private static BoundedUiCall.UiExecutor uiThread()
+    {
+        return new BoundedUiCall.UiExecutor()
+        {
+            @Override
+            public boolean isCurrentThread()
+            {
+                return false;
+            }
+
+            @Override
+            public void asyncExec(Runnable work)
+            {
+                Thread ui = new Thread(work, "test-ui"); //$NON-NLS-1$
+                ui.setDaemon(true);
+                ui.start();
+            }
+        };
+    }
+
     private static BoundedUiCall.UiExecutor executor(boolean uiThread, boolean runs)
     {
         return new BoundedUiCall.UiExecutor()
@@ -43,9 +64,11 @@ public class WorkbenchModuleEditorsTest
         var late = assertThrows(IllegalStateException.class,
             () -> WorkbenchModuleEditors.fromWorkbench(projects, executor(false, false), 20));
         assertTrue(late.getMessage(), late.getMessage().endsWith("TIMED_OUT"));
-        // The listing runs but fails (no workbench in this test runtime), posted or inline on the UI thread.
-        assertThrows(IllegalStateException.class,
-            () -> WorkbenchModuleEditors.fromWorkbench(projects, executor(false, true), 1_000));
+        // The listing runs but fails (no workbench in this test runtime): on a UI thread of its own, where nothing
+        // but the listing's own record can carry the failure back, and inline when the caller is the UI thread.
+        var failed = assertThrows(IllegalStateException.class,
+            () -> WorkbenchModuleEditors.fromWorkbench(projects, uiThread(), 10_000));
+        assertTrue(failed.getMessage(), failed.getMessage().endsWith("COMPLETED"));
         assertThrows(IllegalStateException.class,
             () -> WorkbenchModuleEditors.fromWorkbench(projects, executor(true, true), 1_000));
     }
