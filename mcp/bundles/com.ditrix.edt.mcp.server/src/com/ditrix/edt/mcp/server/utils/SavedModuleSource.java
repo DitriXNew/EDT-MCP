@@ -178,12 +178,17 @@ public final class SavedModuleSource
         throw new IllegalStateException("The BSL language has no dirty-state manager that lists its files"); //$NON-NLS-1$
     }
 
-    /** True only when the editor text equals the saved file, a UTF-8 BOM aside; anything else keeps the editor. */
+    /**
+     * True only when the text the editor holds now equals the saved file, a UTF-8 BOM aside; anything else keeps the
+     * editor. The manager's own {@code getContent} is the copy Xtext took at its last state update, which typing in a
+     * method body does not refresh; the actual content provider reads the editor's document.
+     */
     private static boolean editorMatchesSavedFile(IExternalContentSupport.IExternalContentProvider provider, URI uri)
     {
         try
         {
-            String editor = provider.getContent(uri);
+            IExternalContentSupport.IExternalContentProvider actual = provider.getActualContentProvider();
+            String editor = actual == null ? null : actual.getContent(uri);
             IFile file = editor == null ? null : ProjectContext.workspaceFile(new Path(uri.toPlatformString(true)));
             if (file == null || !file.exists())
             {

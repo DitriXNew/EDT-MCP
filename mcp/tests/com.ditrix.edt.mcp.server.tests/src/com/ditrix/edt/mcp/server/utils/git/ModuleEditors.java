@@ -34,6 +34,9 @@ public final class ModuleEditors implements AutoCloseable
         when(((IDirtyStateManagerExtension)manager).getDirtyResourceURIs()).thenAnswer(call -> unsaved);
         when(manager.hasContent(any())).thenAnswer(call -> unsaved.contains(call.getArgument(0)));
         when(manager.getContent(any())).thenAnswer(call -> texts.get(call.getArgument(0)));
+        var actual = mock(IExternalContentProvider.class);
+        when(actual.getContent(any())).thenAnswer(call -> texts.get(call.getArgument(0)));
+        when(manager.getActualContentProvider()).thenReturn(actual);
         bind(manager);
         previous = IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap().put(BSL, services);
     }

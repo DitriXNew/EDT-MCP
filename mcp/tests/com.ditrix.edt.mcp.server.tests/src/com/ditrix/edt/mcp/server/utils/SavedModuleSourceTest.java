@@ -3,6 +3,9 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -14,6 +17,8 @@ import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.xtext.resource.ExternalContentSupport;
 import org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider;
+import org.eclipse.xtext.ui.editor.DirtyStateManager;
+import org.eclipse.xtext.ui.editor.IDirtyResource;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
@@ -304,6 +309,39 @@ public class SavedModuleSourceTest
             editors.unsaved(plain);
             assertEquals(List.of(URI.createPlatformResourceURI(plain, true)), SavedModuleSource.dirtyModuleUris());
         }
+    }
+
+    /**
+     * Xtext's own dirty-state manager: its {@code getContent} is the copy taken at the last state update, so text typed
+     * in a method body since then is only in the editor's document.
+     */
+    @Test public void theComparisonReadsTheEditorDocumentNotTheDirtyStateCopy() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            project.file("src/CommonModules/Typed/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Saved/Module.bsl", SAVED); //$NON-NLS-1$
+            URI typed = URI.createPlatformResourceURI(
+                "/" + project.name() + "/src/CommonModules/Typed/Module.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+            URI saved = URI.createPlatformResourceURI(
+                "/" + project.name() + "/src/CommonModules/Saved/Module.bsl", true); //$NON-NLS-1$ //$NON-NLS-2$
+            var manager = new DirtyStateManager();
+            // Typed after the copy was taken, not saved.
+            manager.manageDirtyState(editor(typed, SAVED, SAVED + "// typed\n")); //$NON-NLS-1$
+            // Saved after the copy was taken, then listed again by content assist.
+            manager.manageDirtyState(editor(saved, UNSAVED, SAVED));
+            editors.bind(manager);
+            assertEquals(List.of(typed), SavedModuleSource.dirtyModuleUris());
+        }
+    }
+
+    private static IDirtyResource editor(URI uri, String copy, String document)
+    {
+        var editor = mock(IDirtyResource.class, withSettings().extraInterfaces(IDirtyResource.InitializationAware.class));
+        when(editor.getURI()).thenReturn(uri);
+        when(((IDirtyResource.InitializationAware)editor).getContentsIfInitialized()).thenReturn(copy);
+        when(((IDirtyResource.InitializationAware)editor).getActualContentsIfInitialized()).thenReturn(document);
+        return editor;
     }
 
     @Test public void aSavedFileThatCannotBeReadStrictlyKeepsItsEditorListed() throws Exception
