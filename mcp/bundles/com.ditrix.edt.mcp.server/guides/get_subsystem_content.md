@@ -8,13 +8,13 @@ Inspect a single 1C subsystem in depth: its properties, the metadata objects it 
 - `projectName` (required) - EDT project name.
 - `subsystemFqn` (required) - the subsystem FQN (see FQN format below).
 - `recursive` - default `false`: the Content table lists only the objects directly assigned to this subsystem, keeping the response compact. Set `true` to also fold in objects from all nested subsystems; duplicates that appear in more than one nested subsystem are deduplicated. For a size cut, read children separately by subsystemFqn with recursive:false. The Content header is marked `(recursive)` in that mode.
-- `language` - language code for the Synonym/Explanation columns (e.g. `en`, `ru`). Defaults to the configuration's default language.
+- `language` - language code for the synonyms and `explanation` (e.g. `en`, `ru`). Defaults to the configuration's default language.
 
 ## FQN format
 Top-level: `Subsystem.Sales`. Nested subsystems repeat the segment: `Subsystem.Sales.Subsystem.Orders`. The child-subsystem table emits exactly these FQNs, so you can chain another `get_subsystem_content` call on a child.
 
 ## Output sections
-- **Properties** - FQN, Name, Synonym, optional Comment, the IncludeInCommandInterface / IncludeHelpInContents / UseOneCommand flags, optional Explanation and the parent subsystem.
+- **Properties** - FQN, then model feature names: `name`, `synonym`, optional `comment`, `includeInCommandInterface`, `includeHelpInContents`, `useOneCommand`, optional `explanation` and `parentSubsystem`.
 - **Content** - one row per included object (Type, Name, Synonym, FQN), sorted by Type then Name. The header shows the object count.
 - **Child Subsystems** - direct children with FQN, Synonym and content/children counts (omitted when there are none).
 

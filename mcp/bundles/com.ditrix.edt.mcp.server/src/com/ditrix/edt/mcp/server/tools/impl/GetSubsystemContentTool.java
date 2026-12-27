@@ -18,9 +18,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -237,32 +239,32 @@ public class GetSubsystemContentTool implements IMcpTool
         sb.append("| Property | Value |\n"); //$NON-NLS-1$
         sb.append("|----------|-------|\n"); //$NON-NLS-1$
         appendRow(sb, "FQN", fqn); //$NON-NLS-1$
-        appendRow(sb, "Name", subsystem.getName()); //$NON-NLS-1$
-        appendRow(sb, "Synonym", synonym); //$NON-NLS-1$
+        appendRow(sb, MdClassPackage.Literals.MD_OBJECT__NAME, subsystem.getName());
+        appendRow(sb, MdClassPackage.Literals.MD_OBJECT__SYNONYM, synonym);
 
         String comment = subsystem.getComment();
         if (comment != null && !comment.isEmpty())
         {
-            appendRow(sb, "Comment", comment); //$NON-NLS-1$
+            appendRow(sb, MdClassPackage.Literals.MD_OBJECT__COMMENT, comment);
         }
 
-        appendRow(sb, "Include In Command Interface", //$NON-NLS-1$
+        appendRow(sb, MdClassPackage.Literals.SUBSYSTEM__INCLUDE_IN_COMMAND_INTERFACE,
             subsystem.isIncludeInCommandInterface() ? "Yes" : "No"); //$NON-NLS-1$ //$NON-NLS-2$
-        appendRow(sb, "Include Help In Contents", //$NON-NLS-1$
+        appendRow(sb, MdClassPackage.Literals.SUBSYSTEM__INCLUDE_HELP_IN_CONTENTS,
             subsystem.isIncludeHelpInContents() ? "Yes" : "No"); //$NON-NLS-1$ //$NON-NLS-2$
-        appendRow(sb, "Use One Command", //$NON-NLS-1$
+        appendRow(sb, MdClassPackage.Literals.SUBSYSTEM__USE_ONE_COMMAND,
             subsystem.isUseOneCommand() ? "Yes" : "No"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String explanation = SubsystemUtils.getSynonymForLanguage(subsystem.getExplanation(), language);
         if (!explanation.isEmpty())
         {
-            appendRow(sb, "Explanation", explanation); //$NON-NLS-1$
+            appendRow(sb, MdClassPackage.Literals.SUBSYSTEM__EXPLANATION, explanation);
         }
 
         Subsystem parent = subsystem.getParentSubsystem();
         if (parent != null)
         {
-            appendRow(sb, "Parent Subsystem", parent.getName()); //$NON-NLS-1$
+            appendRow(sb, MdClassPackage.Literals.SUBSYSTEM__PARENT_SUBSYSTEM, parent.getName());
         }
         sb.append("\n"); //$NON-NLS-1$
     }
@@ -332,6 +334,12 @@ public class GetSubsystemContentTool implements IMcpTool
             sb.append(" |\n"); //$NON-NLS-1$
         }
         sb.append("\n"); //$NON-NLS-1$
+    }
+
+    /** A model property, labelled by its feature name: the name modify_metadata addresses it by. */
+    private void appendRow(StringBuilder sb, EStructuralFeature feature, String value)
+    {
+        appendRow(sb, feature.getName(), value);
     }
 
     private void appendRow(StringBuilder sb, String key, String value)
