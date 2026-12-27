@@ -53,6 +53,12 @@ public final class WorkbenchModuleEditors
 
     private static Map<URI, String> fromWorkbench(Set<String> projects)
     {
+        return fromWorkbench(projects, BoundedUiCall.workbenchExecutorOrNull(), UI_TIMEOUT_MILLIS);
+    }
+
+    /** Seam: {@code executor} stands for the workbench display; {@code null} for none. */
+    static Map<URI, String> fromWorkbench(Set<String> projects, BoundedUiCall.UiExecutor executor, long timeoutMillis)
+    {
         Map<URI, String> editors = new LinkedHashMap<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Runnable work = () -> {
@@ -65,8 +71,8 @@ public final class WorkbenchModuleEditors
                 failure.set(e);
             }
         };
-        BoundedUiCall.Dispatch dispatch = BoundedUiCall.dispatch(BoundedUiCall.workbenchExecutorOrNull(), work,
-            UI_TIMEOUT_MILLIS, BoundedUiCall.UiThreadPolicy.RUN_INLINE);
+        BoundedUiCall.Dispatch dispatch = BoundedUiCall.dispatch(executor, work, timeoutMillis,
+            BoundedUiCall.UiThreadPolicy.RUN_INLINE);
         if (dispatch.outcome() != BoundedUiCall.Outcome.COMPLETED || failure.get() != null)
         {
             throw new IllegalStateException("The workbench did not list its changed editors: " + dispatch.outcome()); //$NON-NLS-1$
