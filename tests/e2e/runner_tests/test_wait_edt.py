@@ -1,0 +1,75 @@
+"""The EDT start steps stop waiting as soon as EDT is gone, and say why (issue #1683)."""
+
+import http.server
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / ".github/scripts/wait-edt.sh"
+
+
+class Health(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/health" else 404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None or shutil.which("curl") is None,
+                 "the script runs on the Linux runners")
+class WaitForEdtTest(unittest.TestCase):
+    def wait(self, edt, port, poll="0.1"):
+        """Run the start step's shape with `edt` in place of EDT: (exit code, output, seconds)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "ws/.metadata").mkdir(parents=True)
+            (folder / "ws/.metadata/.log").write_text("!MESSAGE from the workspace log\n", encoding="utf-8")
+            step = ('set -uo pipefail\n%s > "$TMP_DIR/edt.log" 2>&1 &\nsource "%s"\n'
+                    'wait_for_edt "$!" %d "$TMP_DIR/edt.log" "$TMP_DIR/ws"' % (edt, SCRIPT.as_posix(), port))
+            env = dict(os.environ, TMP_DIR=str(folder), EDT_WAIT_POLL_SECONDS=poll, no_proxy="127.0.0.1")
+            began = time.monotonic()
+            run = subprocess.run([shutil.which("bash"), "-e", "-c", step], env=env, capture_output=True, text=True,
+                                 timeout=60)
+            return run.returncode, run.stdout, time.monotonic() - began
+
+    def test_an_edt_that_exited_ends_the_wait_with_its_code_and_logs(self):
+        with http.server.HTTPServer(("127.0.0.1", 0), Health) as free:
+            port = free.server_port  # bound and never served: nothing else answers there
+            free.server_close()
+            code, out, seconds = self.wait("bash -c 'echo no such bundle; exit 13'", port)
+        self.assertEqual(1, code)
+        self.assertLess(seconds, 30, "120 polls of the unfixed loop take 10 minutes")
+        self.assertIn("::error::MCP server on :%d did not come up: EDT exited with code 13" % port, out)
+        self.assertIn("no such bundle", out)
+        self.assertIn("!MESSAGE from the workspace log", out)
+
+    def test_a_server_that_answers_ends_the_wait_well(self):
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            code, out, _ = self.wait("sleep 20", server.server_port)
+            server.shutdown()
+        self.assertEqual(0, code, out)
+        self.assertIn("MCP server UP on %d" % server.server_port, out)
+        self.assertNotIn("::error::", out)
+
+    def test_both_places_that_boot_edt_use_it(self):
+        for name in (".github/workflows/e2e-tests.yml", ".github/actions/setup-edt/action.yml"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertEqual(1, text.count("xvfb-run -a -s"), name)
+            boot = text[text.index("xvfb-run -a -s"):]
+            self.assertIn('.github/scripts/wait-edt.sh"', boot, name)
+            self.assertIn('wait_for_edt "$edt_pid" "$MCP_PORT" "$LOG" "$WS"', boot, name)
+            self.assertNotIn("/health", text, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
