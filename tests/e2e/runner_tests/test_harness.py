@@ -1265,6 +1265,49 @@ class SettleProgressNoteTest(unittest.TestCase):
         self.assertIn("0 polls", HARNESS._settle_progress_note({}))
 
 
+class DependentResetTest(unittest.TestCase):
+    """EDT restarts the dependents of a cleaned base, so a dependent that is back needs no clean of its own (#1678)."""
+
+    def reset(self, projects, dirty=()):
+        """What a reset of `projects` does, in order; the models of `dirty` stay changed until their own clean."""
+        done = []
+        dirty = set(dirty)
+
+        def clean(arguments, ctx=""):
+            done.append("clean " + arguments["projectName"])
+            dirty.discard(arguments["projectName"])
+            return mock.Mock(is_error=False)
+
+        with mock.patch.object(HARNESS, "_reset_rel", side_effect=lambda rel: done.append("revert " + rel) or []), \
+                mock.patch.object(HARNESS, "_FIXTURES_FROZEN", False), \
+                mock.patch.object(HARNESS, "wait_for_project_ready", return_value=True), \
+                mock.patch.object(HARNESS, "clean_call", side_effect=clean), \
+                mock.patch.object(HARNESS, "_baseline_mismatch", return_value=None), \
+                mock.patch.object(HARNESS, "_mark_model_synced"), \
+                mock.patch.object(HARNESS, "_non_base_mismatch",
+                                  side_effect=lambda project, rel: "changed" if project in dirty else None):
+            HARNESS.reset_model(projects)
+        return done
+
+    def test_the_clean_of_the_base_is_enough_for_a_dependent_that_is_back(self):
+        # The base comes last in this list: its clean still has to be the first.
+        done = self.reset([HARNESS.EXT_OBJECTS_PROJECT, HARNESS.TESTS_PROJECT, HARNESS.PROJECT])
+        self.assertEqual(["revert " + HARNESS.PROJECT_REL, "revert " + HARNESS.EXT_OBJECTS_REL,
+                          "revert " + HARNESS.TESTS_PROJECT_REL, "clean " + HARNESS.PROJECT], done)
+
+    def test_a_dependent_that_is_not_back_is_cleaned(self):
+        done = self.reset([HARNESS.PROJECT, HARNESS.TESTS_PROJECT, HARNESS.EXT_OBJECTS_PROJECT],
+                          dirty=[HARNESS.TESTS_PROJECT])
+        self.assertEqual(["clean " + HARNESS.PROJECT, "revert " + HARNESS.TESTS_PROJECT_REL,
+                          "clean " + HARNESS.TESTS_PROJECT], done[-3:])
+
+    def test_a_project_the_base_does_not_restart_is_always_cleaned(self):
+        self.assertIn("clean " + HARNESS.SUPPORTED_PROJECT,
+                      self.reset([HARNESS.PROJECT, HARNESS.SUPPORTED_PROJECT]))
+        self.assertEqual(["revert " + HARNESS.TESTS_PROJECT_REL, "clean " + HARNESS.TESTS_PROJECT],
+                         self.reset([HARNESS.TESTS_PROJECT]))
+
+
 class ResetSettleEvidenceTest(unittest.TestCase):
     @staticmethod
     def _failed_wait(snapshot):
