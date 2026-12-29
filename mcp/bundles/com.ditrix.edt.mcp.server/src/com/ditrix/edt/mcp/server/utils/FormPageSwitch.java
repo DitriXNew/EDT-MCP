@@ -155,9 +155,10 @@ public final class FormPageSwitch
 
     /**
      * Puts the editor back, once and only if a render of this switch may have changed it: one full
-     * render selecting the editor's last domain selection (which re-opens the pages enclosing it), or a
-     * plain full render (the default pages) when nothing was selected. Best effort: other Pages groups
-     * show their default pages, and the previous selection frame is not guaranteed.
+     * render selecting the editor's last domain selection, which re-opens the pages enclosing it; with
+     * nothing selected the empty selection brings the default pages. A plain update render is not enough:
+     * on Linux it keeps the pages of the last selection. Best effort: other Pages groups show their
+     * default pages, and the previous selection frame is not guaranteed.
      *
      * @return {@code null} when nothing needed restoring or the render ran, else the error
      */
@@ -171,7 +172,7 @@ public final class FormPageSwitch
         String cause;
         try
         {
-            SyncRender restore = render(previousSelection.length == 0 ? null : previousSelection, false);
+            SyncRender restore = render(previousSelection, false);
             if (restore.outcome == RenderOutcome.RENDERED)
             {
                 return null;
