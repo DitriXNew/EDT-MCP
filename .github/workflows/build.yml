@@ -76,11 +76,13 @@ jobs:
             ${{ runner.os }}-tycho-p2-${{ hashFiles('**/*.target') }}-
             ${{ runner.os }}-tycho-p2-
 
+      # Proves that the plugin builds and packages without the semantic modules. The tests are compiled but not
+      # run: the full build below runs the same core test module, on the same test runtime.
       - name: Maven core-only build
         working-directory: mcp
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -Dsemantic.coreOnly
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -Dsemantic.coreOnly -DskipTests
 
       - name: Verify core-only p2 metadata
         run: java source/VerifySemanticRepository.java mcp/repositories/com.ditrix.edt.mcp.server.core.repository/target/repository core
