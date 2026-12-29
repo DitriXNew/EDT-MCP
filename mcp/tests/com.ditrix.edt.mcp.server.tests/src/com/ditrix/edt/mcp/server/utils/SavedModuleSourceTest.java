@@ -388,6 +388,75 @@ public class SavedModuleSourceTest
         }
     }
 
+    /** The same clone (#1684): a write is refused for it, and only for the module it holds. */
+    @Test public void aWriteFindsTheCloneTheDirtyStateManagerForgot() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            for (String name : MODULES)
+            {
+                var clone = project.file("src/CommonModules/" + name + "/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                var erased = project.file("src/CommonModules/" + name + "Erased/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                var closed = project.file("src/CommonModules/" + name + "Closed/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                editors.changedInWorkbench(clone.getFullPath().toString(), UNSAVED);
+                editors.changedInWorkbench(erased.getFullPath().toString(), SAVED);
+                assertFalse(SavedModuleSource.dirtyForWrite(clone));
+                assertEquals(Set.of(clone), SavedModuleSource.changedInWorkbench(List.of(erased, clone, closed)));
+                assertEquals(Set.of(), SavedModuleSource.changedInWorkbench(List.of(erased, closed)));
+            }
+        }
+    }
+
+    @Test public void aWorkbenchThatDoesNotAnswerIsNotTakenForCleanByAWriteAndCostsAReadOnlyItsNote() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            var file = project.file("src/CommonModules/Clone/Module.bsl", SAVED); //$NON-NLS-1$
+            editors.workbenchFails(new IllegalStateException("TIMED_OUT")); //$NON-NLS-1$
+            assertThrows(IllegalStateException.class, () -> SavedModuleSource.changedInWorkbench(List.of(file)));
+            assertEquals(Set.of(), SavedModuleSource.changedInWorkbench(List.of()));
+            assertEquals("answer", SavedModuleSource.noteUnsavedEditors(() -> { //$NON-NLS-1$
+                SavedModuleSource.readingSavedFile(file);
+                return "answer"; //$NON-NLS-1$
+            }));
+        }
+    }
+
+    /** The UI thread may be waiting for the BM transaction a read is in, so it is asked when the read is over. */
+    @Test public void aReadIsNotedForTheCloneAndAsksTheWorkbenchOnceAfterItIsOver() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            var asked = new java.util.concurrent.atomic.AtomicInteger();
+            for (String name : MODULES)
+            {
+                var clone = project.file("src/CommonModules/" + name + "/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                var other = project.file("src/CommonModules/" + name + "Other/Module.bsl", SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+                WorkbenchModuleEditors.replaceForTest(projects -> {
+                    asked.incrementAndGet();
+                    assertEquals(Set.of(project.name()), projects);
+                    return List.of(new WorkbenchModuleEditors.Buffer(BslModuleModels.moduleUri(clone), UNSAVED));
+                });
+                asked.set(0);
+                String answer = SavedModuleSource.noteUnsavedEditors(() -> {
+                    SavedModuleSource.readingSavedFile(other);
+                    SavedModuleSource.readingSavedFile(clone);
+                    assertEquals(0, asked.get());
+                    return "answer"; //$NON-NLS-1$
+                });
+                assertEquals(1, asked.get());
+                assertEquals("answer\n\n> **Unsaved editor changes:** An open editor has unsaved changes in " //$NON-NLS-1$
+                    + clone.getFullPath() + "; this answer shows the saved file. Save the editor to read its text.\n", //$NON-NLS-1$
+                    answer);
+                // The clone holds a module this read did not touch.
+                assertEquals("answer", SavedModuleSource.noteUnsavedEditors(() -> { //$NON-NLS-1$
+                    SavedModuleSource.readingSavedFile(other);
+                    return "answer"; //$NON-NLS-1$
+                }));
+            }
+        }
+    }
+
     /** Two editors of one module: the module is unsaved when either buffer differs from the saved file or has none. */
     @Test public void everyBufferOfAModuleIsComparedNotOnlyTheFirst() throws Exception
     {

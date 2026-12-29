@@ -33,6 +33,7 @@ import com.ditrix.edt.mcp.server.tools.move.MoveOperation.Request;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.SearchFixtureProject;
 import com.ditrix.edt.mcp.server.utils.WriteStartGate;
+import com.ditrix.edt.mcp.server.utils.git.ModuleEditors;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -126,6 +127,27 @@ public class MovePlanTest
             offset += 50;
         }
         assertEquals(104, index);
+    }
+
+    /** A clone Xtext's dirty-state manager forgot blocks the move like any other unsaved editor (#1684). */
+    @Test
+    public void anUnsavedCloneOrASilentWorkbenchBlocksTheMove() throws Exception
+    {
+        try (var editors = ModuleEditors.install())
+        {
+            editors.changedInWorkbench(caller.getFullPath().toString(), "// unsaved\n");
+            var held = plan(request(0, null));
+            held.checkEdits();
+            assertFalse(held.canConfirm());
+            assertTrue(held.refusal(), held.refusal().contains(MoveInventory.label(caller)
+                + " - The module has unsaved editor changes. Save it and preview again."));
+            editors.workbenchFails(new IllegalStateException("TIMED_OUT"));
+            var unknown = plan(request(0, null));
+            unknown.checkEdits();
+            assertFalse(unknown.canConfirm());
+            assertTrue(unknown.refusal(), unknown.refusal().contains("EDT did not answer in time whether an open editor "
+                + "has unsaved changes. Retry once its window responds, and preview again."));
+        }
     }
 
     @Test

@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.tools.move.MoveWrites.Saved;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.Refusals;
+import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /** One request's detached edit plan. No EDT AST, document or source text survives in the preview registry. */
 final class MovePlan
@@ -180,6 +181,7 @@ final class MovePlan
         try
         {
             List<Change> proposed = changes(Set.of());
+            checkEditors(proposed);
             int receiptSize = GsonProvider.toJson(List.of(projects(), scope.skippedProjects())).length();
             for (Change change : proposed)
             {
@@ -198,6 +200,23 @@ final class MovePlan
         {
             if (!(refusal instanceof Refusals.Marker)) throw refusal;
             block(refusal.getMessage());
+        }
+    }
+
+    /** The editors {@link MoveWrites#refusal} misses. Waits for the UI thread, so it is asked before any rule is taken. */
+    private void checkEditors(List<Change> proposed)
+    {
+        try
+        {
+            for (IFile file : SavedModuleSource.changedInWorkbench(proposed.stream().map(change -> change.before().file())
+                .filter(file -> !SavedModuleSource.dirtyForWrite(file)).toList()))
+            {
+                block(MoveInventory.label(file) + " - " + MoveWriteAccess.UNSAVED);
+            }
+        }
+        catch (RuntimeException | LinkageError failure)
+        {
+            block(SavedModuleSource.EDITORS_UNVERIFIED + ", and preview again.");
         }
     }
 
