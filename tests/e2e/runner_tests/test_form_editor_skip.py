@@ -141,11 +141,16 @@ class FormEditorSkipTest(unittest.TestCase):
                 fake.chmod(0o755)
                 env_file = folder / "github_env"
                 env_file.write_text("", encoding="utf-8")
-                env = dict(os.environ, EDT_LINE=line, GITHUB_ENV=str(env_file),
+                # The install fails, as without network: only the linker cache decides.
+                scripts = folder / ".github" / "scripts"
+                scripts.mkdir(parents=True)
+                (scripts / "install-webkit-4.0.sh").write_text("echo tried\nexit 1\n", encoding="utf-8", newline="\n")
+                env = dict(os.environ, EDT_LINE=line, GITHUB_ENV=str(env_file), GITHUB_WORKSPACE=str(folder),
                            PATH=str(folder) + os.pathsep + os.environ.get("PATH", ""))
                 run = subprocess.run([bash, "-eo", "pipefail", "-c", probe], env=env, capture_output=True, text=True)
                 self.assertEqual(status, min(run.returncode, 1), run.stderr)
                 self.assertEqual(expected, env_file.read_text(encoding="utf-8"))
+                self.assertEqual(line == "2026.2", "tried" in run.stdout, "only the line that needs it installs it")
 
     def test_without_the_ci_flag_nothing_is_skipped(self):
         with mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", ""):
