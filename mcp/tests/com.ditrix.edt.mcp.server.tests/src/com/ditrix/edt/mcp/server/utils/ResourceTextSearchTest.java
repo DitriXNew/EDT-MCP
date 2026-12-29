@@ -124,6 +124,40 @@ public class ResourceTextSearchTest
     }
 
     @Test
+    public void testTheFolderPrefixKeepsTheWalkOutOfOtherFamilies() throws CoreException
+    {
+        ResourceTextSearch search = scan(literal("needle", false), ".dcs", null, "CommonTemplates/", 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            null);
+        assertEquals("the report's template is not even met", 1, search.getFilesOfExtension()); //$NON-NLS-1$
+
+        ResourceTextSearch scoped = scan(literal("needle", false), ".dcs", "Stock", "CommonTemplates/", 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            null);
+        assertEquals("a scope tells which files it rejected, so all of them are met", 2, scoped.getFilesOfExtension()); //$NON-NLS-1$
+        assertFalse(scoped.scopeMatchedNoFile());
+    }
+
+    @Test
+    public void testAModuleKnownNotToMatchIsNotRead() throws CoreException
+    {
+        fixture.file("src/CommonModules/Beta/Module.bsl", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> read = new ArrayList<>();
+        ResourceTextSearch search = new ResourceTextSearch(literal("needle", false), ".bsl", null, null, //$NON-NLS-1$ //$NON-NLS-2$
+            new ResourceTextSearch.Details(100, 0, true), file -> {
+                synchronized (read)
+                {
+                    read.add(ResourceTextSearch.pathOf(file));
+                }
+                return BslModuleText.readFileLines(file);
+            });
+        search.scan(fixture.project().findMember("src"), //$NON-NLS-1$
+            file -> file.getProjectRelativePath().toString().contains("Beta")); //$NON-NLS-1$
+
+        assertEquals(List.of("src/CommonModules/Beta/Module.bsl"), read); //$NON-NLS-1$
+        assertEquals(1, search.getTotalMatches());
+        assertTrue(search.isComplete());
+    }
+
+    @Test
     public void testCaseSensitivityDecidesTheMatch() throws CoreException
     {
         assertEquals(1, scan(literal("NEEDLE", true), ".dcs", null, null, 100, 0, true, null).getTotalMatches()); //$NON-NLS-1$ //$NON-NLS-2$

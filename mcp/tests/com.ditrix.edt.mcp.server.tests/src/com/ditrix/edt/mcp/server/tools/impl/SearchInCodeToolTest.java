@@ -81,6 +81,7 @@ public class SearchInCodeToolTest
         String schema = new SearchInCodeTool().getInputSchema();
         assertTrue("schema must declare caseSensitive", schema.contains("\"caseSensitive\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare isRegex", schema.contains("\"isRegex\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("schema must declare fullScan", schema.contains("\"fullScan\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare limit", schema.contains("\"limit\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare offset", schema.contains("\"offset\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("schema must declare the deprecated maxResults alias", //$NON-NLS-1$
@@ -132,6 +133,15 @@ public class SearchInCodeToolTest
             assertTrue(tool.getName() + " is read-only: it runs and names the ignored keys", //$NON-NLS-1$
                 UnknownArguments.isReadOnly(tool));
         }
+    }
+
+    @Test
+    public void testARegexWithoutAFullScanIsRefusedBeforeWorkspaceAccess()
+    {
+        String result = new SearchInCodeTool().execute(Map.of("projectName", "P", "query", "x", "isRegex", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(result, result.contains("isRegex=true requires fullScan=true")); //$NON-NLS-1$
+        assertTrue(result, result.contains("set isRegex=false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
     }
 
     @Test

@@ -24,7 +24,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`list_projects`](list_projects.md) | Discover projects available in the EDT workspace. Parameters and examples: get_tool_guide('list_projects'). |
 | [`list_toolsets`](list_toolsets.md) | Discover available groups of MCP tools and their visibility. Parameters and examples: get_tool_guide('list_toolsets'). |
 | [`read_module_source`](read_module_source.md) | Inspect the source of a complete BSL module. Parameters and examples: get_tool_guide('read_module_source'). |
-| [`search_in_code`](search_in_code.md) | Literal/regex full-text search across BSL modules. Matching is textual and NOT ru/en dialect-aware, so a query in one BSL language will not find the other sp… |
+| [`search_in_code`](search_in_code.md) | Full-text search across BSL modules: literal by default, a regex only with isRegex=true and fullScan=true together. Matching is textual and NOT ru/en dialect… |
 
 ## Metadata
 

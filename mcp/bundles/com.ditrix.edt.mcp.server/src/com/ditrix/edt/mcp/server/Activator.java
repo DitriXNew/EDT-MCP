@@ -49,6 +49,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationMan
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationContextProvider;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager;
 import com._1c.g5.v8.dt.rights.IRightInfosService;
+import com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.bridge.EdtMcpBridge;
@@ -522,6 +523,16 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
     public IDerivedDataManagerProvider getDerivedDataManagerProvider()
     {
         return services.getDerivedDataManagerProvider();
+    }
+
+    /**
+     * Returns the provider of the text index EDT keeps for each project.
+     *
+     * @return the provider or null if not available
+     */
+    public ITextSearchIndexProvider getTextSearchIndexProvider()
+    {
+        return services.getTextSearchIndexProvider();
     }
     
     /**
