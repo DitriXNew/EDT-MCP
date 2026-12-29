@@ -47,8 +47,8 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  * <p>Everything here is resolved REFLECTIVELY (OSGi service lookup by class NAME + {@code Method.invoke}),
  * with NO {@code Require-Bundle}/{@code Import-Package} on the standalone-server bundles. A hard
  * dependency on {@code com.e1c.g5.v8.dt.platform.standaloneserver.wst.core} would make the whole MCP
- * plugin fail to resolve on a minimal headless EDT (that bundle pulls a transitive snakeyaml the headless
- * CI does not ship — see {@code CreateInfobaseTool}'s history). Reflection keeps the plugin loadable
+ * plugin fail to resolve on an EDT where that bundle does not: it needs snakeyaml 1 and a jackson-dataformat-yaml
+ * that does too, which only EDT's third-party feature pins (#1677). Reflection keeps the plugin loadable
  * everywhere; the standalone-server paths degrade gracefully with an actionable error when the feature is
  * absent. All call wrappers return {@code null}/{@code false} (never throw) on a missing bundle/service.
  *

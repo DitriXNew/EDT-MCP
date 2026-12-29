@@ -219,10 +219,12 @@ jobs:
       # Every desktop EDT carries 1C:Code style V8: its checks add markers and its autosort reorders
       # metadata. Without it the marker-sensitive tests run against an EDT no user has.
       V8CODESTYLE_IU: "com.e1c.v8codestyle.feature.feature.group"
-      # EDT's process manager puts this slf4j binding on the classpath of its native render worker, unconditionally.
-      # A desktop EDT gets it through com._1c.g5.v8.dt.rcp -> thirdparty feature; the core EDT feature does not
-      # pull it. Without it every native form render fails with an NPE inside EDT and leaves two threads running.
-      SLF4J_BINDING_IU: "org.slf4j.impl.log4j12"
+      # Pins the third-party versions EDT is built against; a desktop EDT gets it through com._1c.g5.v8.dt.rcp,
+      # the core EDT feature does not pull it. Without it p2 takes whatever fits:
+      # - jackson-dataformat-yaml 2.20 needs snakeyaml 2, the standalone-server bundles need snakeyaml 1, so they
+      #   never resolve, and on 2026.2 the resolver may search for two minutes at every start (#1677, #1689);
+      # - org.slf4j.impl.log4j12 is missing, and EDT's native render worker fails with an NPE (#1667).
+      THIRDPARTY_IU: "com._1c.g5.v8.dt.thirdparty.feature.group"
       PLUGIN_REPO: "plugin-p2"
       MCP_PORT: "8765"
       # A variant leg's extra p2 repositories and IUs (inputs.extra-p2 / inputs.extra-ius).
@@ -328,7 +330,7 @@ jobs:
           H=$(printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \
                 "$ECLIPSE_ARCHIVE" "$EDT_P2" "$ECLIPSE_P2" "$ORBIT_P2" "$ORBIT_SIMREL_P2" \
                 "$PLATFORM_SUPPORT_IU" "$PROFILING_IU" "$BSL_EXTENSION_IU" "$EXTENSION_IU" "$BP_SCHEME_IU" \
-                "$V8CODESTYLE_IU" "$SLF4J_BINDING_IU" \
+                "$V8CODESTYLE_IU" "$THIRDPARTY_IU" \
                 "$EDT_BUILD" \
                 | sha256sum | cut -c1-16)
           # A variant's extra repositories and IUs are base inputs too. Folded in only when set, so the
@@ -434,7 +436,7 @@ jobs:
           if [ -n "$EXTENSION_IU" ]; then IUS="$IUS,$EXTENSION_IU"; fi
           if [ -n "$BP_SCHEME_IU" ]; then IUS="$IUS,$BP_SCHEME_IU"; fi
           if [ -n "$V8CODESTYLE_IU" ]; then IUS="$IUS,$V8CODESTYLE_IU"; fi
-          if [ -n "$SLF4J_BINDING_IU" ]; then IUS="$IUS,$SLF4J_BINDING_IU"; fi
+          if [ -n "$THIRDPARTY_IU" ]; then IUS="$IUS,$THIRDPARTY_IU"; fi
           if [ -n "$EXTRA_IUS" ]; then IUS="$IUS,$EXTRA_IUS"; fi
           # edt.1c.ru intermittently 404s artifacts under the burst download (rate-limit;
           # files DO exist). A failed director transaction rolls back cleanly, so retry with
