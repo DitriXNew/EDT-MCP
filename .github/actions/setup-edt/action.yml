@@ -67,6 +67,10 @@ inputs:
     description: "GraphicalScheme feature registering the route-map exporter and importer"
     required: false
     default: "com._1c.g5.v8.dt.bp.scheme.feature.feature.group"
+  thirdparty-iu:
+    description: "Feature pinning the third-party versions EDT is built against (see THIRDPARTY_IU in e2e-tests.yml)"
+    required: false
+    default: "com._1c.g5.v8.dt.thirdparty.feature.group"
 
 runs:
   using: composite
@@ -114,7 +118,7 @@ runs:
         # build / Eclipse archive / platform-support IU ⇒ a different key ⇒ a fresh install.
         # EVERY repository handed to the director below belongs here: one that changes without
         # changing the key restores a base assembled from the OLD repo and skips the reinstall.
-        H=$(printf '%s|%s|%s|%s|%s|%s|%s|%s' \
+        H=$(printf '%s|%s|%s|%s|%s|%s|%s|%s|%s' \
               "${{ inputs.eclipse-archive }}" \
               "${{ inputs.edt-p2 }}" \
               "${{ inputs.eclipse-p2 }}" \
@@ -122,6 +126,7 @@ runs:
               "${{ inputs.orbit-simrel-p2 }}" \
               "${{ inputs.platform-support-iu }}" \
               "${{ inputs.bp-scheme-iu }}" \
+              "${{ inputs.thirdparty-iu }}" \
               "$EDT_BUILD" | sha256sum | cut -c1-16)
         echo "key=edt-base-verified-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
 
@@ -150,7 +155,7 @@ runs:
       run: |
         set -uxo pipefail
         ECLIPSE="$RUNNER_TEMP/edt/eclipse"
-        # Install the EDT and GraphicalScheme features (+ optional platform support) into the
+        # Install the EDT, GraphicalScheme and third-party features (+ optional platform support) into the
         # downloaded Eclipse. The MCP plugin is NOT installed here — it is overlaid in the
         # next step so this cached base stays plugin-free (and thus reusable across commits).
         IUS="com._1c.g5.v8.dt.feature.feature.group"
@@ -159,6 +164,9 @@ runs:
         fi
         if [ -n "${{ inputs.bp-scheme-iu }}" ]; then
           IUS="$IUS,${{ inputs.bp-scheme-iu }}"
+        fi
+        if [ -n "${{ inputs.thirdparty-iu }}" ]; then
+          IUS="$IUS,${{ inputs.thirdparty-iu }}"
         fi
         # edt.1c.ru intermittently 404s individual artifacts under the burst download of the
         # whole EDT feature (rate-limiting; the files DO exist). A failed director transaction
