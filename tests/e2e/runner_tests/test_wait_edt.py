@@ -45,9 +45,10 @@ class WaitForEdtTest(unittest.TestCase):
         with http.server.HTTPServer(("127.0.0.1", 0), Health) as free:
             port = free.server_port  # bound and never served: nothing else answers there
             free.server_close()
-            code, out, seconds = self.wait("bash -c 'echo no such bundle; exit 13'", port)
+            # One poll a second: a wait that only saw the exit after its 120 polls would take two minutes.
+            code, out, seconds = self.wait("bash -c 'echo no such bundle; exit 13'", port, poll="1")
         self.assertEqual(1, code)
-        self.assertLess(seconds, 30, "120 polls of the unfixed loop take 10 minutes")
+        self.assertLess(seconds, 30, "the exit ends the wait at the next poll, not after 120 of them")
         self.assertIn("::error::MCP server on :%d did not come up: EDT exited with code 13" % port, out)
         self.assertIn("no such bundle", out)
         self.assertIn("!MESSAGE from the workspace log", out)
