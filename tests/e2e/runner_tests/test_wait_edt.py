@@ -1,9 +1,11 @@
 """The EDT start steps stop waiting as soon as EDT is gone, and say why (issue #1683)."""
 
 import http.server
+import contextlib
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -27,6 +29,14 @@ class Health(http.server.BaseHTTPRequestHandler):
         pass
 
 
+@contextlib.contextmanager
+def refused_port():
+    """A port that is bound and never listened on, so a connection to it is refused, for as long as the block runs."""
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        yield reserved.getsockname()[1]
+
+
 @unittest.skipIf(os.name == "nt" or shutil.which("bash") is None or shutil.which("curl") is None,
                  "the script runs on the Linux runners")
 class WaitForEdtTest(unittest.TestCase):
@@ -45,9 +55,7 @@ class WaitForEdtTest(unittest.TestCase):
             return run.returncode, run.stdout, time.monotonic() - began
 
     def test_an_edt_that_exited_ends_the_wait_with_its_code_and_logs(self):
-        with http.server.HTTPServer(("127.0.0.1", 0), Health) as free:
-            port = free.server_port  # bound and never served: nothing else answers there
-            free.server_close()
+        with refused_port() as port:
             # One poll a second: a wait that only saw the exit after its 120 polls would take two minutes.
             code, out, seconds = self.wait("bash -c 'echo no such bundle; exit 13'", port, poll="1")
         self.assertEqual(1, code)
@@ -68,9 +76,7 @@ class WaitForEdtTest(unittest.TestCase):
         self.assertIn("/health", Health.asked, "the wait ends on an answer to /health")
 
     def test_an_edt_that_runs_but_does_not_answer_is_not_up(self):
-        with http.server.HTTPServer(("127.0.0.1", 0), Health) as free:
-            port = free.server_port  # bound and never served: nothing else answers there
-            free.server_close()
+        with refused_port() as port:
             code, out, _ = self.wait("sleep 30", port, poll="0.05")
         self.assertEqual(1, code, out)
         self.assertNotIn("MCP server UP", out)
