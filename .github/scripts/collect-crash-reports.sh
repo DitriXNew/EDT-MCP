@@ -21,8 +21,8 @@ for dir in "$@"; do
   done
 done
 echo "JVM crash reports: $count"
-# 4 SIGILL, 6 SIGABRT, 7 SIGBUS, 8 SIGFPE, 11 SIGSEGV
-killed=$(grep -E 'potentially unexpected fatal signal (4|6|7|8|11)\.' "$kernel_log" || true)
+# 4 SIGILL, 5 SIGTRAP (a fatal GLib error), 6 SIGABRT, 7 SIGBUS, 8 SIGFPE, 11 SIGSEGV
+killed=$(grep -E 'potentially unexpected fatal signal (4|5|6|7|8|11)\.' "$kernel_log" || true)
 if [ -n "$killed" ]; then
   mkdir -p "$dest"
   cp "$kernel_log" "$dest/kernel.log"

@@ -58,10 +58,19 @@ class CrashReportTest(unittest.TestCase):
         self.assertEqual("count=1\n", output)
         self.assertEqual(["kernel.log"], copied)
 
-    def test_a_thread_dump_signal_is_not_a_crash(self):
-        out, output, _ = self.collect([], "[ 1.0] java: java: potentially unexpected fatal signal 3.\n")
-        self.assertNotIn("::warning", out)
-        self.assertEqual("count=0\n", output)
+    def test_a_fatal_glib_error_without_a_report_is_named_from_the_kernel_log(self):
+        line = "[ 2233.316018] java: DT Graphics: potentially unexpected fatal signal 5."
+        out, output, copied = self.collect([], line + "\n")
+        self.assertIn("::warning title=Process crash::" + line, out)
+        self.assertEqual("count=1\n", output)
+        self.assertEqual(["kernel.log"], copied)
+
+    def test_a_thread_dump_or_a_stop_is_not_a_crash(self):
+        for signal in (3, 9, 15):
+            with self.subTest(signal=signal):
+                out, output, _ = self.collect([], "[ 1.0] java: java: potentially unexpected fatal signal %d.\n" % signal)
+                self.assertNotIn("::warning", out)
+                self.assertEqual("count=0\n", output)
 
     def test_the_e2e_workflow_collects_the_reports_even_after_a_failed_step(self):
         workflow = (ROOT / ".github/workflows/e2e-tests.yml").read_text(encoding="utf-8")
@@ -70,9 +79,13 @@ class CrashReportTest(unittest.TestCase):
         self.assertIn(SCRIPT, step)
         self.assertIn('"$RUNNER_TEMP/kernel.log" "$GITHUB_WORKSPACE" /tmp', step)
 
-    def test_the_kernel_logs_fatal_signals_before_the_tests_start(self):
+    def test_the_kernel_logs_fatal_signals_before_any_jvm_starts(self):
         workflow = (ROOT / ".github/workflows/e2e-tests.yml").read_text(encoding="utf-8")
-        self.assertLess(workflow.index("kernel.print-fatal-signals=1"), workflow.index("- name: Run E2E tests"))
+        job = workflow.split("\n  build:\n", 1)[1].split("\n  report:\n", 1)[0].split("\n    steps:\n")[2]
+        at = job.index("kernel.print-fatal-signals=1")
+        self.assertLess(at, job.index('- name: "EDT setup 1/8'), "before EDT is set up, booted, or attached to over stdio")
+        step = job[:at].rsplit("- name:", 1)[1] + job[at:].split("- name:", 1)[0]
+        self.assertNotIn("if:", step, "on every shard")
 
 
 if __name__ == "__main__":
