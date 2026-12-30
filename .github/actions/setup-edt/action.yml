@@ -292,16 +292,7 @@ runs:
           --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
           --add-opens=java.base/java.net=ALL-UNNAMED \
           > "$LOG" 2>&1 &
-        echo "edt_pid=$!" >> "$GITHUB_ENV"
-        echo "[setup-edt] waiting for MCP server on :$MCP_PORT ..."
-        for i in $(seq 1 120); do
-          if curl -sf "http://127.0.0.1:$MCP_PORT/health" >/dev/null 2>&1; then
-            echo "[setup-edt] MCP server UP on $MCP_PORT"
-            exit 0
-          fi
-          sleep 5
-        done
-        echo "[setup-edt] ERROR: MCP server did not come up within ~10 min."
-        echo "----- last 200 lines of EDT log -----"
-        tail -n 200 "$LOG" || true
-        exit 1
+        edt_pid=$!
+        echo "edt_pid=$edt_pid" >> "$GITHUB_ENV"
+        source "$GITHUB_WORKSPACE/.github/scripts/wait-edt.sh"
+        wait_for_edt "$edt_pid" "$MCP_PORT" "$LOG" "$WS"
