@@ -1,0 +1,11 @@
+name: Set up a virtual display
+description: Install Xvfb and GTK, so that the unit tests that open SWT widgets run instead of skipping themselves.
+runs:
+  using: composite
+  steps:
+    # A bad index in a third-party list we do not use makes apt-get update exit 100; the install is the real gate.
+    - shell: bash
+      run: |
+        sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update || sudo apt-get update || true
+        sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libxtst6 fonts-dejavu

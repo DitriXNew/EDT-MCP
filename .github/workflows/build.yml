@@ -87,11 +87,19 @@ jobs:
       - name: Verify core-only p2 metadata
         run: java source/VerifySemanticRepository.java mcp/repositories/com.ditrix.edt.mcp.server.core.repository/target/repository core
 
+      # The tests of the settings tabs, the status bar and the semantic views open SWT widgets. Without a display
+      # they skip themselves, and the build stays green without having run one of them.
+      - name: Set up a virtual display for the UI tests
+        uses: ./.github/actions/setup-display
+
       - name: Maven build
         working-directory: mcp
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC -Duser.language=en -Duser.country=US
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+
+      - name: Check that the UI tests ran
+        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests
 
       - name: Check Tycho compiler warnings
         run: python3 .github/scripts/check_tycho_warnings.py "$RUNNER_TEMP/mvn.log"

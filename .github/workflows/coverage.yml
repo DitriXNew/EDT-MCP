@@ -47,11 +47,19 @@ jobs:
       - name: Set up Maven
         uses: ./.github/actions/setup-maven
 
+      # The tests of the settings tabs, the status bar and the semantic views open SWT widgets. Without a display
+      # they skip themselves, and the build stays green without having run one of them.
+      - name: Set up a virtual display for the UI tests
+        uses: ./.github/actions/setup-display
+
       - name: Maven build + unit tests (unit jacoco.exec)
         working-directory: mcp
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C
+
+      - name: Check that the UI tests ran
+        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests
 
       - name: Download e2e JaCoCo exec (from the triggering E2E run)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
