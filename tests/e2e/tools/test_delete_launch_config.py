@@ -18,6 +18,7 @@ not-found negative path. Negative tests (missing name, not-found) always run.
 """
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -60,7 +61,7 @@ def test_preview_then_delete_roundtrip():
         r = call("delete_launch_config", {"name": _CONFIG_NAME})
         assert_error(r, "not-found path when no config exists")
         assert_no_diff("a rejected call must not touch the fixture")
-        return
+        raise E2ESkip("no infobase on this stand: the refusal was checked, the preview and delete round trip was not")
 
     try:
         # 1) Preview must NOT remove the config.

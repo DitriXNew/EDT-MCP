@@ -74,6 +74,7 @@ import json
 import re
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -559,7 +560,7 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
                 assert not [r for r in payload.get("results") or [] if r.get("success")], payload
                 assert_no_diff_rel(EXT_OBJECTS_REL, "recordBuildTime=false must not touch the fixture")
                 # The refusal can complete inline on every attempt by scheduling alone: no round trip to demand.
-                return
+                raise E2ESkip("no 1C platform or infobase on this stand: the refusal was checked, nothing was built")
             else:
                 assert payload.get("success") is True, "fixture build must succeed: %r" % (payload,)
                 assert payload.get("built") == len(_FIXTURE_OBJECTS) and payload.get("failed") == 0, payload

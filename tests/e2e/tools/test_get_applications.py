@@ -88,6 +88,7 @@ matrix do not apply here (documented, not skipped). The reachable negatives are:
 """
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -352,10 +353,9 @@ def test_dependent_project_inherits_base_applications():
     _, base_count = _envelope(base_r, "base project envelope")
     if base_count == 0:
         # Base has no applications -> the dependent legitimately inherits nothing; the
-        # inherited branch is not reachable in this environment. Skip the assertion the
-        # same way the happy path skips the non-empty checks when count==0.
+        # inherited branch is not reachable in this environment.
         assert_no_diff("a read tool must not touch the project on disk")
-        return
+        raise E2ESkip("no infobase on this stand: %s has no applications to inherit" % PROJECT)
 
     # Inherited branch is reachable: the dependent project must surface the base's apps.
     r = call("get_applications", {"projectName": dependent})

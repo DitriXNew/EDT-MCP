@@ -6,6 +6,7 @@ unreachable standalone server.
 """
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -94,7 +95,7 @@ def test_real_application_list_preserves_reachability_shape():
         assert_error_quality(e, names=[PROJECT], suggests=["get_applications"],
                              ctx="missing default application is actionable")
         assert_no_diff("session lookup must not touch project sources")
-        return
+        raise E2ESkip("no infobase on this stand: the refusal was checked, a real session list was not")
 
     standalone = [a for a in applications if a.get("type", "").endswith("wst-server")]
     target = (standalone or applications)[0]
