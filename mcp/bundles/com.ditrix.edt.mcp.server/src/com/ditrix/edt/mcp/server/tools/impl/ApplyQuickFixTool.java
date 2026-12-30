@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -291,7 +292,8 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         {
             return locked;
         }
-        return applyFix(fixManager, dtProject, chosen, variant, project);
+        String edited = workbenchEditorError(project, chosen, SavedModuleSource::changedInWorkbench);
+        return edited != null ? edited : applyFix(fixManager, dtProject, chosen, variant, project);
     }
 
     /** The optional module locator ({@code fqn}/{@code moduleType}): a source-relative path, or a ready error. */
@@ -659,6 +661,42 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
     }
 
+    /**
+     * The editors {@link SavedModuleSource#dirtyForWrite} misses, asked before the fix session starts: the answer waits
+     * for the UI thread. {@code changed} stands for the workbench's answer.
+     */
+    static String workbenchEditorError(IProject project, MarkerMatch chosen, Function<List<IFile>, Set<IFile>> changed)
+    {
+        if (chosen.module() == null)
+        {
+            return null;
+        }
+        IFile file;
+        try
+        {
+            file = BslModuleFiles.resolveModuleFile(project, chosen.modulePath);
+        }
+        catch (RuntimeException e)
+        {
+            return null; // executeAndVerify resolves the module again and reports it
+        }
+        try
+        {
+            return file != null && changed.apply(List.of(file)).contains(file) ? unsavedEditorError(chosen) : null;
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            Log.warning("Cannot list the editors changed before a quick-fix: " + PlatformFailures.describe(e)); //$NON-NLS-1$
+            return ToolResult.error(SavedModuleSource.EDITORS_UNVERIFIED + ". No quick-fix was run.").toJson(); //$NON-NLS-1$
+        }
+    }
+
+    private static String unsavedEditorError(MarkerMatch chosen)
+    {
+        return ToolResult.error("An open editor has unsaved changes at " + chosen.location()
+            + ". Save it and refresh get_project_errors before running the quick-fix.").toJson();
+    }
+
     private static String executeAndVerify(MarkerMatch chosen, FixVariantDescriptor variant, IProject project,
         Predicate<IFile> dirty, Runnable execute)
     {
@@ -672,8 +710,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
                 file = BslModuleFiles.resolveModuleFile(project, chosen.modulePath);
                 if (dirty.test(file))
                 {
-                    return ToolResult.error("An open editor has unsaved changes at " + chosen.location()
-                        + ". Save it and refresh get_project_errors before running the quick-fix.").toJson();
+                    return unsavedEditorError(chosen);
                 }
                 before = BslModuleText.readFileText(file, true);
             }

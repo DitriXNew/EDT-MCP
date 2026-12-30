@@ -3012,6 +3012,33 @@ public class WriteModuleSourceToolTest
                 + " Save the editor and use read_module_source before retrying.").toJson(),
                 WriteModuleSourceTool.dirtyEditorError(file, file::equals));
             assertNull(WriteModuleSourceTool.dirtyEditorError(file, f -> false));
+            // The clone the dirty-state manager forgot is refused in the same words (#1684).
+            assertEquals(WriteModuleSourceTool.dirtyEditorError(file, file::equals),
+                WriteModuleSourceTool.workbenchEditorError(file, java.util.Set::copyOf));
+            assertNull(WriteModuleSourceTool.workbenchEditorError(file, files -> java.util.Set.of()));
+        }
+        assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error(
+            "EDT did not answer in time whether an open editor has unsaved changes. Retry once its window responds."
+            + " Nothing was written.").toJson(),
+            WriteModuleSourceTool.workbenchEditorError(file, files -> { throw new IllegalStateException("TIMED_OUT"); }));
+    }
+
+    @Test
+    public void anUnsavedCloneOfTheEditorStopsTheWriteItself() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture();
+            var editors = com.ditrix.edt.mcp.server.utils.git.ModuleEditors.install())
+        {
+            for (String name : new String[] { "EnglishName", "Код" })
+            {
+                var file = fixture.project().getFile("src/CommonModules/" + name + "/Module.bsl");
+                String saved = java.nio.file.Files.readString(file.getLocation().toPath());
+                editors.changedInWorkbench(file.getFullPath().toString(), "// unsaved\n");
+                String answer = fixture.callWindowed(new WriteModuleSourceTool(),
+                    java.util.Map.of("fqn", "CommonModule." + name, "mode", "append", "source", "// from tool"));
+                assertTrue(answer, answer.contains("An open editor has unsaved changes in CommonModule." + name));
+                assertEquals(saved, java.nio.file.Files.readString(file.getLocation().toPath()));
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1321,6 +1322,12 @@ public class WriteModuleSourceTool implements IMcpTool
         if (plan.error != null)
         {
             return plan.error;
+        }
+        // Waits for the UI thread, so it is asked here and not again under the rule.
+        String editorError = workbenchEditorError(file, SavedModuleSource::changedInWorkbench);
+        if (editorError != null)
+        {
+            return editorError;
         }
 
         // The refusals have passed, so the marker observation - listening since the call began - takes its
@@ -5046,6 +5053,21 @@ public class WriteModuleSourceTool implements IMcpTool
         if (created != null)
         {
             created.add(0, folder);
+        }
+    }
+
+    /** The editors {@link SavedModuleSource#dirtyForWrite} misses; {@code changed} stands for the workbench's answer. */
+    static String workbenchEditorError(IFile file, java.util.function.Function<List<IFile>, Set<IFile>> changed)
+    {
+        try
+        {
+            Set<IFile> unsaved = changed.apply(List.of(file));
+            return dirtyEditorError(file, unsaved::contains);
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            Log.warning("Cannot list the editors changed before a module write: " + PlatformFailures.describe(e)); //$NON-NLS-1$
+            return ToolResult.error(SavedModuleSource.EDITORS_UNVERIFIED + ". Nothing was written.").toJson(); //$NON-NLS-1$
         }
     }
 

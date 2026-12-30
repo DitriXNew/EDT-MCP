@@ -4,14 +4,18 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.CoreException;
@@ -38,14 +42,18 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  */
 public final class SavedModuleSource
 {
+    /** What a write tool answers when {@link #changedInWorkbench(Collection)} throws; the tool adds what it did not do. */
+    public static final String EDITORS_UNVERIFIED = "EDT did not answer in time whether an open editor has unsaved " //$NON-NLS-1$
+        + "changes. Retry once its window responds"; //$NON-NLS-1$
+
     private static final ThreadLocal<Scope> SCOPE = new ThreadLocal<>();
 
     private SavedModuleSource()
     {
     }
 
-    /** The modules a read parsed while an editor held unsaved changes of them, and how that is asked. */
-    private record Scope(Set<String> unsaved, Predicate<URI> editorHasUnsavedChanges)
+    /** The modules a read parsed, those of them an editor held unsaved changes of, and how that is asked. */
+    private record Scope(Set<URI> parsed, Set<String> unsaved, Predicate<URI> editorHasUnsavedChanges)
     {
     }
 
@@ -71,7 +79,7 @@ public final class SavedModuleSource
         {
             return read.get();
         }
-        Scope scope = new Scope(new ConcurrentSkipListSet<>(), editorHasUnsavedChanges);
+        Scope scope = new Scope(ConcurrentHashMap.newKeySet(), new ConcurrentSkipListSet<>(), editorHasUnsavedChanges);
         SCOPE.set(scope);
         String answer;
         try
@@ -82,7 +90,27 @@ public final class SavedModuleSource
         {
             SCOPE.remove();
         }
+        // Asked once and after the read: the UI thread may be waiting for a BM transaction the read was in.
+        if (answer != null)
+        {
+            changedParsedModules(scope.parsed()).forEach(uri -> scope.unsaved().add(uri.toPlatformString(true)));
+        }
         return withNote(answer, scope.unsaved());
+    }
+
+    /** A workbench that does not answer in time costs a read its note, not its answer. */
+    private static List<URI> changedParsedModules(Set<URI> parsed)
+    {
+        try
+        {
+            return changedInWorkbench(parsed, WorkbenchModuleEditors.NOTE_WAIT_MILLIS);
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            Log.warning("Cannot tell whether an editor holds unsaved changes of a module that was read: " //$NON-NLS-1$
+                + e.getMessage());
+            return List.of();
+        }
     }
 
     /**
@@ -125,6 +153,7 @@ public final class SavedModuleSource
 
     private static void recordEditor(Scope scope, URI uri)
     {
+        scope.parsed().add(uri);
         if (scope.editorHasUnsavedChanges().test(uri)) scope.unsaved().add(uri.toPlatformString(true));
     }
 
@@ -156,10 +185,51 @@ public final class SavedModuleSource
         }
     }
 
-    /** A batch edit may not silently treat an editor check that threw as a clean editor. */
+    /**
+     * A batch edit may not silently treat an editor check that threw as a clean editor. Never waits for the UI thread,
+     * so it may run under a workspace rule; {@link #changedInWorkbench(Collection)} finds the editors it misses.
+     */
     public static boolean dirtyForWrite(IFile file)
     {
         return HostKind.current() != HostKind.HEADLESS && hasEditorContent(BslModuleModels.moduleUri(file));
+    }
+
+    /**
+     * Those of {@code files} an open editor holds with text that is not saved, as the workbench tells it. Xtext keeps
+     * one editor per module, which {@link #dirtyForWrite} asks, and forgets the module when that editor closes, even
+     * while a clone of it still holds the text (#1684). Throws when the workbench cannot answer in time, so that no
+     * caller takes that for clean. Waits for the UI thread: call it before a workspace rule or a BM transaction is taken.
+     */
+    public static Set<IFile> changedInWorkbench(Collection<IFile> files)
+    {
+        if (HostKind.current() == HostKind.HEADLESS)
+        {
+            return Set.of();
+        }
+        Map<URI, IFile> modules = new LinkedHashMap<>();
+        files.forEach(file -> modules.put(BslModuleModels.moduleUri(file), file));
+        Set<IFile> changed = new LinkedHashSet<>();
+        changedInWorkbench(modules.keySet(), WorkbenchModuleEditors.GUARD_WAIT_MILLIS)
+            .forEach(uri -> changed.add(modules.get(uri)));
+        return changed;
+    }
+
+    private static List<URI> changedInWorkbench(Set<URI> modules, long waitMillis)
+    {
+        if (modules.isEmpty() || !WorkbenchModuleEditors.running())
+        {
+            return List.of();
+        }
+        Set<String> projects = modules.stream().map(SavedModuleSource::projectOf).collect(Collectors.toSet());
+        return unsaved(WorkbenchModuleEditors.changed(projects, waitMillis), modules::contains);
+    }
+
+    /** The modules among {@code buffers} whose text is not the saved one. */
+    private static List<URI> unsaved(List<WorkbenchModuleEditors.Buffer> buffers, Predicate<URI> wanted)
+    {
+        return buffers.stream().filter(buffer -> wanted.test(buffer.uri()))
+            .filter(buffer -> !textMatchesSavedFile(buffer.uri(), buffer.text()))
+            .map(WorkbenchModuleEditors.Buffer::uri).toList();
     }
 
     /**
@@ -180,18 +250,19 @@ public final class SavedModuleSource
         Set<URI> dirty = new LinkedHashSet<>();
         manager.getDirtyResourceURIs().stream().filter(uri -> isGuardedModule(projects, uri))
             .filter(uri -> !editorMatchesSavedFile(provider, uri)).forEach(dirty::add);
-        WorkbenchModuleEditors.changed(projects).forEach(buffer -> {
-            if (isGuardedModule(projects, buffer.uri()) && !textMatchesSavedFile(buffer.uri(), buffer.text()))
-            {
-                dirty.add(buffer.uri());
-            }
-        });
+        dirty.addAll(unsaved(WorkbenchModuleEditors.changed(projects, WorkbenchModuleEditors.GUARD_WAIT_MILLIS),
+            uri -> isGuardedModule(projects, uri)));
         return List.copyOf(dirty);
     }
 
     private static boolean isGuardedModule(Set<String> projects, URI uri)
     {
-        return isBslModule(uri) && projects.contains(new Path(uri.toPlatformString(true)).segment(0));
+        return isBslModule(uri) && projects.contains(projectOf(uri));
+    }
+
+    private static String projectOf(URI module)
+    {
+        return new Path(module.toPlatformString(true)).segment(0);
     }
 
     /**

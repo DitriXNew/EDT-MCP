@@ -43,6 +43,7 @@ import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool.MarkerMatch;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool.SelectorArgument;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
@@ -863,6 +864,32 @@ public class ApplyQuickFixToolTest
             assertTrue(fix.tool.awaited.isEmpty());
             org.mockito.Mockito.verify(fix.manager).finishFix(fix.handle);
         }
+    }
+
+    /** A clone Xtext's dirty-state manager forgot is refused before the fix session starts (#1684). */
+    @Test
+    public void anUnsavedCloneOrASilentWorkbenchStopsTheFixBeforeItsSession() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            for (String name : List.of("Prices", "Цены"))
+            {
+                String path = "CommonModules/" + name + "/Module.bsl";
+                fixture.file("src/" + path, "// saved\n");
+                var chosen = new Fix(path, call -> { throw new AssertionError("editor is dirty"); }).chosen;
+                assertEquals(ToolResult.error("An open editor has unsaved changes at CommonModule." + name + " Module:1."
+                    + " Save it and refresh get_project_errors before running the quick-fix.").toJson(),
+                    ApplyQuickFixTool.workbenchEditorError(fixture.project(), chosen, java.util.Set::copyOf));
+                assertNull(ApplyQuickFixTool.workbenchEditorError(fixture.project(), chosen, files -> java.util.Set.of()));
+                assertEquals(ToolResult.error("EDT did not answer in time whether an open editor has unsaved changes."
+                    + " Retry once its window responds. No quick-fix was run.").toJson(),
+                    ApplyQuickFixTool.workbenchEditorError(fixture.project(), chosen,
+                        files -> { throw new IllegalStateException("TIMED_OUT"); }));
+            }
+        }
+        var metadataOnly = new MarkerMatch(null, "check-b", null, null, "msg");
+        assertNull(ApplyQuickFixTool.workbenchEditorError(null, metadataOnly,
+            files -> { throw new AssertionError("no module to ask about"); }));
     }
 
     @Test

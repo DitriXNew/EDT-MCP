@@ -27,12 +27,14 @@ import org.eclipse.xtext.ui.editor.XtextEditor;
  */
 public final class WorkbenchModuleEditors
 {
-    /** A busy UI may not hold a Git command for long; the guard then refuses as unverified. */
-    private static final long UI_TIMEOUT_MILLIS = 5_000;
+    /** A busy UI may not hold a Git command or a write for long; the caller then refuses as unverified. */
+    static final long GUARD_WAIT_MILLIS = 5_000;
 
-    private static final Function<Set<String>, List<Buffer>> WORKBENCH = WorkbenchModuleEditors::fromWorkbench;
+    /** A read only adds a note, so it waits less and answers without the note. */
+    static final long NOTE_WAIT_MILLIS = 1_000;
 
-    private static volatile Function<Set<String>, List<Buffer>> source = WORKBENCH;
+    /** What a test put in place of the workbench, {@code null} for the workbench itself. */
+    private static volatile Function<Set<String>, List<Buffer>> replaced;
 
     private WorkbenchModuleEditors()
     {
@@ -41,23 +43,26 @@ public final class WorkbenchModuleEditors
     /**
      * The buffers of the changed BSL module editors of {@code projects}, one per editor, so two editors of one module
      * are both there. Editors of other projects are not read. Throws when the workbench cannot answer within the wait,
-     * so that no caller takes that for clean.
+     * so that no caller takes that for clean. The wait is for the UI thread, which may itself wait for a workspace rule
+     * or a BM transaction: call it holding neither.
      */
-    static List<Buffer> changed(Set<String> projects)
+    static List<Buffer> changed(Set<String> projects, long waitMillis)
     {
-        return source.apply(projects);
+        Function<Set<String>, List<Buffer>> editors = replaced;
+        return editors != null ? editors.apply(projects)
+            : fromWorkbench(projects, BoundedUiCall.workbenchExecutorOrNull(), waitMillis, PlatformUI::getWorkbench);
+    }
+
+    /** Whether there is a workbench to ask. Before it starts and after it closes no editor is open. */
+    static boolean running()
+    {
+        return replaced != null || PlatformUI.isWorkbenchRunning();
     }
 
     /** Test seam: what {@link #changed} answers; {@code null} restores the workbench. */
     public static void replaceForTest(Function<Set<String>, List<Buffer>> editors)
     {
-        source = editors == null ? WORKBENCH : editors;
-    }
-
-    private static List<Buffer> fromWorkbench(Set<String> projects)
-    {
-        return fromWorkbench(projects, BoundedUiCall.workbenchExecutorOrNull(), UI_TIMEOUT_MILLIS,
-            PlatformUI::getWorkbench);
+        replaced = editors;
     }
 
     /**
