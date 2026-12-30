@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -311,6 +312,38 @@ public class ModuleTextIndexTest
         modules.addAll(many);
         ModuleTextIndex found = lookUp();
         assertEquals(List.of(early, late), many.stream().filter(found::canHold).toList());
+    }
+
+    /** The text index can lag behind a finished build for a module changed long ago too. */
+    @Test
+    public void aStaleModuleOlderThanTheModulesComparedFirstIsRead()
+    {
+        IFile old = module("Old", "needle"); //$NON-NLS-1$ //$NON-NLS-2$
+        index(old, "another line"); //$NON-NLS-1$
+        modules.add(old);
+        modules.addAll(modules(ModuleTextIndex.COMPARED_FIRST));
+        assertTrue(lookUp().canHold(old));
+    }
+
+    /** In these locales a lower-case line can hold what a letter-by-letter expression cannot match. */
+    @Test
+    public void aSearchInAnyCaseIsNotLookedUpWhereLowerCaseDependsOnTheLettersAround()
+    {
+        Locale before = Locale.getDefault();
+        try
+        {
+            for (String language : List.of("tr", "az", "lt")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {
+                Locale.setDefault(Locale.forLanguageTag(language));
+                assertNotUsed("the default locale gives letters their lower case by the letters around them"); //$NON-NLS-1$
+                assertNull(language, ModuleTextIndex.lookUp(index, contents, () -> true, () -> modules, "needle", true) //$NON-NLS-1$
+                    .unavailable());
+            }
+        }
+        finally
+        {
+            Locale.setDefault(before);
+        }
     }
 
     @Test

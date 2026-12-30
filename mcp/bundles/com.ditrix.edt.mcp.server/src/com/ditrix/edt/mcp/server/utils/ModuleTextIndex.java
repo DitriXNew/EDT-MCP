@@ -68,6 +68,13 @@ public final class ModuleTextIndex
     /** How many modules one query compares. */
     private static final int COMPARED_AT_ONCE = 100;
 
+    /**
+     * The languages in which {@link String#toLowerCase()} looks at the letters around one, e.g. Turkish
+     * {@code "I\u0307"} gives {@code "i"}. A lower-case line of the index then holds what no expression built letter
+     * by letter can match.
+     */
+    private static final Set<String> CONTEXTUAL_LOWER_CASE = Set.of("tr", "az", "lt"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
     /** What the index stores with a line besides its text: a byte order mark, the line's end, the mark of the end. */
     private static final Pattern LINE_ENDS = Pattern.compile("^\\uFEFF|[\\r\\n\\uFFFF]+$"); //$NON-NLS-1$
 
@@ -154,6 +161,10 @@ public final class ModuleTextIndex
         try
         {
             // Taken before the index is asked: what another search finds in it later may be missing in this answer.
+            if (!caseSensitive && CONTEXTUAL_LOWER_CASE.contains(Locale.getDefault().getLanguage()))
+            {
+                return unavailable("the default locale gives letters their lower case by the letters around them"); //$NON-NLS-1$
+            }
             Map<IFile, Stamp> held = bringUpToDate(index, contents, finished, modules);
             if (held == null)
             {
@@ -215,8 +226,8 @@ public final class ModuleTextIndex
     }
 
     /**
-     * The modules an index that was not used before holds. They are compared from the one changed last until
-     * {@link #COMPARED_FIRST} in a row are found; the older ones are taken to be there.
+     * The modules an index that was not used before holds, compared {@link #COMPARED_FIRST} at a time from the one
+     * changed last. Every module is compared: the text index can lag behind a finished build for any of them.
      */
     private static Map<IFile, Stamp> firstStamps(ITextSearchIndex index, List<IFile> modules) throws IOException
     {
@@ -234,10 +245,6 @@ public final class ModuleTextIndex
             }
             stamps.keySet().removeAll(compared);
             stamps.putAll(found);
-            if (found.size() == compared.size())
-            {
-                break;
-            }
         }
         return stamps;
     }
