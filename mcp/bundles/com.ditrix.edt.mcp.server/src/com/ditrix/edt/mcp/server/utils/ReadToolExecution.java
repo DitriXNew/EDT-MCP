@@ -120,6 +120,25 @@ public final class ReadToolExecution
         return parseBy(PARSE_SLOTS, taskName, deadline, () -> readOnHost(project, taskName, work));
     }
 
+    /**
+     * {@link #parseOnHostBy} whose parses read saved files, with the {@link SavedModuleSource} note. The scope opens on
+     * the job worker that parses, and the workbench is asked after that worker has left its BM read: the UI thread
+     * may be waiting for that very transaction.
+     */
+    public static String parseSavedOnHostBy(IProject project, String taskName, BoundedJob.Deadline deadline,
+        Supplier<String> work)
+    {
+        return parseSavedBy(PARSE_SLOTS, taskName, deadline, SavedModuleSource::noteUnsavedEditors,
+            read -> readOnHost(project, taskName, read), work);
+    }
+
+    /** Seam of {@link #parseSavedOnHostBy}: {@code note} stands for the saved-source scope, {@code bm} for the read. */
+    static String parseSavedBy(Semaphore slots, String taskName, BoundedJob.Deadline deadline,
+        Function<Supplier<String>, String> note, Function<Supplier<String>, String> bm, Supplier<String> work)
+    {
+        return parseBy(slots, taskName, deadline, () -> note.apply(() -> bm.apply(work)));
+    }
+
     /** Seam of {@link #parseOnHostBy} with the slots injected; a failure of {@code work} is rethrown. */
     static <T> T parseBy(Semaphore slots, String taskName, BoundedJob.Deadline deadline, Supplier<T> work)
     {

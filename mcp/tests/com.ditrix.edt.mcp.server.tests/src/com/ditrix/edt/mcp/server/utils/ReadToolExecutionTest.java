@@ -220,6 +220,32 @@ public class ReadToolExecutionTest
         assertEquals(1, slots.availablePermits());
     }
 
+    /** The workbench is asked once the BM read has ended: the UI thread may be waiting for that transaction. */
+    @Test(timeout = 30_000) public void aSavedParseAsksTheWorkbenchOnlyAfterItsBmRead()
+    {
+        var slots = new java.util.concurrent.Semaphore(1, true);
+        var inRead = new java.util.concurrent.atomic.AtomicBoolean();
+        var askedInRead = new java.util.concurrent.atomic.AtomicReference<Boolean>();
+        var worker = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        String answer = ReadToolExecution.parseSavedBy(slots, "bounded parse", new BoundedJob.Deadline(60_000),
+            read -> {
+                worker.set(Thread.currentThread());
+                String text = read.get();
+                askedInRead.set(inRead.get());
+                return text + " + note";
+            },
+            read -> {
+                inRead.set(true);
+                try { return read.get(); } finally { inRead.set(false); }
+            },
+            () -> {
+                assertSame("the scope and the parse share the job worker", worker.get(), Thread.currentThread());
+                return "footer";
+            });
+        assertEquals("footer + note", answer);
+        assertEquals(Boolean.FALSE, askedInRead.get());
+    }
+
     @Test(timeout = 30_000) public void boundedParseGivesUpWhileEverySlotIsHeldAndNeverRunsTheWork() throws Exception
     {
         var slots = new java.util.concurrent.Semaphore(1, true);
