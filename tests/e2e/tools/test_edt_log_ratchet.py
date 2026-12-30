@@ -21,7 +21,8 @@ The ratchet first makes the server write a run-unique line of its own and refuse
 anything unless it finds that line back. Locating a workspace does not establish that its logs
 are the ones this server writes; a live workspace can belong to a different EDT instance.
 
-Only entries whose plugin is `com.ditrix.edt.mcp.server` at severity 4 (ERROR), plus in the
+Only entries whose plugin is `com.ditrix.edt.mcp.server` or another bundle of ours (the optional
+`com.ditrix.edt.mcp.server.semantic`) at severity 4 (ERROR), plus in the
 LanguageTool workflow those of `com.e1c.langtool*` (see below), and only those stamped at or
 after this run started. Platform noise is deliberately out of scope: EDT
 logs plenty of its own errors (its Xtext builder opening a nested transaction, legacy BSL checks
@@ -124,9 +125,10 @@ def _emit_log_probe():
 
 
 def _collect_our_errors(workspace, token):
-    """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. In the
-    LanguageTool workflow LanguageTool's ERROR entries count too, keyed by their plugin, so no
-    baseline line of ours can cover one."""
+    """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. The other
+    bundles of ours count too (EDT logs a bundle that fails to start under the bundle's own name), and in
+    the LanguageTool workflow LanguageTool's ERROR entries. Both are keyed by their plugin, so no
+    baseline line of the main plugin can cover one."""
     metadata = os.path.join(workspace, ".metadata")
     # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log.
     files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log"))) + \
@@ -152,8 +154,9 @@ def _collect_our_errors(workspace, token):
                     continue
             except ValueError:
                 continue
-            languagetool = LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN)
-            if plugin != OUR_PLUGIN and not languagetool:
+            keyed_by_plugin = (plugin.startswith(OUR_PLUGIN + ".")
+                               or (LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN)))
+            if plugin != OUR_PLUGIN and not keyed_by_plugin:
                 continue
             message = ""
             for follow in lines[index + 1:index + 3]:
@@ -165,7 +168,7 @@ def _collect_our_errors(workspace, token):
             if severity != SEVERITY_ERROR or (token is not None and token in message):
                 continue
             key = _normalize(message) or "(no message)"
-            if languagetool:
+            if keyed_by_plugin:
                 key = "%s: %s" % (plugin, key)
             found[key] = found.get(key, 0) + 1
     return found, saw_probe
@@ -233,7 +236,7 @@ def test_run_adds_no_unbaselined_error_entries_to_the_edt_log():
           "failure: its stack shows what failed behind the refusal the server relayed. Only add a line to %s "
           "when you have decided the entry is acceptable.\n%s"
           % (len(new), "y" if len(new) == 1 else "ies",
-             OUR_PLUGIN + (" or " + LANGUAGETOOL_PLUGIN + "*" if LANGUAGETOOL_EXPECTED else ""), workspace,
+             OUR_PLUGIN + "*" + (" or " + LANGUAGETOOL_PLUGIN + "*" if LANGUAGETOOL_EXPECTED else ""), workspace,
              BASELINE_FILE, "\n".join(lines)))
 
 

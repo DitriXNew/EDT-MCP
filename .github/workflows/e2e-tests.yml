@@ -645,8 +645,11 @@ jobs:
           export EDT_MCP_EDT_WORKSPACE="$WS"
           if [ "$SHARD" = semantic ]; then
             export EDT_MCP_SEMANTIC_FIXTURE_E2E=1
+            # The EDT log ratchet is named here: run_all adds it by itself only to the core shards, and this
+            # runner is the only one whose EDT has the semantic feature, so nobody else reads what it logs.
             python -u tests/e2e/run_all.py --project TestConfiguration \
-              --tool semantic_search --tool semantic_index --junit-xml "tests/e2e/e2e-results-$SHARD.xml"
+              --tool semantic_search --tool semantic_index --tool _edt_log_ratchet \
+              --junit-xml "tests/e2e/e2e-results-$SHARD.xml"
           else
             CORE_TOTAL=$(python -c 'import json, os; print(len(json.loads(os.environ["CORE_SHARDS"])))')
             python -u tests/e2e/run_all.py --project TestConfiguration \

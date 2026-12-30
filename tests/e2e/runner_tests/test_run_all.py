@@ -6,6 +6,7 @@ import importlib.util
 import inspect
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -51,6 +52,25 @@ class ExactToolSelectionTest(unittest.TestCase):
             self.assertEqual(1, sum(entry in shard for shard in core_shards))
         self.assertEqual(2, sum(entry["name"] == "test_optional_feature_not_installed"
                                 for shard in core_shards for entry in shard))
+
+    def test_every_e2e_runner_checks_its_own_edt_log(self):
+        """--shard adds the EDT log ratchet by itself; a run selected by --tool has it only when it is named."""
+        with open(os.path.join(E2E_DIR, "..", "..", ".github", "workflows", "e2e-tests.yml"),
+                  encoding="utf-8") as handle:
+            workflow = handle.read().replace("\\\n", " ").replace("$SHARD/$CORE_TOTAL", "1/4")
+        script = "tests/e2e/run_all.py"
+        runs = [shlex.split(line) for line in workflow.splitlines() if script in line]
+        self.assertEqual(2, len(runs), "the core shards and the semantic runner")
+        ratchet = {"tool": "_edt_log_ratchet", "name": "audit", "last": True}
+        registry = [{"tool": tool, "name": "test"} for tool in ("alpha", "semantic_index", "semantic_search")] + [ratchet]
+        for run in runs:
+            with self.subTest(run=run), mock.patch.object(RUN_ALL.sys, "argv", run[run.index(script):]):
+                args = RUN_ALL.parse_args()
+                index, total = RUN_ALL.parse_shard(args.shard)
+                chosen = RUN_ALL.select_shard(RUN_ALL.select_tests(registry, args.filter, args.tool), index, total)
+                _, held = RUN_ALL.schedule_tests(chosen, registry, total > 1)
+                self.assertEqual([ratchet], held)
+
 
 class RunAllRatchetTest(unittest.TestCase):
     def _probe_token_from(self, captured_calls):
@@ -161,6 +181,20 @@ class RunAllRatchetTest(unittest.TestCase):
                 probe_token = self._probe_token_from(captured_calls)
                 with open(log_path, encoding="utf-8") as handle:
                     self.assertIn("Project not found: %s" % probe_token, handle.read())
+
+    def test_errors_of_every_bundle_of_the_plugin_count_and_no_baseline_line_covers_the_others(self):
+        stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                for plugin, severity, message in ((RATCHET.OUR_PLUGIN, "4", "same text"),
+                                                  (semantic, "4", "same text"),
+                                                  (semantic, "2", "a warning"),
+                                                  (RATCHET.OUR_PLUGIN + "x", "4", "another vendor")):
+                    handle.write("!ENTRY %s %s 0 %s.000\n!MESSAGE %s\n\n" % (plugin, severity, stamp, message))
+            self.assertEqual(({"same text": 1, semantic + ": same text": 1}, False),
+                             RATCHET._collect_our_errors(tmp, None))
 
     def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
         stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
