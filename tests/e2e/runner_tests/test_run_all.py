@@ -273,24 +273,6 @@ class RunAllRatchetTest(unittest.TestCase):
         harness.call.assert_not_called()
         self.assertIn("[kind-advisory]", output.getvalue())
 
-    def test_a_cascade_resets_the_vendor_support_configuration_only_when_a_call_named_it(self):
-        for named, expected in ((frozenset({"Base"}), ["Base", "Extension", "ExternalObjects"]),
-                                (frozenset({"Base", "Supported"}),
-                                 ["Base", "Extension", "ExternalObjects", "Supported"])):
-            with self.subTest(named=named):
-                harness = self._mutation_harness()
-                harness.SUPPORTED_PROJECT = "Supported"
-                harness.OPTIONAL_FIXTURE_PROJECTS = ("ExternalObjects", "Supported")
-                harness.ALL_FIXTURE_PROJECTS = ["Base", "Extension", "ExternalObjects", "Supported"]
-                harness.mutation_kind_violation_tools.return_value = ()
-                harness.model_is_pristine.return_value = False
-                harness.mutation_could_have_cascaded.return_value = True
-                harness.mutated_fixture_projects.return_value = named
-
-                RUN_ALL._reset_after_write(harness, {"name": "rename", "kind": "write-metadata"})
-
-                harness.reset_model.assert_called_once_with(expected)
-
     def test_kind_violation_skips_unsynced_external_objects_named_only_by_refused_call(self):
         harness = self._mutation_harness()
         harness.optional_model_synced.return_value = False

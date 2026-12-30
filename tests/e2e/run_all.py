@@ -323,11 +323,8 @@ def _reset_after_write(harness, t):
         # writtenProjects or, for a rename, publishes no write targets at all. Do not invent a
         # client-side target. Reset every fixture model known to be available instead; an optional
         # fixture project stays out unless setup synchronized it or call-correlated evidence
-        # says a request may actually have reached it. No cascade leads to the vendor-support
-        # configuration, which has no link to the others: it is reset when a call named it.
-        reset_projects = [
-            project for project in _available_fixture_projects(harness)
-            if project != harness.SUPPORTED_PROJECT or project in harness.mutated_fixture_projects()]
+        # says a request may actually have reached it.
+        reset_projects = _available_fixture_projects(harness)
     else:
         reset_projects = sorted(
             {harness.PROJECT} | harness.mutated_fixture_projects())
