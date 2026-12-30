@@ -668,7 +668,7 @@ jobs:
           java -jar "$JACOCO_CLI" dump \
             --address 127.0.0.1 --port 6300 \
             --destfile "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec" \
-            || echo "[coverage] jacoco dump failed (agent unreachable / EDT not up)"
+            || echo "::warning title=Coverage::shard ${{ matrix.shard }}: JaCoCo dump failed (agent unreachable / EDT not up)"
           ls -la "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec" 2>/dev/null \
             || echo "[coverage] no e2e exec produced"
 
