@@ -16,7 +16,10 @@ SCRIPT = ROOT / ".github/scripts/wait-edt.sh"
 
 
 class Health(http.server.BaseHTTPRequestHandler):
+    asked = []  # the paths the server was asked for
+
     def do_GET(self):
+        Health.asked.append(self.path)
         self.send_response(200 if self.path == "/health" else 404)
         self.end_headers()
 
@@ -49,11 +52,12 @@ class WaitForEdtTest(unittest.TestCase):
             code, out, seconds = self.wait("bash -c 'echo no such bundle; exit 13'", port, poll="1")
         self.assertEqual(1, code)
         self.assertLess(seconds, 30, "the exit ends the wait at the next poll, not after 120 of them")
-        self.assertIn("::error::MCP server on :%d did not come up: EDT exited with code 13" % port, out)
+        self.assertIn("::error::MCP server on :%d did not come up: EDT exited with code 13" % port, out.splitlines())
         self.assertIn("no such bundle", out)
         self.assertIn("!MESSAGE from the workspace log", out)
 
     def test_a_server_that_answers_ends_the_wait_well(self):
+        Health.asked.clear()
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             code, out, _ = self.wait("sleep 20", server.server_port)
@@ -61,6 +65,16 @@ class WaitForEdtTest(unittest.TestCase):
         self.assertEqual(0, code, out)
         self.assertIn("MCP server UP on %d" % server.server_port, out)
         self.assertNotIn("::error::", out)
+        self.assertIn("/health", Health.asked, "the wait ends on an answer to /health")
+
+    def test_an_edt_that_runs_but_does_not_answer_is_not_up(self):
+        with http.server.HTTPServer(("127.0.0.1", 0), Health) as free:
+            port = free.server_port  # bound and never served: nothing else answers there
+            free.server_close()
+            code, out, _ = self.wait("sleep 30", port, poll="0.05")
+        self.assertEqual(1, code, out)
+        self.assertNotIn("MCP server UP", out)
+        self.assertIn("::error::MCP server on :%d did not come up within ~10 min" % port, out.splitlines())
 
     def test_both_places_that_boot_edt_use_it(self):
         for name in (".github/workflows/e2e-tests.yml", ".github/actions/setup-edt/action.yml"):
