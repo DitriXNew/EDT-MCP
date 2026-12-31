@@ -287,6 +287,13 @@ class StopEdtTest(unittest.TestCase):
         self.assertRegex(out, r"^::warning::EDT could not be stopped: Permission denied; what EDT started may still run\n$")
         self.assertNotIn(str(self.scope), out, "no path of the runner in the job's log")
 
+    def test_a_report_that_cannot_be_read_is_a_warning_and_no_failure(self):
+        (self.scope / "pid").write_text("%d\n" % os.getpid())
+        (self.scope / "report").mkdir()
+        out = self.stop(str(self.scope))
+        self.assertRegex(out, r"^::warning::EDT could not be stopped: Is a directory; what EDT started may still run\n$")
+        self.assertNotIn(str(self.scope), out, "no path of the runner in the job's log")
+
     def test_a_wait_that_is_not_a_number_of_seconds_is_the_default(self):
         for seconds in ("", "soon", "-1", "nan", "inf"):
             with self.subTest(seconds=seconds):
