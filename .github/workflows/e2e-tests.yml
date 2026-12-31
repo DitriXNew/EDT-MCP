@@ -704,7 +704,7 @@ jobs:
         with:
           name: e2e-jvm-crash-reports-${{ inputs.edt }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/jvm-crash-reports
-          if-no-files-found: error
+          if-no-files-found: warn  # a report that cannot be read is named, but not copied
 
       - name: Dump EDT IDE log (the real boot/index log — separate from this console)
         if: always()

@@ -13,7 +13,8 @@ for dir in "$@"; do
   for report in "$dir"/hs_err_pid*.log; do
     [ -f "$report" ] || continue
     mkdir -p "$dest"
-    cp --backup=numbered "$report" "$dest/" || true  # it is named even when it cannot be read
+    cp --backup=numbered "$report" "$dest/" ||  # it is named even when it cannot be read
+      echo "::warning title=JVM crash::$(basename "$report") cannot be copied: only what this log says of it is kept"
     count=$((count + 1))
     reported+="$(grep -a -m1 -oE '\btid=[0-9]+' "$report" | cut -d= -f2 || true) "
     signal=$(grep -a -m1 -E '^#  +(SIG|EXCEPTION_|Internal Error|Out of Memory)' "$report" | sed 's/^# *//' || true)

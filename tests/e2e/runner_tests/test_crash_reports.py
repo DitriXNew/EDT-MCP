@@ -41,7 +41,7 @@ class CrashReportTest(unittest.TestCase):
             done = subprocess.run(["bash", str(ROOT / SCRIPT), str(dest), str(Path(temp, "kernel.log")), str(work), str(other)], text=True,
                                   capture_output=True, env={**os.environ, "GITHUB_OUTPUT": str(output)})
             self.assertEqual(0, done.returncode, done.stderr)
-            copied = sorted(path.name for path in dest.iterdir()) if dest.exists() else []
+            copied = {path.name: path.read_bytes() for path in sorted(dest.iterdir())} if dest.exists() else {}
             return done.stdout, output.read_text(encoding="utf-8"), copied
 
     def test_every_report_is_copied_and_named_in_a_warning(self):
@@ -51,7 +51,7 @@ class CrashReportTest(unittest.TestCase):
                       "com._1c.g5.v8.dt.internal.pm.process.Worker", out)
         self.assertIn("::warning title=JVM crash::hs_err_pid7.log: unknown signal; unknown frame", out)
         self.assertEqual("count=2\n", output)
-        self.assertEqual(["hs_err_pid4242.log", "hs_err_pid7.log"], copied)
+        self.assertEqual({"hs_err_pid4242.log": REPORT.encode(), "hs_err_pid7.log": b""}, copied)
 
     def test_the_reports_are_counted_without_a_kernel_log_too(self):
         self.assertEqual("count=1\n", self.collect([("work", "hs_err_pid4242.log", REPORT)], None)[1])
@@ -60,21 +60,22 @@ class CrashReportTest(unittest.TestCase):
         out, output, copied = self.collect([("work", "other.log", REPORT)])
         self.assertNotIn("::warning", out)
         self.assertEqual("count=0\n", output)
-        self.assertEqual([], copied)
+        self.assertEqual({}, copied)
 
     def test_a_process_that_aborted_without_a_report_is_named_from_the_kernel_log(self):
         line = "[ 4448.370151] java: java: potentially unexpected fatal signal 6."
-        out, output, copied = self.collect([], line + "\n[ 4448.370161] CPU: 1 UID: 0 PID: 30301 Comm: java\n")
+        log = line + "\n[ 4448.370161] CPU: 1 UID: 0 PID: 30301 Comm: java\n"
+        out, output, copied = self.collect([], log)
         self.assertIn("::warning title=Process crash::" + line, out)
         self.assertEqual("count=1\n", output)
-        self.assertEqual(["kernel.log"], copied)
+        self.assertEqual({"kernel.log": log.encode()}, copied)
 
     def test_a_fatal_glib_error_without_a_report_is_named_from_the_kernel_log(self):
         line = "[ 2233.316018] java: DT Graphics: potentially unexpected fatal signal 5."
         out, output, copied = self.collect([], line + "\n")
         self.assertIn("::warning title=Process crash::" + line, out)
         self.assertEqual("count=1\n", output)
-        self.assertEqual(["kernel.log"], copied)
+        self.assertEqual(["kernel.log"], list(copied))
 
     def test_every_signal_that_ends_a_process_with_a_core_is_a_crash(self):
         for signal in (4, 5, 6, 7, 8, 11, 24, 25, 31):
@@ -109,8 +110,10 @@ class CrashReportTest(unittest.TestCase):
         self.assertIn("hs_err_pid4242.log: SIGSEGV (0xb) at pc=0x00007f00, pid=4242, tid=4243; C  [libstdc++.so.6+0xa5f1c]", out)
 
     def test_two_reports_of_one_name_are_both_kept(self):
-        _, output, copied = self.collect([("work", "hs_err_pid7.log", REPORT), ("tmp", "hs_err_pid7.log", "")])
-        self.assertEqual(("count=2\n", 2), (output, len(copied)), copied)
+        other = "#  SIGBUS (0x7) at pc=0x1, pid=7, tid=8\n"
+        _, output, copied = self.collect([("work", "hs_err_pid7.log", REPORT), ("tmp", "hs_err_pid7.log", other)])
+        self.assertEqual("count=2\n", output)
+        self.assertEqual({"hs_err_pid7.log": other.encode(), "hs_err_pid7.log.~1~": REPORT.encode()}, copied, "the later one takes the name")
 
     @unittest.skipIf(getattr(os, "geteuid", lambda: 0)() == 0, "root reads every file")
     def test_a_report_that_cannot_be_read_hides_no_other(self):
@@ -124,6 +127,18 @@ class CrashReportTest(unittest.TestCase):
             self.assertEqual((0, "count=2\n"), (done.returncode, Path(temp, "output").read_text()), done.stderr)
             self.assertIn("hs_err_pid1.log: unknown signal; unknown frame\n", done.stdout)
             self.assertIn("hs_err_pid2.log: SIGSEGV", done.stdout)
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: 0)() == 0, "root reads every file")
+    def test_a_report_that_cannot_be_read_is_named_and_does_not_fail_the_upload(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "hs_err_pid1.log").write_text(REPORT, encoding="utf-8")
+            Path(temp, "hs_err_pid1.log").chmod(0)
+            Path(temp, "kernel.log").touch()
+            done = subprocess.run(["bash", str(ROOT / SCRIPT), temp + "/dest", temp + "/kernel.log", temp], text=True, capture_output=True,
+                                  env={**os.environ, "GITHUB_OUTPUT": temp + "/output"})
+            self.assertEqual((0, "count=1\n", []), (done.returncode, Path(temp, "output").read_text(), os.listdir(temp + "/dest")), done.stderr)
+            self.assertIn("::warning title=JVM crash::hs_err_pid1.log cannot be copied", done.stdout)
+        self.assertIn("          if-no-files-found: warn", self.step("Upload JVM crash reports"), "an empty folder is no failure of the job")
 
     def test_a_thread_dump_or_a_stop_is_not_a_crash(self):
         for signal in (3, 9, 15):
@@ -163,7 +178,8 @@ class CrashReportTest(unittest.TestCase):
             done = self.run_step(name, '[ "$*" = dmesg ] && printf "%s"' % killed(11).replace("\n", "\\n"), temp)
             self.assertEqual((0, ""), (done.returncode, done.stderr))
             self.assertEqual("count=2\n", Path(temp, "output").read_text())
-            self.assertEqual(["hs_err_pid4242.log", "kernel.log"], sorted(os.listdir(temp + "/jvm-crash-reports")))
+            saved = {name: Path(temp, "jvm-crash-reports", name).read_text(encoding="utf-8") for name in sorted(os.listdir(temp + "/jvm-crash-reports"))}
+            self.assertEqual({"hs_err_pid4242.log": REPORT, "kernel.log": killed(11)}, saved)
         self.assertIn("        id: crashes\n        if: always()\n", self.step(name))
         upload = self.step("Upload JVM crash reports")
         self.assertIn("        if: ${{ always() && steps.crashes.outputs.count != '' && steps.crashes.outputs.count != '0' }}\n", upload)
