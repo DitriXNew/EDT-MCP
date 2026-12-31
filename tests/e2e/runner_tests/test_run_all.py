@@ -196,6 +196,20 @@ class RunAllRatchetTest(unittest.TestCase):
             self.assertEqual(({"same text": 1, semantic + ": same text": 1}, False),
                              RATCHET._collect_our_errors(tmp, None))
 
+    def test_a_bundle_of_ours_that_fails_while_edt_starts_counts(self):
+        def stamp(seconds):
+            return datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT + seconds).strftime("%Y-%m-%d %H:%M:%S")
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                handle.write("!SESSION %s.000 ---------------\n" % stamp(-900))
+                handle.write("!ENTRY %s 4 0 %s.000\n!MESSAGE an earlier EDT\n\n" % (semantic, stamp(-800)))
+                handle.write("!SESSION %s.000 ---------------\n" % stamp(-120))
+                for plugin, message in ((semantic, "FrameworkEvent ERROR"), (RATCHET.OUR_PLUGIN, "before the run")):
+                    handle.write("!ENTRY %s 4 0 %s.000\n!MESSAGE %s\n\n" % (plugin, stamp(-60), message))
+            self.assertEqual(({semantic + ": FrameworkEvent ERROR": 1}, False), RATCHET._collect_our_errors(tmp, None))
+
     def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
         stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
         with tempfile.TemporaryDirectory() as tmp:

@@ -63,6 +63,8 @@ SEVERITY_ERROR = "4"
 BASELINE_FILE = os.path.join(HARNESS_DIR, "edt_log_baseline.txt")
 
 # !ENTRY <plugin> <severity> <code> <YYYY-MM-DD HH:MM:SS.mmm>
+# !SESSION <YYYY-MM-DD HH:MM:SS.mmm> ------, written each time EDT starts
+_SESSION = re.compile(r"^!SESSION (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
 _ENTRY = re.compile(
     r"^!ENTRY (\S+) (\d+) (\d+) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)")
 
@@ -128,7 +130,8 @@ def _collect_our_errors(workspace, token):
     """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. The other
     bundles of ours count too (EDT logs a bundle that fails to start under the bundle's own name), and in
     the LanguageTool workflow LanguageTool's ERROR entries. Both are keyed by their plugin, so no
-    baseline line of the main plugin can cover one."""
+    baseline line of the main plugin can cover one. The other bundles of ours count from the start of
+    the EDT that serves this run: they start with it, before the run does."""
     metadata = os.path.join(workspace, ".metadata")
     # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log.
     files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log"))) + \
@@ -136,27 +139,39 @@ def _collect_our_errors(workspace, token):
 
     found = {}
     saw_probe = False
+    logs = []
     for path in files:
         if not os.path.isfile(path):
             continue
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
-                lines = handle.readlines()
+                logs.append(handle.readlines())
         except OSError:
             continue
+    session = None  # the last start of EDT before this run
+    for lines in logs:
+        for line in lines:
+            started = _SESSION.match(line)
+            try:
+                epoch = _entry_epoch(started.group(1)) if started else None
+            except ValueError:
+                continue
+            if epoch is not None and epoch <= RUN_STARTED_AT and (session is None or epoch > session):
+                session = epoch
+    for lines in logs:
         for index, line in enumerate(lines):
             match = _ENTRY.match(line)
             if not match:
                 continue
             plugin, severity, _code, stamp = match.groups()
+            ours = plugin.startswith(OUR_PLUGIN + ".")
+            keyed_by_plugin = ours or (LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN))
+            if plugin != OUR_PLUGIN and not keyed_by_plugin:
+                continue
             try:
-                if _entry_epoch(stamp) < RUN_STARTED_AT - 1:
+                if _entry_epoch(stamp) < (session if ours and session is not None else RUN_STARTED_AT - 1):
                     continue
             except ValueError:
-                continue
-            keyed_by_plugin = (plugin.startswith(OUR_PLUGIN + ".")
-                               or (LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN)))
-            if plugin != OUR_PLUGIN and not keyed_by_plugin:
                 continue
             message = ""
             for follow in lines[index + 1:index + 3]:
