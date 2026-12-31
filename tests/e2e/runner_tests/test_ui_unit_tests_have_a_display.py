@@ -83,12 +83,12 @@ def assumptions(code):
 
 
 def is_gate(arguments):
-    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or whose message speaks of a display in any
-    words (a display name is something else). A message that speaks of a display for another reason is taken for a
+    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or any literal of which speaks of a display
+    in any words, wherever the message is built (a display name is something else). A message that speaks of a display for another reason is taken for a
     gate too: a missed gate would let UI tests skip unseen, a wrong one only asks for other words."""
-    needs = r'^"(?:[^"\\]|\\.)*\bdisplays?\b(?!\s+names?\b)'
+    literals = re.findall(r'"(?:[^"\\]|\\.)*"', arguments)
     return (re.search(r'"(?:WAYLAND_)?DISPLAY"', arguments) is not None
-            or re.search(needs, arguments, re.IGNORECASE) is not None)
+            or any(re.search(r"\bdisplays?\b(?!\s+names?\b)", literal, re.IGNORECASE) for literal in literals))
 
 
 def step(workflow, first):
@@ -175,9 +175,12 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
         self.assertEqual([], [call for call in assumptions('// assumeTrue("no display", x);\n/* assumeTrue("no display", y); */') if is_gate(call)])
         self.assertTrue(is_gate('"No X server", System.getenv().containsKey("DISPLAY")'))
         for gate in ('"SWT tests need a " + "display", ok', '"Tests of \\"SWT\\" need a display", ok', '"Tests need available displays", ok',
-                     '"Needs a graphical display", ok', '"No SWT display", ok', '"Requires display", ok', '"Display is not available", ok'):
+                     '"Needs a graphical display", ok', '"No SWT display", ok', '"Requires display", ok', '"Display is not available", ok',
+                     'getClass().getSimpleName() + ": no display", ok', 'String.format("No display for %s", name), ok', '("No display"), ok',
+                     'ok, "No display"'):
             self.assertTrue(is_gate(next(assumptions("assumeTrue(%s);" % gate))), gate)
         self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
+        self.assertFalse(is_gate('"Needs a tree", tree.display() != null'), "a name in the code is not a message")
 
     def test_a_reason_is_compared_as_written(self):
         changed = 'assumeTrue("%s", System.getenv("DISPLAY") != null);' % check.NO_DISPLAY.replace(" display", "  display")
