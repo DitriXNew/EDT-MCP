@@ -360,9 +360,9 @@ class StopEdtTest(unittest.TestCase):
         return launched, dict(line.split("=", 1) for line in (run / "github-env").read_text().split()), run / "pids"
 
     def launch_lines(self, workflow, last):
-        """The lines of a launch step from the scope's comment to the first one that is `last`, as bash runs them."""
+        """The lines of a launch step from the making of the scope's folder to the first one that is `last`, as bash runs them."""
         text = (ROOT / workflow).read_text(encoding="utf-8").splitlines()
-        at = next(i for i, line in enumerate(text) if "Every process EDT starts stays below edt_scope.py" in line)
+        at = next(i for i, line in enumerate(text) if line.strip().startswith("edt_scope=$(mktemp"))
         end = next(i for i in range(at, len(text)) if re.fullmatch(last, text[i].strip()))
         return "\n".join(line.strip() for line in text[at:end + 1]).replace("${{ inputs.java-runtime }}", "25")
 
@@ -739,6 +739,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(13, code)
         self.assertEqual("::warning::what EDT had started did not stop within 30 seconds after EDT had exited; killed: deaf[400]\n"
                          "[edt] nothing to stop: EDT has already exited\n", report)
+
+    def test_what_a_failed_edt_left_has_the_whole_wait(self):
+        for wait in (30, 7):
+            with self.subTest(wait=wait), mock.patch.dict(os.environ, EDT_STOP_SECONDS=str(wait)):
+                _, kernel, _ = self.ran({200: ["xvfb-run", 0, None], 400: ["deaf", 200, None]}, exits={200: (5, 13 << 8)})
+                (_, _, _), (killed, _, sig) = kernel.signals
+                self.assertEqual(signal.SIGKILL, sig)
+                self.assertAlmostEqual(5 + wait, killed - 1000, delta=0.5, msg="killed when the wait after EDT's end is over")
 
     def test_an_edt_that_was_asked_to_stop_was_stopped_whatever_its_code(self):
         kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, 0.1]}, exits={200: (0.5, 13 << 8)})
