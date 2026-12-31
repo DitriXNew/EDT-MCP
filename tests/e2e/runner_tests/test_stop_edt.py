@@ -338,6 +338,9 @@ class StopEdtTest(unittest.TestCase):
                     out = self.stop_step(workflow, {"PATH": os.environ["PATH"], "edt_scope": written["edt_scope"]})
                     self.assertIn("::error::MCP server on :8765 did not come up: EDT exited with code 13\n", launched.stdout)
                     self.assertEqual(1, launched.returncode, launched.stderr)
+                    probes = Path("%s.probes" % pids)
+                    asked = len(probes.read_text().splitlines()) if probes.exists() else 0
+                    self.assertLessEqual(asked, 6, "the wait ends at a probe soon after EDT's exit, not when the server answers")
                     self.assertEqual("[edt] nothing to stop: EDT has already exited\n", out)
                     self.assertEqual([], [p for p in numbers(pids) + [int(written["edt_pid"])] if alive(p)], out)
 
@@ -379,8 +382,10 @@ class StopEdtTest(unittest.TestCase):
         stop = '      - name: Stop EDT\n        if: always()\n        run: python3 .github/scripts/edt_scope.py stop "${edt_scope:-}"\n'
         action = (ROOT / ".github/actions/setup-edt/action.yml").read_text(encoding="utf-8")
         self.assertEqual(1, action.count('/.github/scripts/edt_scope.py" run "$edt_scope" xvfb-run '), "setup-edt starts EDT below the scope")
-        for name, start in (("e2e-tests.yml", 'python3 .github/scripts/edt_scope.py run "$edt_scope" xvfb-run '),
-                            ("conformance.yml", "uses: ./.github/actions/setup-edt")):
+        for name, start, before in (("e2e-tests.yml", 'python3 .github/scripts/edt_scope.py run "$edt_scope" xvfb-run ',
+                                     ("      - name: Run E2E tests\n", '      - name: "Coverage · dump JaCoCo exec from the EDT JVM"\n')),
+                                    ("conformance.yml", "uses: ./.github/actions/setup-edt",
+                                     ("      - name: Run MCP conformance suite\n", "      - name: Run MCP 2026-07-28 conformance and Skills\n"))):
             with self.subTest(name):
                 text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8").replace("\r\n", "\n")
                 self.assertEqual(1, text.count(start), "EDT is started once")
@@ -389,6 +394,9 @@ class StopEdtTest(unittest.TestCase):
                 job = self.job(text, text.index(start))
                 self.assertEqual(job, self.job(text, text.index(stop)), "in the job that starts it")
                 self.assertLess(text.index(start), text.index(stop), "after it was started")
+                for step in before:
+                    self.assertEqual(1, text.count(step), step)
+                    self.assertLess(text.index(step), text.index(stop), "the steps that ask EDT run before it is stopped")
         for name in ("e2e-2026.2.yml", "e2e-2027.1.yml", "e2e-2027.1-languagetool.yml"):
             with self.subTest(name):
                 text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
