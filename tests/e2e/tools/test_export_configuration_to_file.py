@@ -31,6 +31,7 @@ import shutil
 import tempfile
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -168,6 +169,8 @@ def test_configuration_dump_lands_as_a_non_empty_cf():
             assert not os.path.exists(out_file), "a failed export must not create the file"
         _assert_no_partial_files(out_dir)
         assert_no_diff("a dump reads the infobase and never touches the fixture")
+        if outcome != "done":
+            raise E2ESkip("no 1C platform or infobase on this stand: the refusal was checked, nothing was dumped")
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 
@@ -195,6 +198,9 @@ def test_extension_project_dumps_its_extension_as_cfe():
             assert not os.path.exists(out_file), "a failed export must not create the file"
         _assert_no_partial_files(out_dir)
         assert_no_diff("an extension dump never touches the fixture")
+        if outcome != "done":
+            raise E2ESkip("no 1C platform, infobase or installed extension on this stand: the refusal was checked, "
+                          "nothing was dumped")
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 

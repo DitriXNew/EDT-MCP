@@ -137,7 +137,7 @@ def test_create_thin_client_config_happy_path():
             ctx="no infobase: error must name the project and steer to get_applications",
         )
         assert_no_diff("a rejected call must not touch the fixture")
-        raise E2ESkip("no infobase on this stand: the refusal was checked, the create and delete round trip was not")
+        raise E2ESkip("no default application on this stand: the refusal was checked, the create and delete round trip was not")
 
     # Live stand: there IS an application — run the full round-trip.
     try:
@@ -254,7 +254,7 @@ def test_duplicate_name_errors_with_hint():
         r = call("create_launch_config", {"projectName": PROJECT, "name": _CONFIG_NAME})
         assert_error(r, "no-infobase skip: tool rejects as expected")
         assert_no_diff("a rejected call must not touch the fixture")
-        raise E2ESkip("no infobase on this stand: the refusal was checked, the duplicate name was not")
+        raise E2ESkip("no default application on this stand: the refusal was checked, the duplicate name was not")
 
     try:
         # Create once.

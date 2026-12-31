@@ -615,6 +615,8 @@ def test_zero_wait_single_object_job_records_build_time():
                                    ctx="a committed build stamp must reach the .mdo")
         else:
             assert_no_diff_rel(EXT_OBJECTS_REL, "no committed stamp, no fixture change")
+        if payload.get("success") is not True:
+            raise E2ESkip("no 1C platform or infobase on this stand: the refusal was checked, nothing was built")
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 
