@@ -191,16 +191,14 @@ def test_extension_project_dumps_its_extension_as_cfe():
             assert_contains(text, "extensionName: ", "the report names the extension")
         else:
             assert outcome == "error", "unexpected job outcome %s: %s" % (outcome, text[:400])
-            if not any(m in text for m in _ENV_MARKERS):
-                # The extension is not installed in this infobase: the Designer's own refusal.
-                assert_error_quality(text, names=["Designer"], suggests=["update_database"],
-                                     ctx="extension missing from the infobase")
+            # A failure of the Designer itself ends with the same advice to install the extension whatever
+            # went wrong, so only a refusal of this environment is a reason to skip.
+            _assert_env_refusal(text, "extension dump")
             assert not os.path.exists(out_file), "a failed export must not create the file"
         _assert_no_partial_files(out_dir)
         assert_no_diff("an extension dump never touches the fixture")
         if outcome != "done":
-            raise E2ESkip("no 1C platform, infobase or installed extension on this stand: the refusal was checked, "
-                          "nothing was dumped")
+            raise E2ESkip("no 1C platform or infobase on this stand: the refusal was checked, nothing was dumped")
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 

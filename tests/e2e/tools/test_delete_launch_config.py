@@ -58,9 +58,11 @@ def test_preview_then_delete_roundtrip():
 
     if not created:
         # No infobase -> cannot create the config to delete. Verify not-found behaviour.
-        apps = call("get_applications", {"projectName": PROJECT}).structured or {}
-        assert not apps.get("defaultApplicationId"), \
-            "create_launch_config failed although %s has a default application: %r" % (PROJECT, apps)
+        listed = call("get_applications", {"projectName": PROJECT})
+        assert_ok(listed, "get_applications tells why create_launch_config failed")
+        apps = listed.structured or {}
+        assert apps.get("defaultApplication") == "none", \
+            "create_launch_config failed although %s may have a default application: %r" % (PROJECT, apps)
         r = call("delete_launch_config", {"name": _CONFIG_NAME})
         assert_error(r, "not-found path when no config exists")
         assert_no_diff("a rejected call must not touch the fixture")

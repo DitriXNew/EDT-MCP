@@ -525,6 +525,20 @@ def _build_job(args, ctx):
     return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1]), True
 
 
+def _cannot_build_here(payload):
+    """The build was refused for what this stand lacks: the dumper is not installed, or no project here has an
+    infobase. The tool adds its infobase hint to any failure that speaks of a connection, so the hint alone is no
+    proof; get_applications is."""
+    if not _precondition_absent(payload):
+        return False
+    errors = [payload.get("error") or ""] + [r.get("error") or "" for r in payload.get("results") or []]
+    if any(_DUMPER_ABSENT_MARKER.lower() in error.lower() for error in errors):
+        return True
+    listed = call("get_applications", {"projectName": PROJECT})
+    assert_ok(listed, "get_applications tells whether this stand has an infobase")
+    return (listed.structured or {}).get("defaultApplication") == "none"
+
+
 def _precondition_absent(payload):
     """The stand has no usable dumper/infobase: a pre-commit sentinel or per-object infobase errors."""
     if payload.get("success") is not False:
@@ -554,7 +568,7 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
             print("build round-trip attempt=%d/3 observed=%s" % (
                 attempt, "pending -> get_job_status -> done" if pending else "inline"))
             artifacts = _epf_erf_artifacts(out_dir)
-            if _precondition_absent(payload):
+            if _cannot_build_here(payload):
                 err = payload.get("error") or ""
                 _assert_absent_sentinel_quality(err)
                 assert not [r for r in payload.get("results") or [] if r.get("success")], payload
@@ -606,7 +620,7 @@ def test_zero_wait_single_object_job_records_build_time():
             assert os.path.getsize(os.path.join(out_dir, results[0]["path"][len(prefix):])) > 0, results
             assert len(_epf_erf_artifacts(out_dir)) == 1, _epf_erf_artifacts(out_dir)
         else:
-            assert _precondition_absent(payload), "unexpected build failure: %r" % (payload,)
+            assert _cannot_build_here(payload), "unexpected build failure: %r" % (payload,)
             assert bool(payload.get("mutationCommitted")) == stamped, payload
         if stamped:
             # A committed stamp is followed by a bounded wait for its .mdo export, reported as a fact.
