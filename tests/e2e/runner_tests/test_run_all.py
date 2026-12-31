@@ -215,24 +215,45 @@ class RunAllRatchetTest(unittest.TestCase):
             return datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT + seconds).strftime("%Y-%m-%d %H:%M:%S")
         semantic = RATCHET.OUR_PLUGIN + ".semantic"
         entry = "!ENTRY %s 4 0 %s.000\n!MESSAGE %s\n\n"
-        for name, logs in (
-                ("the clock was set back between two starts", {".log": "!SESSION %s.000 ---\n" % stamp(-120) + entry % (semantic, stamp(-110), "an earlier EDT")
-                                                                + "!SESSION %s.000 ---\n" % stamp(-600) + entry % (semantic, stamp(-590), "this EDT")}),
-                ("the log rotated after the start", {".bak_0.log": "!SESSION %s.000 ---\n" % stamp(-900) + entry % (semantic, stamp(-800), "an earlier EDT")
-                                                     + "!SESSION %s.000 ---\n" % stamp(-300),
-                                                     ".log": entry % (semantic, stamp(-290), "this EDT")})):
+
+        def start(seconds):
+            return "!SESSION %s.719 ---\n" % stamp(seconds)
+        this = {semantic + ": this EDT": 1}
+        # Each log as (file, its text, minutes from the run start to its last write); EDT repeats its start at
+        # the top of a log it rotates to.
+        for name, logs, expected in (
+                ("the clock was set back between two starts", [(".log", start(-120) + entry % (semantic, stamp(-110), "an earlier EDT")
+                                                               + start(-600) + entry % (semantic, stamp(-590), "this EDT"), 0)], this),
+                ("the log rotated after the start", [(".bak_0.log", start(-900) + entry % (semantic, stamp(-800), "an earlier EDT")
+                                                      + start(-300) + entry % (semantic, stamp(-290), "this EDT"), -1),
+                                                     (".log", start(-300) + entry % (semantic, stamp(30), "after the rotation"), 0)],
+                 dict(this, **{semantic + ": after the rotation": 1})),
+                ("the numbers of the rotated logs went round", [(".bak_0.log", start(-300) + entry % (semantic, stamp(-290), "this EDT"), -2),
+                                                                (".bak_1.log", start(-900) + entry % (semantic, stamp(-800), "an earlier EDT"), -3),
+                                                                (".log", start(-300), 0)], this),
+                ("EDT started again during the run", [(".log", start(-300) + entry % (semantic, stamp(-290), "this EDT")
+                                                       + start(20) + entry % (semantic, stamp(30), "the next EDT"), 0)],
+                 dict(this, **{semantic + ": the next EDT": 1})),
+                ("another bundle of ours", [(".log", start(-300) + entry % (RATCHET.OUR_PLUGIN + ".other", stamp(-290), "this EDT"), 0)],
+                 {RATCHET.OUR_PLUGIN + ".other: this EDT": 1})):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 os.makedirs(os.path.join(tmp, ".metadata"))
-                for file, text in logs.items():
-                    with open(os.path.join(tmp, ".metadata", file), "w", encoding="utf-8") as handle:
+                for file, text, written in logs:
+                    path = os.path.join(tmp, ".metadata", file)
+                    with open(path, "w", encoding="utf-8") as handle:
                         handle.write(text)
-                self.assertEqual(({semantic + ": this EDT": 1}, False), RATCHET._collect_our_errors(tmp, None))
+                    os.utime(path, (HARNESS.RUN_STARTED_AT + written * 60,) * 2)
+                self.assertEqual((expected, False), RATCHET._collect_our_errors(tmp, None))
 
     def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
         stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".metadata"))
             with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                before = [datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT - seconds).strftime("%Y-%m-%d %H:%M:%S")
+                          for seconds in (300, 290)]
+                # LanguageTool counts from the start of the run, though EDT started before it
+                handle.write("!SESSION %s.000 ---\n!ENTRY com.e1c.langtool 4 0 %s.000\n!MESSAGE before the run\n" % tuple(before))
                 for plugin, severity, message in (
                         (RATCHET.OUR_PLUGIN, "4", "ours"),
                         ("com.e1c.langtool", "4", "Resource '/TestConfiguration' does not exist."),

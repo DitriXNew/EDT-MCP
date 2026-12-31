@@ -64,7 +64,7 @@ BASELINE_FILE = os.path.join(HARNESS_DIR, "edt_log_baseline.txt")
 
 # !ENTRY <plugin> <severity> <code> <YYYY-MM-DD HH:MM:SS.mmm>
 # !SESSION <YYYY-MM-DD HH:MM:SS.mmm> ------, written each time EDT starts
-_SESSION = re.compile(r"^!SESSION (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+_SESSION = re.compile(r"^!SESSION ((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)?)")
 _ENTRY = re.compile(
     r"^!ENTRY (\S+) (\d+) (\d+) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)")
 
@@ -126,17 +126,26 @@ def _emit_log_probe():
     return token
 
 
+def _written_at(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
 def _collect_our_errors(workspace, token):
     """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. The other
     bundles of ours count too (EDT logs a bundle that fails to start under the bundle's own name), and in
     the LanguageTool workflow LanguageTool's ERROR entries. Both are keyed by their plugin, so no
     baseline line of the main plugin can cover one. The other bundles of ours count from the start of
-    the EDT that serves this run: they start with it, before the run does. That start is found by its
-    place in the log, the last one written before the run started, and not by its time alone: the clock
-    of the machine may have been set back between two starts."""
+    the EDT that serves this run: they start with it, before the run does. That EDT is the last start
+    written before the run started, in the order the logs were written, and not the latest time: the clock
+    of the machine may have been set back between two starts. EDT repeats the line of its start at the top
+    of each log it rotates to, so the start is where that line first appears."""
     metadata = os.path.join(workspace, ".metadata")
-    # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log.
-    files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log"))) + \
+    # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log. The numbers of the
+    # rotated logs go round, so they are read in the order they were last written.
+    files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log")), key=_written_at) + \
         [os.path.join(metadata, ".log")]
 
     found = {}
@@ -150,15 +159,17 @@ def _collect_our_errors(workspace, token):
                 logs.append(handle.readlines())
         except OSError:
             continue
-    session = None  # (log, line) of the last start of EDT written before this run: what follows is of it
+    starts = []  # (log, line, time as written) of each start line of EDT
     for number, lines in enumerate(logs):
         for index, line in enumerate(lines):
             started = _SESSION.match(line)
             try:
-                if started and _entry_epoch(started.group(1)) <= RUN_STARTED_AT:
-                    session = (number, index)
+                if started and _entry_epoch(started.group(2)) <= RUN_STARTED_AT:
+                    starts.append((number, index, started.group(1)))
             except ValueError:
                 continue
+    # (log, line) where the last EDT started before this run first wrote its start: what follows is of it
+    session = next(((number, index) for number, index, stamp in starts if stamp == starts[-1][2]), None) if starts else None
     for number, lines in enumerate(logs):
         for index, line in enumerate(lines):
             match = _ENTRY.match(line)
