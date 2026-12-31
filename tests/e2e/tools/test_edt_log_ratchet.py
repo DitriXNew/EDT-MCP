@@ -23,8 +23,9 @@ are the ones this server writes; a live workspace can belong to a different EDT 
 
 Only entries whose plugin is `com.ditrix.edt.mcp.server` or another bundle of ours (the optional
 `com.ditrix.edt.mcp.server.semantic`) at severity 4 (ERROR), plus in the
-LanguageTool workflow those of `com.e1c.langtool*` (see below), and only those stamped at or
-after this run started. Platform noise is deliberately out of scope: EDT
+LanguageTool workflow those of `com.e1c.langtool*` (see below), and only those of this run: stamped at
+or after it started, or, for the other bundles of ours, written since the start of the EDT that serves
+it, since they start with EDT and before the run. Platform noise is deliberately out of scope: EDT
 logs plenty of its own errors (its Xtext builder opening a nested transaction, legacy BSL checks
 throwing) and we neither cause nor can fix those. Ours are the ones we own.
 
@@ -134,7 +135,7 @@ def _written_at(path):
 
 
 def _collect_our_errors(workspace, token):
-    """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. The other
+    """Every ERROR entry of ours of this run, plus whether an optional probe was found. The other
     bundles of ours count too (EDT logs a bundle that fails to start under the bundle's own name), and in
     the LanguageTool workflow LanguageTool's ERROR entries. Both are keyed by their plugin, so no
     baseline line of the main plugin can cover one. The other bundles of ours count from the start of
