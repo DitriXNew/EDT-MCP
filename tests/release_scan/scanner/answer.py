@@ -89,6 +89,9 @@ class Reader:
                 blob = "not base64"
             self.fact("blob", blob)
             return self.fact("blob.type", str(item.get("mimeType") or resource.get("mimeType")))
+        if resource:
+            self.fact("resource.uri", str(resource.get("uri")))
+            self.fact("resource.type", str(resource.get("mimeType")))
         text = item.get("text") or resource.get("text")
         if not isinstance(text, str):
             return self.fact("content", str(item.get("type")))
@@ -197,6 +200,7 @@ class Reader:
                 table = None
             if mark:
                 fence = mark[1]
+                code = [digest(self.scrub("language " + line.strip()[len(fence):].strip()))]
             elif cells and table is None:
                 titled = n + 1 < len(lines) and RULE.match(lines[n + 1]) is not None
                 table = (cells if titled else [], [] if titled else [cells])

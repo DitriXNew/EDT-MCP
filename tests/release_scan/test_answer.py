@@ -222,6 +222,30 @@ class Hidden(unittest.TestCase):
                 self.assertEqual(codes(result(text.format("##")), result(text.format("###")), form), ["value-changed"])
         self.assertEqual(codes(result(text.format("##")), result(text.format("##") + "\n### C\n\n`c`\n")), [], "a new one of another level")
 
+    def test_a_cell_in_a_column_the_base_does_not_always_have_is_a_value(self) -> None:
+        def table(header: list[str], *rows: list[str]) -> dict:
+            lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)] + ["| " + " | ".join(row) + " |" for row in rows]
+            return result("# T\n\n" + "\n".join(lines) + "\n")
+        old = compare.merge([{"tool": "t", "outcome": "ok", **Reader().read(side)} for side in (table(["a", "b"], ["1", "2"]), table(["a"], ["1"]))])
+        for rows in ([["1", "3"]], [["1", "2"], ["4", "7"]]):
+            with self.subTest(rows=rows):
+                new = compare.merge([{"tool": "t", "outcome": "ok", **Reader().read(table(["a", "b"], *rows))}] * 2)
+                self.assertIn("value-changed", [c["code"] for c in compare.answers(old, new)[0]])
+                self.assertNotIn("order-changed", [c["code"] for c in compare.answers(old, new)[0]])
+
+    def test_the_address_and_the_type_of_a_text_resource_count(self) -> None:
+        def resource(uri: str = "embedded://a.md", mime: str = "text/markdown") -> dict:
+            return {"content": [{"type": "resource", "resource": {"uri": uri, "mimeType": mime, "text": "# T\n\nx `1`\n"}}]}
+        self.assertEqual(codes(resource(), resource()), [])
+        self.assertEqual(codes(resource(), resource(mime="text/plain")), ["value-changed"])
+        self.assertEqual(codes(resource(), resource(uri="embedded://b.yaml")), ["value-changed"])
+        self.assertNotEqual(codes(resource(), result("# T\n\nx `1`\n")), [], "a resource that became a text part")
+
+    def test_the_language_of_a_code_block_counts(self) -> None:
+        block = "# T\n\n```{}\nx = 1\n```\n"
+        self.assertEqual(codes(result(block.format("bsl")), result(block.format("text"))), ["value-changed"])
+        self.assertEqual(codes(result(block.format("bsl")), result(block.format("bsl").replace("```", "~~~"))), [], "another fence")
+
     def test_a_list_keeps_the_number_it_starts_at(self) -> None:
         for marker in (".", ")"):
             with self.subTest(marker=marker):

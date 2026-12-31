@@ -632,11 +632,17 @@ def keys(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]
 def table(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]]:
     found = [*compared(old[1], new[1], place + ".columns"), *compared(old[2], new[2], place)]
     changed = [difference for difference in found if difference[0] in ("lost", "added")]
-    if changed and settled(old[2]) and settled(new[2]) and not any(what in ("gone", "unstable") for what, _, _ in found):
+    if (changed and settled(old[2]) and settled(new[2]) and not any(what in ("gone", "unstable") for what, _, _ in found)
+            and all(certain(row) for row in (*old[2][1], *new[2][1]))):  # a cell only one answer has is not in `spread`
         was, now = spread(old[2][1]), spread(new[2][1])
         if all(values == now.get(where) for where, values in was.items()):  # cells changed places, as whole rows do
             found = [difference for difference in found if difference not in changed] + [("order", place + "[]", changed)]
     yield from found
+
+
+def certain(tree: tuple) -> bool:
+    """Whether all of a tree is in both answers of its build."""
+    return tree[0] != "maybe" and all(certain(member) for _, member in members(tree, ""))
 
 
 def parts(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]]:
