@@ -4,9 +4,12 @@ import contextlib
 import importlib.util
 import io
 import re
+import runpy
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 E2E = ROOT / ".github/workflows/e2e-tests.yml"
@@ -58,7 +61,19 @@ class E2eCoverageCompleteTest(unittest.TestCase):
 
     def test_a_failed_dump_is_a_warning_that_names_the_shard(self):
         dump = E2E.read_text(encoding="utf-8").split('--destfile "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec"', 1)[1]
-        self.assertIn('|| echo "::warning title=Coverage::shard ${{ matrix.shard }}: ', "\n".join(dump.splitlines()[:2]))
+        self.assertIn('|| echo "::warning title=Coverage::shard ${{ matrix.shard }}: JaCoCo dump failed (agent unreachable / EDT not up)"\n',
+                      "\n".join(dump.splitlines()[:2]) + "\n", "a warning, and the shard itself does not fail")
+
+    def test_the_script_exits_with_the_result(self):
+        script = ROOT / ".github/scripts/check_e2e_coverage.py"
+        for files, code in (({}, 1), ({shard: b"exec" for shard in self.shards}, 0)):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder, \
+                    mock.patch.object(sys, "argv", [str(script), str(E2E), folder]):
+                for shard, data in files.items():
+                    Path(folder, "e2e-jacoco-%s.exec" % shard).write_bytes(data)
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                    runpy.run_path(str(script), run_name="__main__")
+                self.assertEqual(code, stopped.exception.code)
 
     def test_coverage_checks_the_downloaded_files_before_it_merges_them(self):
         coverage = (ROOT / ".github/workflows/coverage.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
