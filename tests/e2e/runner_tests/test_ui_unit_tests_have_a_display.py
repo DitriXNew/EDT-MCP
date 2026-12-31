@@ -2,6 +2,8 @@
 """The unit tests that open SWT widgets must run on CI: without a display they skip themselves and stay green."""
 import importlib.util
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,17 @@ SCRIPT = ROOT / ".github/scripts/check_ui_tests_ran.py"
 spec = importlib.util.spec_from_file_location("check_ui_tests_ran", SCRIPT)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
+
+ACTION_RUNS = """runs:
+  using: composite
+  steps:
+    # A bad index in a third-party list we do not use makes apt-get update exit 100; the install is the real gate.
+    - shell: bash
+      run: |
+        sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update || sudo apt-get update || true
+        sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libxtst6 fonts-dejavu
+"""
 
 REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuite tests="2">
@@ -69,8 +82,10 @@ def assumptions(code):
 
 
 def is_gate(arguments):
-    """An assumption that reads DISPLAY or WAYLAND_DISPLAY, or whose first literal speaks of a display."""
-    return re.search(r'getenv\s*\(\s*"(?:WAYLAND_)?DISPLAY"|^"[^"]*display', arguments, re.IGNORECASE) is not None
+    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or whose first literal speaks of a display
+    (a display name is something else)."""
+    return (re.search(r'"(?:WAYLAND_)?DISPLAY"', arguments) is not None
+            or re.search(r'^"[^"]*\bdisplay\b(?!\s+names?\b)', arguments, re.IGNORECASE) is not None)
 
 
 def step(workflow, first):
@@ -114,6 +129,17 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
             with self.subTest(skip=skip):
                 self.assertEqual(((1, 2, ["p.GeneralTabTest.opens"]), 1), self.run_check(skip))
 
+    def test_the_script_fails_the_step_by_its_exit_code(self):
+        for name, case, code in (("no report", None, 1), ("a display skip", '<skipped message="%s"/>' % check.NO_DISPLAY, 1),
+                                 ("another skip", "", 0)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as root:
+                if case is not None:
+                    folder = Path(root, "some.tests/target/surefire-reports")
+                    folder.mkdir(parents=True)
+                    (folder / "TEST-p.GeneralTabTest.xml").write_text(REPORT % case, encoding="utf-8")
+                done = subprocess.run([sys.executable, str(SCRIPT), root], capture_output=True, text=True)
+                self.assertEqual(code, done.returncode, done.stdout + done.stderr)
+
     def test_other_skips_do_not_fail_the_build(self):
         self.assertEqual(((1, 2, []), 0), self.run_check(""))
 
@@ -144,6 +170,8 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertEqual(1, len(gates), gates)
                 self.assertIn(reason, gates[0])
         self.assertEqual([], [call for call in assumptions('// assumeTrue("no display", x);\n/* assumeTrue("no display", y); */') if is_gate(call)])
+        self.assertTrue(is_gate('"No X server", System.getenv().containsKey("DISPLAY")'))
+        self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
 
     def test_a_reason_is_compared_as_written(self):
         changed = 'assumeTrue("%s", System.getenv("DISPLAY") != null);' % check.NO_DISPLAY.replace(" display", "  display")
@@ -152,12 +180,10 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
         self.assertNotIn('"%s"' % check.NO_DISPLAY, gates[0])
 
     def test_the_display_action_installs_xvfb_for_real(self):
-        action = (ROOT / ".github/actions/setup-display/action.yml").read_text(encoding="utf-8")
-        install = [line.strip() for line in action.splitlines() if "apt-get install" in line]
-        self.assertEqual(1, len(install), install)
-        self.assertTrue(install[0].startswith("sudo apt-get install "), install[0])
-        self.assertIn(" xvfb ", install[0])
-        self.assertNotIn("||", install[0], "a failed install must fail the job")
+        """What the action runs, as written: no condition, no `continue-on-error`, and nothing after the install
+        that would hide its failure. Only `apt-get update` may fail, for a list of another vendor."""
+        action = (ROOT / ".github/actions/setup-display/action.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertEqual(ACTION_RUNS, action[action.index("runs:\n"):])
 
     def test_build_and_coverage_run_the_unit_tests_under_a_display_and_check_it(self):
         for name in ("build.yml", "coverage.yml"):
@@ -173,6 +199,8 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertEqual(1, workflow.count(checked))
                 self.assertEqual(display, step(workflow, display), "the display is set up as written, with no condition and failing the job")
                 self.assertEqual(checked, step(workflow, checked), "the check runs as written, with no condition and failing the job")
+                job = workflow[:workflow.index("\n    steps:\n")]
+                self.assertNotIn("continue-on-error", job[job.rindex("\njobs:\n"):], "the job fails when a step fails")
                 self.assertLess(workflow.index(display), workflow.index(full[0]))
                 self.assertLess(workflow.index(full[0]), workflow.index(checked))
 
