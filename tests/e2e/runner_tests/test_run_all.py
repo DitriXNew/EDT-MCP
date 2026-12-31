@@ -54,7 +54,7 @@ class ExactToolSelectionTest(unittest.TestCase):
                                 for shard in core_shards for entry in shard))
 
     def test_every_e2e_runner_checks_its_own_edt_log(self):
-        """--shard adds the EDT log ratchet by itself; a run selected by --tool has it only when it is named."""
+        """A run split into shards gets the EDT log ratchet by itself; a run selected by --tool has it only when it is named."""
         with open(os.path.join(E2E_DIR, "..", "..", ".github", "workflows", "e2e-tests.yml"),
                   encoding="utf-8") as handle:
             workflow = handle.read().replace("\\\n", " ").replace("$SHARD/$CORE_TOTAL", "1/4")
@@ -67,6 +67,8 @@ class ExactToolSelectionTest(unittest.TestCase):
             with self.subTest(run=run), mock.patch.object(RUN_ALL.sys, "argv", run[run.index(script):]):
                 args = RUN_ALL.parse_args()
                 index, total = RUN_ALL.parse_shard(args.shard)
+                if not args.tool:
+                    self.assertGreater(total, 1, "the core runs are split into shards, so they get the check by themselves")
                 chosen = RUN_ALL.select_shard(RUN_ALL.select_tests(registry, args.filter, args.tool), index, total)
                 _, held = RUN_ALL.schedule_tests(chosen, registry, total > 1)
                 self.assertEqual([ratchet], held)
