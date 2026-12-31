@@ -41,7 +41,9 @@ Real execute() error paths targeted by the negative matrix (SearchInCodeTool.jav
   - invalid regex + isRegex=true -> "Invalid regex pattern '<q>': <detail>".
 """
 
+import os
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -479,6 +481,45 @@ def test_a_search_right_after_a_write_sees_the_new_text():
             assert wait_for_project_ready(), "let EDT index the change, so that the next search asks the index"
             _searches_agree(PROJECT, marker, outputMode="lines")
         previous = marker
+
+
+def _replace_keeping_time(path, data, stat):
+    """Puts data in place at once, with the old time stamp: a refresh then sees no change."""
+    fd, staged = tempfile.mkstemp(dir=str(Path(PROJECT_DIR).parent))
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.utime(staged, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    os.replace(staged, str(path))
+
+
+@e2e_test(tool="search_in_code", kind="write")
+def test_a_module_the_index_does_not_name_is_not_read():
+    """#1501: the index, not the scan, picks the modules. A change of the same size with the old time stamp is seen
+    neither by the workspace nor by EDT's index, so only a full scan finds the new text: the index left the module
+    out. Every other check of the index would also pass if both searches read every module."""
+    path = Path(PROJECT_DIR, "src", "Configuration", "ManagedApplicationModule.bsl")
+    original = path.read_bytes()
+    stat = path.stat()
+    changed = original.replace(b"// TEST DEBUG", b"// TEST DEBUX")
+    assert changed != original and len(changed) == len(original), "the fixture holds the marker once"
+    assert wait_for_project_ready(), "EDT must finish, so that the index and not the list of changes is asked"
+    # The second search compares a module the first one met as changed, so the index knows its stamp after it.
+    for _ in range(2):
+        _searches_agree(PROJECT, "TEST DEBUG", outputMode="count")
+    try:
+        _replace_keeping_time(path, changed, stat)
+        indexed = call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX", "outputMode": "count"})
+        assert_ok(indexed, "search through the index")
+        assert_not_contains(indexed.text, "**Note:**", "the index answers")
+        assert_contains(indexed.text, "**Total matching lines:** 0 in", "the index left the module out")
+        full = call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX", "outputMode": "count",
+                                       "fullScan": True})
+        assert_ok(full, "full scan")
+        assert_contains(full.text, "**Total matching lines:** 1 in", "a full scan reads the saved file")
+    finally:
+        _replace_keeping_time(path, original, stat)
+    assert path.read_bytes() == original and path.stat().st_mtime_ns == stat.st_mtime_ns
+    assert_no_diff("the module is back as it was")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

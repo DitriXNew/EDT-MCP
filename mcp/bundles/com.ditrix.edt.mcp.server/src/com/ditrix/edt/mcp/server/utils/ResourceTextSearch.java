@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
@@ -396,21 +397,27 @@ public final class ResourceTextSearch implements IResourceVisitor
      */
     public void scan(IResource folder) throws CoreException
     {
-        scan(folder, file -> true);
+        scan(folder, modules -> file -> true);
     }
 
     /**
      * {@link #scan(IResource)} that leaves out the modules known not to match. Text templates are always read.
      *
      * @param folder the folder to scan, usually the project's {@code src}
-     * @param mayMatch whether a module has to be read; {@code false} only when no line of it matches. Asked on the
-     *     pool, by several threads at once
+     * @param picker given the modules the walk picked, says whether one has to be read; {@code false} only when no
+     *     line of it matches. Not asked when the walk was interrupted; the answer is asked on the pool, by several
+     *     threads at once
      * @throws CoreException when the walk fails
      */
-    public void scan(IResource folder, Predicate<IFile> mayMatch) throws CoreException
+    public void scan(IResource folder, Function<List<IFile>, Predicate<IFile>> picker) throws CoreException
     {
-        canMatch = mayMatch;
         folder.accept(this);
+        if (!interrupted)
+        {
+            canMatch = picker.apply(candidates.stream().filter(candidate -> !candidate.template())
+                .map(Candidate::file).toList());
+            interrupted = Thread.currentThread().isInterrupted();
+        }
         finish();
     }
 

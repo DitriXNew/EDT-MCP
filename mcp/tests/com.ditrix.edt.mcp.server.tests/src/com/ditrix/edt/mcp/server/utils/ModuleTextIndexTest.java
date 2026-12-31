@@ -15,6 +15,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
@@ -63,6 +65,13 @@ public class ModuleTextIndexTest
     private final List<IFile> modules = new ArrayList<>(List.of(alpha, beta));
     private ITextSearchIndex index;
     private boolean finished = true;
+    /** The modules the search reads; {@code null} for every module of the project. */
+    private List<IFile> scope;
+    /** Whether the project still has {@link #index}. */
+    private boolean current = true;
+    /** What happens to the index once a search has begun. */
+    private Runnable duringSearch = () -> {
+    };
 
     @Before
     public void setUp() throws IOException
@@ -70,11 +79,15 @@ public class ModuleTextIndexTest
         index = newIndex();
     }
 
-    /** An index over {@link #indexed}, which stores lines the way EDT does. */
+    /**
+     * An index over {@link #indexed}, which stores lines the way EDT does. Like EDT, it calls back once for every
+     * match of the query's search string {@code *} inside a line, the empty ones included.
+     */
     private ITextSearchIndex newIndex() throws IOException
     {
         ITextSearchIndex created = mock(ITextSearchIndex.class);
         doAnswer(invocation -> {
+            duringSearch.run();
             ITextSearchQuery query = invocation.getArgument(0);
             ITextSearchResultCollector collector = invocation.getArgument(1);
             for (Map.Entry<String, String> file : Map.copyOf(indexed).entrySet())
@@ -85,8 +98,13 @@ public class ModuleTextIndexTest
                     if (query.getQuery() instanceof BooleanQuery paths
                         ? paths.toString().contains("filePath:" + file.getKey()) : lines[i].contains("needle")) //$NON-NLS-1$ //$NON-NLS-2$
                     {
-                        collector.collect(files.get(file.getKey()), lines[i] + (i < lines.length - 1 ? '\n' : '\uffff'),
-                            0, 1, 0, i + 1L);
+                        String stored = lines[i] + (i < lines.length - 1 ? '\n' : '\uffff');
+                        Matcher matches = EVERY_MATCH.matcher(stored);
+                        while (matches.find())
+                        {
+                            collector.collect(files.get(file.getKey()), stored, matches.start(),
+                                matches.end() - matches.start(), 0, i + 1L);
+                        }
                     }
                 }
             }
@@ -94,6 +112,9 @@ public class ModuleTextIndexTest
         }).when(created).search(any(), any(), any());
         return created;
     }
+
+    /** The pattern EDT makes of the search string {@code *}. */
+    private static final Pattern EVERY_MATCH = Pattern.compile(".*"); //$NON-NLS-1$
 
     /** A module with this text on disk and in the index. */
     private IFile module(String name, String text)
@@ -140,7 +161,8 @@ public class ModuleTextIndexTest
 
     private ModuleTextIndex lookUp()
     {
-        return ModuleTextIndex.lookUp(index, contents, () -> finished, () -> modules, "needle", false); //$NON-NLS-1$
+        return ModuleTextIndex.lookUp(index, contents, () -> finished, () -> current, () -> modules,
+            scope == null ? modules : scope, "needle", false); //$NON-NLS-1$
     }
 
     private boolean isRead(IFile module)
@@ -247,7 +269,7 @@ public class ModuleTextIndexTest
     {
         assertFalse(isRead(beta));
         ArgumentCaptor<ITextSearchQuery> asked = ArgumentCaptor.forClass(ITextSearchQuery.class);
-        ModuleTextIndex.lookUp(index, contents, () -> true, List::of, "Needle", true); //$NON-NLS-1$
+        ModuleTextIndex.lookUp(index, contents, () -> true, () -> true, List::of, List.of(), "Needle", true); //$NON-NLS-1$
         verify(index, atLeastOnce()).search(asked.capture(), any(), any());
         ITextSearchQuery exact = asked.getValue();
         assertEquals("text", ((RegexpQuery)exact.getQuery()).getField()); //$NON-NLS-1$
@@ -275,6 +297,52 @@ public class ModuleTextIndexTest
         assertFalse(isRead(beta));
         index(alpha, "needle\n".repeat(ModuleTextIndex.COMMON + 1)); //$NON-NLS-1$
         assertTrue(isRead(beta));
+    }
+
+    /** EDT stores a long line as blocks of the same number: one line, however often it is reported. */
+    @Test
+    public void aLineReportedForEachOfItsBlocksCountsOnce()
+    {
+        assertFalse(isRead(beta));
+        index(alpha, "needle\n".repeat(ModuleTextIndex.COMMON)); //$NON-NLS-1$
+        String alphaPath = alpha.getProjectRelativePath().toString();
+        indexed.put(alphaPath + "#", indexed.get(alphaPath)); //$NON-NLS-1$
+        files.put(alphaPath + "#", alpha); //$NON-NLS-1$
+        assertFalse(isRead(beta));
+    }
+
+    /** A clean takes the index from the project first, then empties it while it still answers. */
+    @Test
+    public void anIndexReplacedDuringTheSearchLeavesNothingOut()
+    {
+        assertFalse(isRead(beta));
+        duringSearch = () -> {
+            indexed.clear();
+            current = false;
+        };
+        ModuleTextIndex found = lookUp();
+        assertEquals("EDT replaced it during the search", found.unavailable()); //$NON-NLS-1$
+        assertTrue(found.canHold(alpha));
+    }
+
+    /** A cancelled search stops between the modules it compares and reads no more of them. */
+    @Test
+    public void aCancelledSearchStopsBeforeTheNextModule() throws CoreException
+    {
+        when(beta.getContents()).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return new ByteArrayInputStream("text".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
+        });
+        try
+        {
+            assertEquals("it could not be read", lookUp().unavailable()); //$NON-NLS-1$
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+        verify(alpha, never()).getContents();
     }
 
     @Test
@@ -325,6 +393,28 @@ public class ModuleTextIndexTest
         assertTrue(lookUp().canHold(old));
     }
 
+    /** A module that is never held, such as one with a line long enough for blocks, does not decide it for its scope. */
+    @Test
+    public void aScopeOfAModuleTheIndexLacksDoesNotMakeItUnfinished()
+    {
+        indexed.remove(beta.getProjectRelativePath().toString());
+        scope = List.of(beta);
+        ModuleTextIndex found = lookUp();
+        assertNull(found.unavailable());
+        assertTrue(found.canHold(beta));
+    }
+
+    /** A search that reads no module still finds out whether the index is filled. */
+    @Test
+    public void aSearchOfNoModulesDoesNotTakeAnEmptyIndexForAFilledOne()
+    {
+        indexed.clear();
+        scope = List.of();
+        assertNotUsed("EDT has not finished building the project"); //$NON-NLS-1$
+        scope = null;
+        assertNotUsed("EDT has not finished building the project"); //$NON-NLS-1$
+    }
+
     /** In these locales a lower-case line can hold what a letter-by-letter expression cannot match. */
     @Test
     public void aSearchInAnyCaseIsNotLookedUpWhereLowerCaseDependsOnTheLettersAround()
@@ -336,8 +426,9 @@ public class ModuleTextIndexTest
             {
                 Locale.setDefault(Locale.forLanguageTag(language));
                 assertNotUsed("the default locale gives letters their lower case by the letters around them"); //$NON-NLS-1$
-                assertNull(language, ModuleTextIndex.lookUp(index, contents, () -> true, () -> modules, "needle", true) //$NON-NLS-1$
-                    .unavailable());
+                assertNull(language,
+                    ModuleTextIndex.lookUp(index, contents, () -> true, () -> true, () -> modules, modules, "needle", true) //$NON-NLS-1$
+                        .unavailable());
             }
         }
         finally
@@ -477,7 +568,7 @@ public class ModuleTextIndexTest
     {
         IProject project = mock(IProject.class);
         when(project.getDefaultCharset()).thenReturn("windows-1251"); //$NON-NLS-1$
-        ModuleTextIndex found = ModuleTextIndex.lookUp(project, "needle", false); //$NON-NLS-1$
+        ModuleTextIndex found = ModuleTextIndex.lookUp(project, modules, "needle", false); //$NON-NLS-1$
         assertEquals("it reads modules as UTF-8, and the project's encoding is windows-1251", found.unavailable()); //$NON-NLS-1$
         assertTrue(found.canHold(beta));
     }

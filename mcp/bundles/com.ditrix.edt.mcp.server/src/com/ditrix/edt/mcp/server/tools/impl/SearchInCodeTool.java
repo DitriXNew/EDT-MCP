@@ -21,6 +21,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
@@ -377,7 +378,8 @@ public class SearchInCodeTool implements IMcpTool
 
         String finalOutputMode = outputMode;
         int finalMaxResults = maxResults;
-        Supplier<ModuleTextIndex> index = fullScan ? null : () -> ModuleTextIndex.lookUp(project, query, caseSensitive);
+        Function<List<IFile>, ModuleTextIndex> index = fullScan ? null
+            : modules -> ModuleTextIndex.lookUp(project, modules, query, caseSensitive);
         return startOrInline(waitSeconds, () -> runSearch(srcFolder, search, index, scope, finalOutputMode, query,
             finalMaxResults, offset));
     }
@@ -419,10 +421,11 @@ public class SearchInCodeTool implements IMcpTool
     }
 
     /** Searches and renders; the one body shared by the inline and the background path. */
-    private static String runSearch(IResource srcFolder, ResourceTextSearch search, Supplier<ModuleTextIndex> lookup,
-        SearchScopeArguments scope, String outputMode, String query, int maxResults, int offset)
+    private static String runSearch(IResource srcFolder, ResourceTextSearch search,
+        Function<List<IFile>, ModuleTextIndex> lookup, SearchScopeArguments scope, String outputMode, String query,
+        int maxResults, int offset)
     {
-        String unavailable = null;
+        String[] unavailable = new String[1];
         try
         {
             if (lookup == null)
@@ -431,9 +434,11 @@ public class SearchInCodeTool implements IMcpTool
             }
             else
             {
-                ModuleTextIndex index = lookup.get();
-                unavailable = index.unavailable();
-                search.scan(srcFolder, index::canHold);
+                search.scan(srcFolder, modules -> {
+                    ModuleTextIndex index = lookup.apply(modules);
+                    unavailable[0] = index.unavailable();
+                    return index::canHold;
+                });
             }
         }
         catch (RegexBudget.Stopped stopped)
@@ -445,10 +450,10 @@ public class SearchInCodeTool implements IMcpTool
             return ToolResult.error("Failed to search project: " + e.getMessage()).toJson(); //$NON-NLS-1$
         }
         String answer = SearchResultFormatter.forCode().format(outputMode, query, search, maxResults, offset);
-        if (unavailable != null)
+        if (unavailable[0] != null)
         {
-            answer += "\n**Note:** EDT's text index was not used (" + unavailable //$NON-NLS-1$
-                + "), so every module was read.\n"; //$NON-NLS-1$
+            answer += "\n**Note:** EDT's text index was not used (" + unavailable[0] //$NON-NLS-1$
+                + "), so the search went through the saved files.\n"; //$NON-NLS-1$
         }
         return scope.withWarnings(answer);
     }

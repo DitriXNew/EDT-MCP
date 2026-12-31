@@ -34,6 +34,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import com._1c.g5.v8.dt.search.core.text.ITextSearchIndex;
 import com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider;
@@ -120,11 +121,12 @@ public final class ModuleTextIndex
      * Looks {@code literal} up in the index of {@code project}.
      *
      * @param project the project to search
+     * @param modules the modules of the project the search would read
      * @param literal the text one line has to contain
      * @param caseSensitive whether the case has to match
      * @return the answer
      */
-    public static ModuleTextIndex lookUp(IProject project, String literal, boolean caseSensitive)
+    public static ModuleTextIndex lookUp(IProject project, List<IFile> modules, String literal, boolean caseSensitive)
     {
         try
         {
@@ -139,9 +141,10 @@ public final class ModuleTextIndex
             {
                 return unavailable("this EDT keeps none for the project"); //$NON-NLS-1$
             }
+            // A clean takes the index from the provider first, then empties it while it still answers.
             return lookUp(index, INDEXES.computeIfAbsent(index, i -> new Contents()),
-                () -> BuildUtils.probeValidation(project) == BuildUtils.Validation.VALIDATED, () -> modulesOf(project),
-                literal, caseSensitive);
+                () -> BuildUtils.probeValidation(project) == BuildUtils.Validation.VALIDATED,
+                () -> provider.get(project) == index, () -> modulesOf(project), modules, literal, caseSensitive);
         }
         catch (CoreException | RuntimeException | LinkageError e)
         {
@@ -153,10 +156,13 @@ public final class ModuleTextIndex
      * The lookup itself, over any index and any project.
      *
      * @param finished whether EDT has finished building the project
-     * @param modules every module of the project
+     * @param current whether the project still has this index
+     * @param everyModule every module of the project
+     * @param modules the modules the search would read
      */
     static ModuleTextIndex lookUp(ITextSearchIndex index, Contents contents, BooleanSupplier finished,
-        Supplier<List<IFile>> modules, String literal, boolean caseSensitive)
+        BooleanSupplier current, Supplier<List<IFile>> everyModule, List<IFile> modules, String literal,
+        boolean caseSensitive)
     {
         try
         {
@@ -165,20 +171,26 @@ public final class ModuleTextIndex
             {
                 return unavailable("the default locale gives letters their lower case by the letters around them"); //$NON-NLS-1$
             }
-            Map<IFile, Stamp> held = bringUpToDate(index, contents, finished, modules);
+            Map<IFile, Stamp> held = bringUpToDate(index, contents, finished, everyModule, modules);
             if (held == null)
             {
                 return unavailable("EDT has not finished building the project"); //$NON-NLS-1$
             }
             Set<IFile> named = new HashSet<>();
-            int[] found = new int[1];
+            // EDT calls back for every match of its own pattern inside a line, and for every block of a long line.
+            Set<Line> found = new HashSet<>();
             search(index, lineQuery(literal, caseSensitive), (file, line, number) -> {
-                if (++found[0] > COMMON)
+                if (found.add(new Line(file, number)) && found.size() > COMMON)
                 {
                     throw new TooCommon();
                 }
                 named.add(file);
             });
+            stopIfInterrupted();
+            if (!current.getAsBoolean())
+            {
+                return unavailable("EDT replaced it during the search"); //$NON-NLS-1$
+            }
             return new ModuleTextIndex(null, named, held, contents.changed);
         }
         catch (TooCommon e)
@@ -197,7 +209,7 @@ public final class ModuleTextIndex
      * @return the stamps of the modules the index holds, or {@code null} while it is not known to be filled
      */
     private static Map<IFile, Stamp> bringUpToDate(ITextSearchIndex index, Contents contents, BooleanSupplier finished,
-        Supplier<List<IFile>> modules) throws IOException
+        Supplier<List<IFile>> everyModule, List<IFile> modules) throws IOException
     {
         Map<IFile, Stamp> held = contents.held;
         if (held != null && contents.changed.isEmpty() || !finished.getAsBoolean())
@@ -208,7 +220,7 @@ public final class ModuleTextIndex
         Map<IFile, Stamp> now;
         if (held == null)
         {
-            now = firstStamps(index, modules.get());
+            now = firstStamps(index, modules, everyModule);
         }
         else
         {
@@ -226,26 +238,28 @@ public final class ModuleTextIndex
     }
 
     /**
-     * The modules an index that was not used before holds, compared {@link #COMPARED_FIRST} at a time from the one
-     * changed last. Every module is compared: the text index can lag behind a finished build for any of them.
+     * The modules an index that was not used before holds. It counts as filled once most of the
+     * {@link #COMPARED_FIRST} modules of the project changed last are in it, whatever the search covers: a module that
+     * is never held, such as one with a line long enough for blocks, cannot then decide it. Then every module of the
+     * search is compared, since the text index can lag behind a finished build for any of them. One the search does
+     * not read is compared when a later search reads it, as a changed one.
+     *
+     * @return the stamps, or {@code null} while the index is not known to be filled
      */
-    private static Map<IFile, Stamp> firstStamps(ITextSearchIndex index, List<IFile> modules) throws IOException
+    private static Map<IFile, Stamp> firstStamps(ITextSearchIndex index, List<IFile> modules,
+        Supplier<List<IFile>> everyModule) throws IOException
     {
-        Map<IFile, Stamp> stamps = new HashMap<>();
-        modules.forEach(module -> stamps.put(module, Stamp.of(module)));
-        List<IFile> lastFirst = stamps.keySet().stream()
-            .sorted(Comparator.comparingLong((IFile module) -> stamps.get(module).file()).reversed()).toList();
-        for (int from = 0; from < lastFirst.size(); from += COMPARED_FIRST)
+        Map<IFile, Long> times = new HashMap<>();
+        everyModule.get().forEach(module -> times.put(module, module.getLocalTimeStamp()));
+        List<IFile> lastChanged = times.keySet().stream()
+            .sorted(Comparator.comparing(times::get, Comparator.reverseOrder())).limit(COMPARED_FIRST).toList();
+        Map<IFile, Stamp> stamps = stampsOfHeld(index, lastChanged);
+        if (stamps.size() * 2 < lastChanged.size())
         {
-            List<IFile> compared = lastFirst.subList(from, Math.min(from + COMPARED_FIRST, lastFirst.size()));
-            Map<IFile, Stamp> found = stampsOfHeld(index, compared);
-            if (from == 0 && found.size() * 2 < compared.size())
-            {
-                return null;
-            }
-            stamps.keySet().removeAll(compared);
-            stamps.putAll(found);
+            return null;
         }
+        Set<IFile> compared = new HashSet<>(lastChanged);
+        stamps.putAll(stampsOfHeld(index, modules.stream().filter(module -> !compared.contains(module)).toList()));
         return stamps;
     }
 
@@ -270,6 +284,7 @@ public final class ModuleTextIndex
             BooleanQuery.Builder paths = new BooleanQuery.Builder();
             for (IFile module : all.subList(from, Math.min(from + COMPARED_AT_ONCE, all.size())))
             {
+                stopIfInterrupted();
                 missing.put(module, linesOf(module));
                 paths.add(new TermQuery(new Term("filePath", module.getProjectRelativePath().toString())), //$NON-NLS-1$
                     BooleanClause.Occur.SHOULD);
@@ -321,12 +336,14 @@ public final class ModuleTextIndex
         return lines;
     }
 
+    /** Every module of the project; only the workspace tree is read. */
     private static List<IFile> modulesOf(IProject project)
     {
         List<IFile> modules = new ArrayList<>();
         try
         {
             project.accept(resource -> {
+                stopIfInterrupted();
                 if (resource.getType() == IResource.FILE && "bsl".equalsIgnoreCase(resource.getFileExtension())) //$NON-NLS-1$
                 {
                     modules.add((IFile)resource);
@@ -339,6 +356,20 @@ public final class ModuleTextIndex
             throw new IllegalStateException(e);
         }
         return modules;
+    }
+
+    /** A line of a module, as the index numbers it. */
+    private record Line(IFile file, long number)
+    {
+    }
+
+    /** A cancelled search stops between modules: EDT returns from its callbacks then, but goes on to the last line. */
+    private static void stopIfInterrupted()
+    {
+        if (Thread.currentThread().isInterrupted())
+        {
+            throw new OperationCanceledException();
+        }
     }
 
     /** Ends a search that found more than {@link #COMMON} lines. */

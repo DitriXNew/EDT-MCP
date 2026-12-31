@@ -174,14 +174,14 @@ public class SearchInCodeJobTest
 
     /** The test's project has no EDT behind it, so its text index cannot be asked. */
     @Test
-    public void searchInCode_withoutAnIndex_readsEveryModuleAndSaysSo()
+    public void searchInCode_withoutAnIndex_readsTheSavedFilesAndSaysSo()
     {
         String full = search(new SearchInCodeTool(jobs));
         for (String mode : List.of("full", "lines", "count", "files")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         {
             String result = search(new SearchInCodeTool(jobs), "fullScan", "false", "outputMode", mode); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue(result, result.contains("**Note:** EDT's text index was not used (")); //$NON-NLS-1$
-            assertTrue(result, result.endsWith("), so every module was read.\n")); //$NON-NLS-1$
+            assertTrue(result, result.endsWith("), so the search went through the saved files.\n")); //$NON-NLS-1$
             assertTrue(result, result.startsWith(search(new SearchInCodeTool(jobs), "outputMode", mode))); //$NON-NLS-1$
         }
         assertFalse(full, full.contains("**Note:**")); //$NON-NLS-1$

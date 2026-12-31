@@ -79,9 +79,9 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 
 ## How modules are picked
 - EDT keeps a text index of every module for its own search. The index only names candidates: their lines are then matched in the saved files, so counts, line numbers and context are those of a full scan.
-- A module changed since (by `write_module_source`, in an editor, by Git, on disk only) is read whatever the index says until the index holds its new text, so a search right after a write sees that text.
+- A module changed since (by `write_module_source`, saved in an editor, by Git, on disk only) is read whatever the index says until the index holds its new text, so a search right after a write sees that text.
 - A `query` on more than 10,000 lines (one letter, `=`) picks nothing: every module is read.
-- Until EDT has finished building the project once in this session, or when the project has no index, every module is read instead. The answer then ends with a **Note** that says why. Nothing needs to be repeated: such an answer is complete, only slower.
+- Until EDT has finished building the project once in this session, or when the project has no index, the search reads the saved files without it. The answer then ends with a **Note** that says why. Nothing needs to be repeated: only the speed differs, and a module that could not be read is reported as usual.
 - `allOf`, scope filters and text templates work the same either way.
 
 ## Text templates
