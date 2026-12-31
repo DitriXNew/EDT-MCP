@@ -78,14 +78,17 @@ def assumptions(code):
                 break
             plain += code[at]
             at += 1
-        yield "".join(parts + [re.sub(r"\s+", " ", plain)]).strip()
+        # Literals joined by + are one message, as Java builds it
+        yield re.sub(r'"\s*\+\s*"', "", "".join(parts + [re.sub(r"\s+", " ", plain)]).strip())
 
 
 def is_gate(arguments):
-    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or whose first literal speaks of a display
-    (a display name is something else)."""
+    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or whose message speaks of a display as a
+    thing the test needs: "a display", "no display", "an available display" (a display name, or to display, is
+    something else)."""
+    needs = r'^"(?:[^"\\]|\\.)*\b(?:a|an|the|no|any|available|virtual|without|headless|x)\s+displays?\b(?!\s+names?\b)'
     return (re.search(r'"(?:WAYLAND_)?DISPLAY"', arguments) is not None
-            or re.search(r'^"[^"]*\bdisplay\b(?!\s+names?\b)', arguments, re.IGNORECASE) is not None)
+            or re.search(needs, arguments, re.IGNORECASE) is not None)
 
 
 def step(workflow, first):
@@ -171,7 +174,11 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertIn(reason, gates[0])
         self.assertEqual([], [call for call in assumptions('// assumeTrue("no display", x);\n/* assumeTrue("no display", y); */') if is_gate(call)])
         self.assertTrue(is_gate('"No X server", System.getenv().containsKey("DISPLAY")'))
-        self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
+        for gate in ('"SWT tests need a " + "display", ok', '"Tests of \\"SWT\\" need a display", ok', '"Tests need available displays", ok'):
+            self.assertTrue(is_gate(next(assumptions("assumeTrue(%s);" % gate))), gate)
+        for other in ('"The display name is localized in English only", Locale.getDefault() != null',
+                      '"Display values are rounded", ok', '"The grid does not display this column", ok'):
+            self.assertFalse(is_gate(other), other)
 
     def test_a_reason_is_compared_as_written(self):
         changed = 'assumeTrue("%s", System.getenv("DISPLAY") != null);' % check.NO_DISPLAY.replace(" display", "  display")
@@ -199,8 +206,7 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertEqual(1, workflow.count(checked))
                 self.assertEqual(display, step(workflow, display), "the display is set up as written, with no condition and failing the job")
                 self.assertEqual(checked, step(workflow, checked), "the check runs as written, with no condition and failing the job")
-                job = workflow[:workflow.index("\n    steps:\n")]
-                self.assertNotIn("continue-on-error", job[job.rindex("\njobs:\n"):], "the job fails when a step fails")
+                self.assertNotRegex(workflow, r"(?m)^    continue-on-error\s*:", "every job fails when a step fails")
                 self.assertLess(workflow.index(display), workflow.index(full[0]))
                 self.assertLess(workflow.index(full[0]), workflow.index(checked))
 
