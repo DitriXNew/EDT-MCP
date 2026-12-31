@@ -21,49 +21,66 @@ REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class UiUnitTestsHaveADisplayTest(unittest.TestCase):
-    def run_check(self, first_case):
+    def run_check(self, first_case, report=REPORT):
         with tempfile.TemporaryDirectory() as root:
             if first_case is not None:
                 folder = Path(root, "some.tests/target/surefire-reports")
                 folder.mkdir(parents=True)
-                (folder / "TEST-p.GeneralTabTest.xml").write_text(REPORT % first_case, encoding="utf-8")
+                (folder / "TEST-p.GeneralTabTest.xml").write_text(report % first_case, encoding="utf-8")
             return check.skipped_without_display(root), check.main(root)
 
     def test_a_ui_test_skipped_without_a_display_fails_the_build(self):
         skip = '<skipped message="%s"/>' % check.NO_DISPLAY
-        self.assertEqual(((1, ["p.GeneralTabTest.opens"]), 1), self.run_check(skip))
+        self.assertEqual(((1, 2, ["p.GeneralTabTest.opens"]), 1), self.run_check(skip))
+
+    def test_a_skip_in_any_test_bundle_is_found(self):
+        skip = '<skipped message="%s"/>' % check.NO_DISPLAY
+        with tempfile.TemporaryDirectory() as root:
+            for bundle, case in (("a.tests", ""), ("com.ditrix.edt.mcp.server.semantic.tests", skip)):
+                folder = Path(root, bundle, "target/surefire-reports")
+                folder.mkdir(parents=True)
+                (folder / "TEST-p.GeneralTabTest.xml").write_text(REPORT % case, encoding="utf-8")
+            self.assertEqual((2, 4, ["p.GeneralTabTest.opens"]), check.skipped_without_display(root))
 
     def test_other_skips_do_not_fail_the_build(self):
-        self.assertEqual(((1, []), 0), self.run_check(""))
+        self.assertEqual(((1, 2, []), 0), self.run_check(""))
 
     def test_missing_reports_fail_the_build(self):
-        self.assertEqual(((0, []), 1), self.run_check(None))
+        self.assertEqual(((0, 0, []), 1), self.run_check(None))
+
+    def test_reports_that_name_no_test_fail_the_build(self):
+        self.assertEqual(((1, 0, []), 1), self.run_check("", '<testsuite tests="0">%s</testsuite>\n'))
 
     def test_every_display_skip_in_the_unit_tests_uses_the_message_the_check_looks_for(self):
-        gates = [(source.name, line.strip()) for source in (ROOT / "mcp/tests").rglob("*.java")
-                 for line in source.read_text(encoding="utf-8").splitlines()
-                 if re.search(r'assumeTrue\("[^"]*display', line, re.IGNORECASE)]
+        """A gate is an assumption that reads DISPLAY or WAYLAND_DISPLAY, or whose message speaks of a display."""
+        gates = [(source.name, " ".join(call.split())) for source in (ROOT / "mcp/tests").rglob("*.java")
+                 for call in re.findall(r"\bassume\w*\(([^;]*)\);", source.read_text(encoding="utf-8"))
+                 if re.search(r'getenv\(\s*"(?:WAYLAND_)?DISPLAY"|^\s*"[^"]*display', call, re.IGNORECASE)]
         self.assertTrue(gates)
-        self.assertEqual([], [gate for gate in gates if check.NO_DISPLAY not in gate[1]])
+        self.assertEqual([], [gate for gate in gates if '"%s"' % check.NO_DISPLAY not in gate[1]])
 
     def test_the_display_action_installs_xvfb_for_real(self):
         action = (ROOT / ".github/actions/setup-display/action.yml").read_text(encoding="utf-8")
-        install = [line for line in action.splitlines() if "apt-get install" in line]
+        install = [line.strip() for line in action.splitlines() if "apt-get install" in line]
         self.assertEqual(1, len(install), install)
+        self.assertTrue(install[0].startswith("sudo apt-get install "), install[0])
         self.assertIn(" xvfb ", install[0])
         self.assertNotIn("||", install[0], "a failed install must fail the job")
 
     def test_build_and_coverage_run_the_unit_tests_under_a_display_and_check_it(self):
         for name in ("build.yml", "coverage.yml"):
             with self.subTest(workflow=name):
-                workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+                workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8").replace("\r\n", "\n")
                 full = [line for line in workflow.splitlines()
                         if "mvn-retry.sh" in line and "clean verify" in line and "coreOnly" not in line]
                 self.assertEqual(1, len(full), full)
-                self.assertIn("run: xvfb-run ", full[0])
-                self.assertIn("run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests", workflow)
-                self.assertLess(workflow.index("uses: ./.github/actions/setup-display"), workflow.index(full[0]))
-                self.assertLess(workflow.index(full[0]), workflow.index("check_ui_tests_ran.py"))
+                self.assertTrue(full[0].strip().startswith("run: xvfb-run -a "), full[0])
+                display = "      - name: Set up a virtual display for the UI tests\n        uses: ./.github/actions/setup-display\n"
+                checked = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n\n"
+                self.assertEqual(1, workflow.count(display))
+                self.assertEqual(1, workflow.count(checked), "the check runs as written, with no condition and failing the job")
+                self.assertLess(workflow.index(display), workflow.index(full[0]))
+                self.assertLess(workflow.index(full[0]), workflow.index(checked))
 
 
 if __name__ == "__main__":
