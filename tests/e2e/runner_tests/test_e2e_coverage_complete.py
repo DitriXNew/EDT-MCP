@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The coverage analysis must not run on the data of a part of the E2E shards."""
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,8 +56,10 @@ class E2eCoverageCompleteTest(unittest.TestCase):
     def test_coverage_checks_the_downloaded_files_before_it_merges_them(self):
         coverage = (ROOT / ".github/workflows/coverage.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
         step = ("      - name: Check that every E2E shard sent its coverage\n"
-                "        run: python3 .github/scripts/check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs\n\n")
-        self.assertEqual(1, coverage.count(step), "the check runs as written, with no condition and failing the job")
+                "        run: python3 .github/scripts/check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs\n")
+        self.assertEqual(1, coverage.count(step))
+        written = re.match(r"      - .*\n(?:        .*\n|[ \t]*\n)*", coverage[coverage.index(step):])[0]
+        self.assertEqual(step, written.rstrip() + "\n", "the check runs as written, with no condition and failing the job")
         steps = ["path: coverage-execs", "check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs",
                  "Merge unit + e2e coverage"]
         self.assertEqual(steps, sorted((step for step in steps if step in coverage), key=coverage.index))
