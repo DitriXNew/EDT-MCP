@@ -58,8 +58,15 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         step = ("      - name: Check that every E2E shard sent its coverage\n"
                 "        run: python3 .github/scripts/check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs\n")
         self.assertEqual(1, coverage.count(step))
-        written = re.match(r"      - .*\n(?:        .*\n|[ \t]*\n)*", coverage[coverage.index(step):])[0]
-        self.assertEqual(step, written.rstrip() + "\n", "the check runs as written, with no condition and failing the job")
+        lines = coverage[coverage.index(step):].splitlines(keepends=True)
+        written = [lines[0]]
+        for line in lines[1:]:  # up to the next step: comments and blank lines inside a step are its own
+            if re.match(r" {0,6}\S", line) and not line.lstrip().startswith("#"):
+                break
+            written.append(line)
+        while not written[-1].strip() or written[-1].lstrip().startswith("#"):
+            written.pop()
+        self.assertEqual(step, "".join(written), "the check runs as written, with no condition and failing the job")
         steps = ["path: coverage-execs", "check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs",
                  "Merge unit + e2e coverage"]
         self.assertEqual(steps, sorted((step for step in steps if step in coverage), key=coverage.index))
