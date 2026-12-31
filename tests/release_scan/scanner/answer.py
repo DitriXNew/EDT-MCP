@@ -139,7 +139,8 @@ class Reader:
 
         and of Markdown:
 
-        said    a sentence or a block of code, one value: [digest of the words, [[what, digest], ...] in their order]
+        said    a sentence, one value: [digest of the words, [[what, digest], ...], the digests of the values it names]
+        code    a block of code, one value: the digests of its lines
         table   [the object of its columns, its rows, an object each]
         parts   [place, tree] pairs, in the order of the text: an answer of sections, a section of what stands in it
         heap    the same in an answer without an order"""
@@ -159,11 +160,11 @@ class Reader:
         text = self.scrub(text)
         self.words.append(text)
         if self.prose:
-            return ["said", "", []]
-        named = [["~", digest(next(g for g in match.groups() if g is not None))] for match in TOKEN.finditer(text)]
+            return ["said", "", [], []]
+        named = [digest(next(g for g in match.groups() if g is not None)) for match in TOKEN.finditer(text)]
         java = " ".join(JAVA.findall(text))
         self.said = self.said or bool(named or java)
-        return ["said", digest(" ".join(re.findall(r"\w+", TOKEN.sub(" ", text)))), [*more, *named, ["!", digest(java)]]]
+        return ["said", digest(" ".join(re.findall(r"\w+", TOKEN.sub(" ", text)))), [*more, ["!", digest(java)]], named]
 
     def markdown(self, text: str, inside: bool = False) -> list:
         """The tree of a Markdown text. inside: of one inside JSON, where a word is a value, but not in documentation."""
@@ -183,10 +184,10 @@ class Reader:
             mark = re.match(r"\s*(`{3,}|~{3,})", line)
             if fence:
                 if n < len(lines) and not (mark and line.strip() == fence):
-                    code.append(["/", digest(self.scrub(line.rstrip()))])
+                    code.append(digest(self.scrub(line.rstrip())))
                     continue
                 if not self.prose:
-                    self.item(CODE, ["said", "", code])
+                    self.item(CODE, ["code", code])
                 fence, code = "", []
                 continue
             cells = harness.split_markdown_row(line)

@@ -294,8 +294,31 @@ def the_first_number_of_a_row(r: random.Random, tree: dict, _: bool) -> None:
     r.choice([row for row in tree["jobs"] if row["message"] == "Error"])["message"] = f"Error {r.randrange(9)}"
 
 
+# What breath() puts into an answer in another way each time. A change of it stands under this name until then.
+BREATH = "breath"
+SWAYING = {"lines": (100, 101), "names": ("A", "B"), "code": ("alpha", "beta"), "late": {"n": 1, "in": {"m": 2}}}
+
+
+def other_values_of_those_that_change_places(r: random.Random, tree: dict, _: bool) -> None:
+    tree[BREATH] = {"names": r.choice((("X", "Y"), ("A", "Y"), ("A", "A"), ("Z",), ("A", "B", "C")))}
+
+
+def other_lines_of_code_of_those_that_change_places(r: random.Random, tree: dict, _: bool) -> None:
+    tree[BREATH] = {"code": r.choice((("gamma",), ("alpha", "gamma"), ("alpha", "alpha"), ("alpha", "beta", "gamma")))}
+
+
+def other_values_of_those_that_change_rows(r: random.Random, tree: dict, _: bool) -> None:
+    tree[BREATH] = {"lines": r.choice(((7, 8), (107, 108)))}
+
+
+def another_value_of_what_is_not_always_there(r: random.Random, tree: dict, _: bool) -> None:
+    tree[BREATH] = {"late": r.choice(({"n": 9, "in": {"m": 2}}, {"n": 1, "in": {"m": 9}}, {"n": 1, "in": {}}, "1"))}
+
+
 # A copy next to a change tells nothing more. What stands in a row of a page is not compared.
-BREATHING = [kind for kind in KINDS if kind[3] or not kind[4]] + [(True, change, form, False, False) for change in (the_values_of_two_nested_rows_swapped, the_first_number_of_a_row) for form in ("", "unordered") for _ in range(4)]
+BREATHING = [kind for kind in KINDS if kind[3] or not kind[4]] + [(True, change, form, False, False) for change, forms in (
+    (the_values_of_two_nested_rows_swapped, ALL[:2]), (the_first_number_of_a_row, ALL[:2]), (other_values_of_those_that_change_rows, ALL[:2]), (other_values_of_those_that_change_places, ALL),
+    (other_lines_of_code_of_those_that_change_places, ALL), (another_value_of_what_is_not_always_there, ALL)) for form in forms for _ in range(4)]
 
 
 def breathing_answer(r: random.Random) -> dict:
@@ -304,21 +327,24 @@ def breathing_answer(r: random.Random) -> dict:
 
 
 def breath(r: random.Random, tree: dict, n: int) -> dict:
-    """An answer of a build that gives another one in every turn: rows in another order, two lines that changed rows, a
-    time, and a row more. n: which of its two answers it is."""
+    """An answer of a build that gives another one in every turn: rows, values of a sentence and lines of code in another order,
+    two lines that changed rows next to a third one, a time, and a row and a member more. n: which of its two answers it is."""
     tree = clone(tree)
+    own = {**SWAYING, **tree.pop(BREATH, {})}
     rows = tree.get("jobs")
     if isinstance(rows, list) and rows:
         for i, row in enumerate(rows):
             if isinstance(row, dict) and row.get("id") in (0, 1):
-                row["line"] = 100 + (row["id"] + n) % 2
+                row["line"] = own["lines"][(row["id"] + n) % 2]
             if isinstance(row, dict) and row.get("id") == 2:
-                row["time"] = f"{r.random()}"
+                row["time"], row["line"] = f"{r.random()}", r.random()
     if isinstance(tree.get("queue"), list):
         tree["queue"] = tree["queue"][::-1] if n else tree["queue"]
     if n and isinstance(tree.get("log"), list):
         tree["log"].append({"at": "end"})
-    return tree
+    names, lines = (own[key][::-1 if n else 1] for key in ("names", "code"))
+    tree["modules"] = {"message": f"Modules: {', '.join(f'`{name}`' for name in names)}.", "source": "\n".join(["```bsl", *lines, "```"])}
+    return tree if n else {**tree, "late": own["late"]}
 
 
 TURNS = ((0, 1), (1, 0), (0, 0), (1, 1))
@@ -363,8 +389,8 @@ def case(seed: int, breathing: bool = False) -> dict:
         pairs = ((old, old), (old if alone else new, new))
         if not breathing:
             return {**one, "sides": [written_(*pair) for pair in pairs]}
-        turns = []
-        for pair, which in zip((*pairs, pairs[1]), ((0, 1), r.choice(TURNS), r.choice(TURNS))):
+        turns, seen = [], TURNS[:3] if "late" in new.get(BREATH, ()) else TURNS  # what is not there is not another value
+        for pair, which in zip((*pairs, pairs[1]), ((0, 1), r.choice(seen), r.choice(seen))):
             now = [r.getrandbits(32) for _ in which]
             turns.append([written_(*(breath(random.Random(at), side, n) for side in pair)) for at, n in zip(now, which)])
         return {**one, "turns": turns}
@@ -491,34 +517,56 @@ def md_a_sentence_reworded(r: random.Random, sections: list[dict]) -> None:
     said[0] = r.choice([words for words in (*WORDS, "In other words") if words != said[0]])
 
 
+def md_other_values_of_those_that_change_places(r: random.Random, sections: list[dict]) -> None:
+    next(one[BREATH] for one in sections if BREATH in one)["names"] = r.choice((["`X`", "`Y`"], ["`A`", "`Y`"], ["`Z`"], ["`A`", "`A`"]))
+
+
+def md_other_lines_of_code_of_those_that_change_places(r: random.Random, sections: list[dict]) -> None:
+    next(one[BREATH] for one in sections if BREATH in one)["code"] = r.choice((["gamma"], ["alpha", "gamma"], ["alpha", "beta", "gamma"]))
+
+
+def md_another_block_in_place_of_one_that_is_not_always_there(r: random.Random, sections: list[dict]) -> None:
+    next(one[BREATH] for one in sections if BREATH in one)["late"] = r.choice((["zzz"], ["delta", "zzz"], ["alpha", "beta"]))
+
+
+def md_another_value_of_a_label_that_is_not_always_there(r: random.Random, sections: list[dict]) -> None:
+    next(one[BREATH] for one in sections if BREATH in one)["label"] = r.choice(("no", "7"))
+
+
 MD_TOLD = (md_the_first_number_of_a_sentence, md_one_more_number, md_another_number, md_the_values_of_two_rows_swapped, md_an_item_without_a_label, md_the_first_line_of_code, md_one_more_line_of_code, md_two_lines_of_code_swapped,
            md_the_values_of_two_labels_swapped, md_a_sentence_in_an_old_section, md_a_block_of_code_in_an_old_section, md_a_label_lost)
 MD_UNTOLD = (md_a_new_label, md_a_new_heading_with_text, md_a_new_column, md_a_sentence_reworded)
 MD_KINDS = [(told, change, form) for told, kinds in ((True, MD_TOLD), (False, MD_UNTOLD)) for change in kinds for form in ALL
             if form != "page" or change is not md_the_values_of_two_rows_swapped]  # which rows a page holds is chance
 MD_CASES = 20 * len(MD_KINDS)
+MD_BREATHING = MD_KINDS + [(True, change, form) for change in (md_other_values_of_those_that_change_places, md_other_lines_of_code_of_those_that_change_places, md_another_block_in_place_of_one_that_is_not_always_there,
+                                                               md_another_value_of_a_label_that_is_not_always_there) for form in ALL]
+MD_SWAYING = {"names": ["`A`", "`B`"], "code": ["alpha", "beta"], "late": ["delta"], "label": "yes"}
 
 
 def md_breath(r: random.Random, sections: list[dict], n: int) -> list[dict]:
-    """As breath(): in one section a sentence that names a time, a table whose rows change places and a label only one of two
-    turns has."""
+    """As breath(): in one section a sentence that names a time and a label only one of two turns has; in one of its own a table
+    whose rows, a sentence whose values and a block whose lines change places, and a block only one of two turns has."""
     sections = clone(sections)
-    one = next(one for one in sections if one.get("breathes"))
+    one = next(one for one in sections if BREATH in one)
+    own, way = {**MD_SWAYING, **one.pop(BREATH)}, -1 if n else 1
     one["said"].insert(min(1, len(one["said"])), ["Took", [f"{r.random()}"]])
     if n:
-        one["labels"]["Late"] = "yes"
-    blocks = {"title": one["title"], "bullets": False, "labels": {}, "said": [], "columns": ["Job", "State"], "rows": [["a", "x"], ["b", "y"]][::-1 if n else 1], "code": [], "items": []}
+        one["labels"]["Late"] = own["label"]
+    blocks = {"title": one["title"], "bullets": False, "labels": {}, "said": [["Modules", own["names"][::way]]], "columns": ["Job", "State"], "rows": [["a", "x"], ["b", "y"]][::way],
+              "code": [own["code"][::way], *[own["late"]] * n], "items": []}
     return [part for section_ in sections for part in ((section_, {**blocks, "title": "Jobs"}) if section_ is one else (section_,))]
 
 
 def markdown_case(seed: int, breathing: bool = False) -> dict:
     """As case(), of an answer in Markdown."""
-    told, change, form = MD_KINDS[seed % len(MD_KINDS)]
+    kinds = MD_BREATHING if breathing else MD_KINDS
+    told, change, form = kinds[seed % len(kinds)]
     r = random.Random(seed)
     for _ in range(1000):
         old = document(r)
         if breathing:
-            r.choice(old)["breathes"] = True
+            r.choice(old)[BREATH] = {}
         new = clone(old)
         try:
             change(r, new)
@@ -532,7 +580,8 @@ def markdown_case(seed: int, breathing: bool = False) -> dict:
         case_ = {"told": told, "change": change.__name__, "form": form, "copied": False}
         if not breathing:
             return {**case_, "sides": [written(old), written(new)]}
-        return {**case_, "turns": [[written(md_breath(r, side, n)) for n in which] for side, which in zip((old, new, new), ((0, 1), r.choice(TURNS), r.choice(TURNS)))]}
+        seen = [which for which in TURNS if 1 in which or change.__name__.count("not_always") == 0]  # what is not there is not another value
+        return {**case_, "turns": [[written(md_breath(r, side, n)) for n in which] for side, which in zip((old, new, new), ((0, 1), r.choice(seen), r.choice(seen)))]}
     raise AssertionError(f"seed {seed}: no answer to change with {change.__name__}")
 
 
@@ -578,7 +627,7 @@ class Mutations(unittest.TestCase):
         self.judge_breathing(case, len(BREATHING))
 
     def test_a_change_of_a_markdown_answer_next_to_what_varies_is_told_and_what_varies_is_not(self) -> None:
-        self.judge_breathing(markdown_case, 3 * len(MD_KINDS))
+        self.judge_breathing(markdown_case, 3 * len(MD_BREATHING))
 
     def judge_breathing(self, make: Callable, cases: int) -> None:
         wrong = []
@@ -596,7 +645,7 @@ class Mutations(unittest.TestCase):
             old = answer(r)
             news = [copy.deepcopy(old), copy.deepcopy(old)]
             for new in news:
-                change_a_value(r, new, form == "page")
+                (reorder if form == "" and seed % 2 else change_a_value)(r, new, form == "page")
             again = [copy.deepcopy(side) for side in (old, news[0])]
             for side in again:
                 ids_of_another_run(r, side, False)

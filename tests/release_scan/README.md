@@ -34,10 +34,11 @@ a label more in a section that was there.
 
 Every build is asked everything twice. What the baseline itself does not repeat is left out where it stands and
 counted: one value of one sentence, one field of one row, the order of one table. The next sentence, the other fields
-of the row and the other tables are compared as ever, and so are the values of a row whose place changes. Two things
-are known only in part: a list with another number of rows each time may hold any further row, and a sentence with
-another number of values each time is known by its words. A place where only the build under test gives two answers is
-a finding. If anything differs from the baseline, the build is scanned once more in a new workspace. Only the same
+of the row and the other tables are compared as ever. What both answers of the baseline hold is compared too: values,
+lines or rows that only changed places must all be there, in any order. What only one of them holds, such as a field, a
+label or a block of code, may be missing, but may not be another one. Two things are known only in part: a list with
+another number of rows each time may hold any further row, and a sentence with another number of values each time is
+known by its words. A place where only the build under test gives two answers is a finding. If anything differs from the baseline, the build is scanned once more in a new workspace. Only the same
 difference in both attempts is a finding, and a difference of one attempt is listed under `not_compared`; the attempts
 are never merged into one status.
 

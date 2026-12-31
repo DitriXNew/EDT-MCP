@@ -154,7 +154,8 @@ class Outcomes(unittest.TestCase):
         both, moved = build("Took 17 ms.", "Took 18 ms."), build("Took 17 ms of 18.", "Took 18 ms of 17.")
         for base in (both, moved):
             self.assertEqual(codes(base, base), [])
-            self.assertEqual(codes(base, build("Took 19 ms.", "Took 20 ms.")), [], "another value there")
+        self.assertEqual(codes(both, build("Took 19 ms.", "Took 20 ms.")), [], "another value there")
+        self.assertIn("value-changed", codes(moved, build("Took 19 ms.", "Took 20 ms.")), "only the order of the two values was seen to change")
         self.assertEqual(codes(both, build("Took 19 ms: NullPointerException.", "Took 20 ms: NullPointerException.")), ["value-changed"], "the rest still counts")
         self.assertEqual(codes(both, build("Took 19 ms.\nDone.", "Took 20 ms.\nDone.")), ["value-changed"], "one more sentence")
         self.assertEqual(codes(build("Took 17 ms.", "Took 17 ms."), both), ["unstable"], "the baseline gave one answer")
@@ -233,6 +234,63 @@ class Marks(unittest.TestCase):
         page = lambda numbers, found=2, more="": f"# Summary\n\nTook {numbers} ms.\nFound {found} files.\n{more}"  # noqa: E731
         both = lambda *more: (page("17", *more), page("17 18", *more))  # noqa: E731
         self.check(both(), ((page("19"), page("20 21 22")),), {"another number next to it": both(3), "a sentence more": both(2, "Skipped 1 file."), "the same words once more": both(2, "Took 5 ms.")})
+
+    def test_values_that_change_places_are_still_those_values(self) -> None:
+        said = lambda name, *values: f"# T\n\n{name}: {', '.join(f'`{value}`' for value in values)}.\n"  # noqa: E731
+        code = lambda *lines: "# T\n\n" + "\n".join(["```", *lines, "```"]) + "\n"  # noqa: E731
+        inside = lambda *lines: {"t": "\n".join(["```", *lines, "```"])}  # noqa: E731
+        message = lambda *values: {"message": f"Deleted {', '.join(f'`{value}`' for value in values)}"}  # noqa: E731
+        twice = lambda one: (one, one)  # noqa: E731
+        for name, form, others in (
+                ("a sentence", lambda *v: said("Modules", *v), {"no values and other words": twice(said("No modules", "Z"))}),
+                ("a sentence with one that stays", lambda *v: said("In `Foo`", *v), {"another one there": twice(said("In `Bar`", "A", "B"))}),
+                ("a message in JSON", message, {"another number of them": twice(message("everything"))}),
+                ("a block of code", code, {"a line in place of two": twice(code("DROP")), "a line more": twice(code("A", "B", "DROP"))}),
+                ("a block of code in JSON", inside, {"a line in place of two": twice(inside("C"))})):
+            with self.subTest(name):
+                self.check((form("A", "B"), form("B", "A")), (), {"other values": (form("X", "Y"), form("Y", "X")), "one other value": (form("A", "C"), form("C", "A")), "one of them twice": twice(form("A", "A")), **others})
+        self.check((said("Modules", "A", "B", 5), said("Modules", "B", "A", 6)), (twice(said("Modules", "B", "A", 7)),), {"other values next to one that differs": twice(said("Modules", "X", "Y", 7))})
+        self.check((code("A"), code("A", "B")), (), {"another line": twice(code("C")), "another line on top": twice(code("A", "C"))})
+
+    def test_values_that_change_rows_are_still_those_values(self) -> None:
+        rows = lambda *lines: {"rows": [{"id": i, "name": f"n{i}", "line": line} for i, line in enumerate(lines)]}  # noqa: E731
+        self.check((rows(5, 6, 7), rows(6, 5, 8)), ((rows(6, 5, 9), rows(5, 6, 9)),), {"other lines": (rows(1, 2, 3), rows(1, 2, 3)), "one of them": (rows(5, 1, 2), rows(5, 1, 2))}, ("", "unordered"))
+
+    def test_what_is_not_always_there_is_what_was_there(self) -> None:
+        page = lambda *more: "# T\n\nHead.\n\n" + "\n".join(more) + "\n"  # noqa: E731
+        code = lambda line: f"```\n{line}\n```\n"  # noqa: E731
+        table = lambda *cells: "| Name |\n|---|\n" + "".join(f"| {cell} |\n" for cell in cells)  # noqa: E731
+        twice = lambda one: (one, one)  # noqa: E731
+        for name, once, other in (("a block of code", code("alpha"), code("zzz")), ("a sentence", "Took 17 ms.", "Took 99 ms."), ("a label", "**Late:** yes", "**Late:** no"), ("an item", "- one", "- two"),
+                                  ("a table", table("A"), table("B"))):
+            with self.subTest(name):
+                self.check((page(once), page()), (), {"another one": twice(page(other)), "one more": twice(page(once, "", other))}, ("", "unordered"))
+        self.check((page(code("alpha"), code("k")), page(code("k"))), (), {"another block next to the steady one": twice(page(code("k"), code("zzz")))})
+        self.check(({"a": 1, "w": "x"}, {"a": 1}), (), {"another value of a member": twice({"a": 1, "w": "other"}), "a member that came and one that went": twice({"b": 1, "w": "x"})})
+        self.check(({"a": 1, "w": {"b": 1, "c": [1, 2]}}, {"a": 1}), (twice({"a": 1, "w": {"b": 1, "c": [1, 2], "d": 3}}),), {"another value in a member": twice({"a": 1, "w": {"b": 1, "c": [1, 3]}})}, ("", "unordered"))
+        self.check(([{"a": 1, "w": 5}], [{"a": 1}]), (), {"another value in a row": twice([{"a": 1, "w": 999}])}, ("", "unordered"))
+        one = self.build({"a": 1, "w": 5}, {"a": 1})
+        self.assertEqual([change["code"] for change in compare.answers(one, self.build({"a": 1, "w": 6}, {"a": 1}))[0]], ["value-changed"], "it is not always there in the new build either")
+
+    def test_another_order_each_time_is_another_difference(self) -> None:
+        table = lambda *names: "# T\n\n| Name |\n|---|\n" + "".join(f"| {name} |\n" for name in names)  # noqa: E731
+        for name, form in (("numbers", lambda *i: {"rows": [*i]}), ("records", lambda *i: {"rows": [{"id": n} for n in i]}), ("records with a new field", lambda *i: {"rows": [{"id": n, **({} if i == (1, 2, 3, 4) else {"new": 1})} for n in i]}),
+                           ("rows of a table", table), ("lines of code", lambda *i: "\n".join(["# T", "```", *map(str, i), "```"])), ("values of a sentence", lambda *i: "# T\n\nModules " + ", ".join(map(str, i)))):
+            with self.subTest(name):
+                base = form(1, 2, 3, 4)
+                told = [[(change["code"], change["mark"]) for change in compare.answers(self.build(base, base), self.build(turn, turn))[0]] for turn in (form(2, 1, 3, 4), form(1, 2, 4, 3), form(4, 3, 2, 1), form(2, 1, 3, 4))]
+                self.assertEqual([[code for code, _ in one] for one in told], [["order-changed"]] * 4)
+                self.assertEqual((len({one[0][1] for one in told}), told[0]), (3, told[3]))
+        rows = lambda *lines: {"rows": [{"id": i, "name": f"n{i}", "line": line} for i, line in enumerate(lines)]}  # noqa: E731
+        base, one, other = (self.build(*(rows(*lines) for lines in pair)) for pair in (((5, 6), (6, 5)), ((5, 7), (5, 7)), ((5, 8), (5, 8))))
+        self.assertNotEqual(*(compare.answers(base, new)[0] for new in (one, other)), "another value where the lines change rows")
+
+    def test_an_order_that_differs_in_the_second_attempt_is_not_confirmed(self) -> None:
+        rows = lambda *i: self.build({"rows": [*i]}, {"rows": [*i]})  # noqa: E731
+        whole = lambda one: {**seen(), "probes": {"one": one}}  # noqa: E731
+        base = whole(rows(1, 2, 3, 4))
+        self.assertEqual(judged(base, whole(rows(2, 1, 3, 4)), whole(rows(1, 2, 4, 3))), ([], [("different-each-time", "one")], []))
+        self.assertEqual(judged(base, whole(rows(2, 1, 3, 4)), whole(rows(2, 1, 3, 4))), ([("order-changed", "one")], [], []))
 
 
 class Attempts(unittest.TestCase):

@@ -9,7 +9,7 @@ import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 
-from .answer import ITEM, TABLE, UNNAMED
+from .answer import TABLE, UNNAMED
 from .digest import digest
 from .publish import NAME
 
@@ -186,7 +186,8 @@ def texts(schema: object, place: str = "") -> dict[str, object]:
 # An answer is a tree of tuples (shape, what it holds). answer.Reader.node() tells the shapes; frozen() makes these of them:
 #
 #   value   (digest,)
-#   said    (words, pairs): the words tell one sentence from another and are not compared
+#   said    (words, pairs, values): the words tell one sentence from another and are not compared; values is a list
+#   code    (lines,): a list
 #   object  (members,): sorted (key, tree) pairs
 #   list    (rows, crossed, spare), and set: the same without an order
 #   page    (columns,): an object of the columns, and of the number of the rows at ""
@@ -197,14 +198,13 @@ def texts(schema: object, place: str = "") -> dict[str, object]:
 # both() makes one tree of the two answers a build gave to one call. What they do not repeat is marked where it stands and
 # nowhere else, so that a neighbour, another row or another table is compared as ever:
 #
-#   any     another value each time; in a sentence or a block of code "*" stands for one
-#   maybe   a member of an object only one of them had; in a list such a row is `spare`
+#   any     another value each time, or another number of them in a sentence; in the pairs of a sentence "*" stands for one
+#   maybe   (tree,): a member of an object only one of them had; in a list such a row is `spare`
 #   set     a list whose rows changed places
-#   crossed values that changed rows: (place in a row, all values found there), for the rows no longer tell them
+#   crossed values that changed rows: (place in a row, all values found there each time), for the rows no longer tell them
 #   turned  pairs of places that changed their order in the text
 
-ANY, MAYBE, NONE = ("any",), ("maybe",), ("list", (), (), ())
-OPEN = ("", "*")  # in place of the values of a sentence or the lines of a block that are not as many each time, or the same in another order
+ANY, NONE = ("any",), ("list", (), (), ())
 MOST = 100  # rows left without an equal one: more are not weighed each against each
 
 
@@ -214,7 +214,9 @@ def frozen(tree: Sequence) -> tuple:
     if kind == "value":
         return kind, held
     if kind == "said":
-        return kind, held, tuple(map(tuple, tree[2]))
+        return kind, held, tuple(map(tuple, tree[2])), scalars(tree[3])
+    if kind == "code":
+        return kind, scalars(held)
     if kind == "object":
         return kind, tuple(sorted([(key, ("value", member[1]) if member[0] == "value" else frozen(member)) for key, member in held]))
     if kind == "text":
@@ -234,6 +236,10 @@ def frozen(tree: Sequence) -> tuple:
     return listed(rows, kind == "list")
 
 
+def scalars(digests: Sequence[str]) -> tuple:
+    return listed([("value", one) for one in digests], True)
+
+
 def listed(rows: Sequence[tuple], ordered: bool, crossed: tuple = (), spare: Sequence[tuple] = ()) -> tuple:
     return "list" if ordered else "set", tuple(rows if ordered else sorted(rows)), crossed, tuple(sorted(spare))
 
@@ -245,7 +251,7 @@ def thawed(tree: object) -> object:
 
 def seat(tree: tuple, place: str) -> str:
     """The place a value is told at. A list and a text have one of their own, so that one never passes for a scalar."""
-    return place + "[]" if tree[0] in ("said", "list", "set", "page", "text") else place
+    return place + "[]" if tree[0] in ("said", "code", "list", "set", "page", "text") else place
 
 
 def members(tree: tuple, place: str) -> Iterator[tuple[str, tuple]]:
@@ -268,9 +274,10 @@ def own(tree: tuple, place: str) -> Iterator[tuple[str, str]]:
     kind, at = tree[0], seat(tree, place)
     if kind == "value":
         yield at, tree[1]
-    elif kind in ("said", "text"):
+    elif kind in ("said", "code", "text"):
         yield at, kind
         yield from ((f"{at} {what}", said) for what, said in (tree[2] if kind == "said" else ()) if said != "*")
+        yield from ((f"{at} ~", row[1]) for row in (tree[-1][1] if kind != "text" and tree[-1] != ANY else ()) if row != ANY)
     elif kind == "object":
         yield at, "{}"
     elif kind in ("list", "set") and not tree[3]:
@@ -278,7 +285,7 @@ def own(tree: tuple, place: str) -> Iterator[tuple[str, str]]:
 
 
 def leaves(tree: tuple, place: str) -> list[tuple[str, str]]:
-    """(place, value) of all that is known of a tree, its own place first. The rows of a list share one place."""
+    """(place, value) of all a tree surely holds, its own place first. The rows of a list share one place."""
     return [(place + at, value) for at, value in within(tree)]
 
 
@@ -301,10 +308,13 @@ def open_in(tree: tuple) -> tuple[str, ...]:
     kind, at, mine = tree[0], seat(tree, ""), ()
     if kind == "value":
         return ()
-    if tree in (ANY, MAYBE):
+    if kind in ("any", "maybe"):
         return (at,)
-    if kind == "said":
-        return tuple(f"{at} {what}" for what, said in tree[2] if said == "*")
+    if kind in ("said", "code"):
+        mine = tuple(f"{at} {what}" for what, said in (tree[2] if kind == "said" else ()) if said == "*")
+        if tree[-1] == ANY or tree[-1][3]:
+            return (*mine, at + " ")
+        return (*mine, *(at + " ~" for row in tree[-1][1] if row == ANY), *[at + " order"] * (tree[-1][0] == "set"))
     if kind in ("list", "set") and tree[3]:
         mine = (at + " rows",)
     elif kind == "parts" and tree[3]:
@@ -318,21 +328,24 @@ def both(one: tuple, two: tuple) -> tuple:
     kind = one[0]
     if one == two:
         return one
-    if MAYBE in (one, two):
-        return MAYBE
+    if "maybe" in (kind, two[0]):
+        return "maybe", both(*(side[1] if side[0] == "maybe" else side for side in (one, two)))
     if kind != two[0] and {kind, two[0]} != {"list", "set"} or kind in ("value", "any"):
         return ANY
     if kind == "said":
-        words, was, now = one[1] if one[1] == two[1] else "", one[2], two[2]
-        if [what for what, _ in was] != [what for what, _ in now] or was != now and Counter(was) == Counter(now):
-            return kind, words, (OPEN, *(pair for pair in was[-1:] if pair[0] == "!" and pair in now))  # an exception counts by itself
-        return kind, words, tuple(a if a == b else (a[0], "*") for a, b in zip(was, now))
+        was, now = dict(one[2]), dict(two[2])
+        as_many = ANY not in (one[3], two[3]) and len(one[3][1]) == len(two[3][1])
+        return (kind, one[1] if one[1] == two[1] else "", tuple((what, was[what] if was.get(what) == now.get(what) else "*") for what in sorted(was.keys() | now.keys())),
+                both(one[3], two[3]) if as_many else ANY)
+    if kind == "code":
+        return kind, both(one[1], two[1])
     if kind in ("object", "page"):
         out, was, now = [], grouped(one), grouped(two)
         for key in was.keys() | now.keys():
             olds, news = was.get(key, []), now.get(key, [])
             pairs = paired(olds, news)
-            out += [(key, both(olds[i], news[j])) for i, j in pairs] + [(key, MAYBE)] * (len(olds) + len(news) - 2 * len(pairs))
+            out += [(key, both(olds[i], news[j])) for i, j in pairs]
+            out += [(key, once if once[0] == "maybe" else ("maybe", once)) for once in [*unused(olds, {i for i, _ in pairs}), *unused(news, {j for _, j in pairs})]]
         return kind, tuple(sorted(out))
     if kind == "text":
         return kind, both(one[1], two[1])
@@ -355,18 +368,21 @@ def repeated(one: tuple, two: tuple) -> tuple:
         if not straight or total(found) > total(pairs):
             pairs, straight = found, ordered and [j for _, j in found] == sorted(j for _, j in found)
     rows = [both(olds[i], news[j]) for i, j in pairs]
-    spare = [row for side, used in ((olds, {i for i, _ in pairs}), (news, {j for _, j in pairs})) for n, row in enumerate(side) if n not in used]
+    spare = [*unused(olds, {i for i, _ in pairs}), *unused(news, {j for _, j in pairs})]
     apart, crossed = [(i, j) for i, j in pairs if olds[i] != news[j]], {}
     if len(apart) > 1:
-        was, now = spread([olds[i] for i, _ in apart]), spread([news[j] for _, j in apart])
-        left = spread([both(olds[i], news[j]) for i, j in apart])
-        crossed = {where: values for where, values in was.items() if values == now.get(where) != left.get(where)}
+        was, now, left = spread([olds[i] for i, _ in pairs]), spread([news[j] for _, j in pairs]), spread(rows)
+        crossed = {where: values & now[where] for where, values in was.items() if where in now and values & now[where] != left.get(where)}
     if crossed:  # not those that changed places in their own row
-        single, known = [(spread([olds[i]]), spread([news[j]])) for i, j in apart], spread([olds[i] for i, _ in pairs])
-        crossed = {where: known[where] for where in crossed if any(a.get(where) != b.get(where) for a, b in single)}
+        single = [(spread([olds[i]]), spread([news[j]])) for i, j in apart]
+        crossed = {where: values for where, values in crossed.items() if values and any(a.get(where) != b.get(where) for a, b in single)}
     for where, values in (*one[2], *two[2]):
         crossed.setdefault(where, Counter(values))
     return listed(rows, straight, tuple(sorted((where, tuple(sorted(values.elements()))) for where, values in crossed.items())), [*spare, *one[3], *two[3]])
+
+
+def unused(side: Sequence[tuple], used: set[int]) -> list[tuple]:
+    return [row for n, row in enumerate(side) if n not in used]
 
 
 def spread(rows: Sequence[tuple]) -> dict[str, Counter]:
@@ -394,6 +410,8 @@ def turned(one: tuple, two: tuple) -> list[tuple[str, str]]:
 @functools.lru_cache(maxsize=1 << 12)
 def size(tree: tuple, place: str = "") -> int:
     """How much of a tree is known. Where two ways to match rows leave as much, the places decide, the same way in every run."""
+    if tree[0] == "maybe":
+        return size(tree[1], place) // 2
     mine = sum(1000 + zlib.crc32(at.encode()) % 100 for at, _ in own(tree, place)) + 1000 * (tree[0] == "said" and tree[1] != "")
     return mine + sum(size(member, step) for step, member in members(tree, place))
 
@@ -403,19 +421,19 @@ def alike(old: tuple, new: tuple) -> int:
     return size(both(old, new)) + 10 ** 7 * (old[0] == new[0] == "said" and old[1] == new[1] != "") + 10 ** 6 * holds(old, new)
 
 
-def paired(olds: Sequence[tuple], news: Sequence[tuple], late: Sequence[tuple] = ()) -> list[tuple[int, int]]:
+def paired(olds: Sequence[tuple], news: Sequence[tuple], once: Sequence[tuple] = (), late: Sequence[tuple] = ()) -> list[tuple[int, int]]:
     """Pairs (i, j) of an old row with a new one, as many as the shorter list has rows: equal ones, and of the others those
-    that have the most in common, all pairs together (the assignment problem, by shortest augmenting paths). `late` follow
-    the new ones and are taken only by those these have no room for."""
-    if len(olds) == len(news) == 1:
+    that have the most in common, all pairs together (the assignment problem, by shortest augmenting paths). `once` follow
+    the old rows and `late` the new ones: they get only what these leave."""
+    if len(olds) == len(news) == 1 and not once and not late:
         return [(0, 0)]
-    others = [*news, *late]
+    first, olds, others = len(olds), [*olds, *once], [*news, *late]
     where: dict[tuple, list[int]] = {}
     for j in reversed(range(len(others))):
         where.setdefault(others[j], []).append(j)
     same = [(i, where[row].pop()) for i, row in enumerate(olds) if where.get(row)]
     a, b = sorted(set(range(len(olds))) - {i for i, _ in same}), sorted(set(range(len(others))) - {j for _, j in same})
-    worth = lambda i, j: alike(olds[i], others[j]) + 10 ** 8 * (j < len(news))  # noqa: E731
+    worth = lambda i, j: alike(olds[i], others[j]) + 10 ** 8 * ((i < first) + (j < len(news)))  # noqa: E731
     if max(len(a), len(b)) > MOST:
         return sorted(same + nearest(olds, others, a, b))
     return sorted(same + (assigned(a, b, worth) if len(a) <= len(b) else [(i, j) for j, i in assigned(b, a, lambda j, i: worth(i, j))]))
@@ -479,16 +497,21 @@ def compared(old: tuple, new: tuple, place: str = "") -> Iterator[tuple[str, str
 
     In a list that keeps its order the place tells the position: the same change in another row is another one."""
     kind = old[0]
-    if old == new or old in (ANY, MAYBE):
+    if old == new or old == ANY:
         return
-    if new in (ANY, MAYBE):
+    if kind == "maybe":
+        yield from compared(old[1], new[1] if new[0] == "maybe" else new, place)
+    elif new == ANY:
         yield "unstable", place, ""
+    elif new[0] == "maybe":
+        yield "unstable", place, ""
+        yield from compared(old, new[1], place)
     elif {kind, new[0]} <= {"list", "set"}:
         yield from rows(old, new, place)
     elif kind != new[0] or kind == "value":
         yield from exchanged(old, new, place)
-    elif kind == "said":
-        yield from values(old, new, place)
+    elif kind in ("said", "code"):
+        yield from as_one(old, new, place)
     elif kind in ("object", "page"):
         yield from keys(old, new, place)
     elif kind == "text":  # compared whole
@@ -513,24 +536,23 @@ def came(tree: tuple, place: str) -> Iterator[tuple[str, str, object]]:
 
 def went(tree: tuple, place: str) -> Iterator[tuple[str, str, object]]:
     """A field only the old answer had. One of its two answers may have been without it."""
-    if tree != MAYBE:
+    if tree[0] != "maybe":
         yield from (("gone", *leaf) for leaf in leaves(tree, place) or [(place, "")])
 
 
-def values(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]]:
-    """Of a sentence or a block of code."""
-    at, was, now = place + "[]", old[2], new[2]
-    if OPEN in (*was[:1], *now[:1]):
-        yield from [("unstable", at, "")] if OPEN not in was else []
-        for java in [pair for pair in was if pair[0] == "!" and pair not in now]:
-            yield "unstable" if "!" not in dict(now) else "lost", f"{at} !", java
-            yield from (("added", f"{at} !", pair) for pair in now if pair[0] == "!")
-    elif [what for what, _ in was] == [what for what, _ in now] and all(a == b or "*" in (a[1], b[1]) for a, b in zip(was, now)):
-        yield from (("unstable", f"{at} {a[0]}", "") for a, b in zip(was, now) if b[1] == "*" != a[1])
-    elif Counter(was) == Counter(now):
-        yield "order", at, new
-    else:
-        yield from exchanged(old, new, place)
+def as_one(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]]:
+    """Of a sentence or a block of code. All that changed in it is one value, but not what one build does not repeat."""
+    at, was, now = place + "[]", {}, {}
+    if old[0] == "said":
+        was, now = dict(old[2]), dict(new[2])
+    found = [] if ANY in (old[-1], new[-1]) else [*rows(old[-1], new[-1], at, one_place=True)]
+    yield from [("unstable", at, "")] if new[-1] == ANY != old[-1] else []
+    yield from (("unstable", f"{at} {what}", "") for what, said in now.items() if said == "*" != was.get(what))
+    other = [(what, now.get(what)) for what in sorted(was.keys() | now.keys()) if was.get(what) != now.get(what) and "*" not in (was.get(what), now.get(what))]
+    if other or any(what in ("lost", "added") for what, _, _ in found):
+        yield "lost", at, old
+        yield "added", at, [other, sorted((difference for difference in found if difference[0] in ("lost", "added")), key=json.dumps)] if open_in(old) else new
+    yield from (difference for difference in found if difference[0] in ("order", "unstable"))
 
 
 def keys(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]]:
@@ -540,12 +562,12 @@ def keys(old: tuple, new: tuple, place: str) -> Iterator[tuple[str, str, object]
     for key, at in sorted(names.items()):
         olds, news = was.get(key, []), now.get(key, [])
         if len(olds) > 1 or len(news) > 1:  # names that read alike: only their values tell them apart
-            sure = lambda side: [member for member in side if member != MAYBE]  # noqa: E731
-            room, late = len(olds) - len(sure(olds)), [MAYBE] * (len(news) - len(sure(news)))
-            pairs, olds, news, late = matched(sure(olds), sure(news), late)
-            news = news[room:]
+            sure, once = ([[member[1] if optional else member for member in side if (member[0] == "maybe") == optional] for side in (olds, news)] for optional in (False, True))
+            pairs, olds, news, late = matched(*sure, once[1])
             yield from [("unstable", at, "")] * bool(late)
             yield from (difference for pair in pairs for difference in compared(*pair, at))
+            for member in once[0]:
+                news = without(news, next((other for other in news if holds(member, other)), None))
         for pair in zip(olds, news):
             yield from compared(*pair, at)
         yield from (difference for member in olds[len(news):] for difference in went(member, at))
@@ -608,10 +630,14 @@ def rows(old: tuple, new: tuple, place: str, one_place: bool = False) -> Iterato
             yield from found
             pairs, olds, news = [], olds[len(news):], news[len(olds):]
     elif one_place:
-        found = paired(olds, news, new[3])
-        pairs, late = [(olds[i], news[j]) for i, j in found if j < len(news)], [i for i, j in found if j >= len(news)]
-        moved = ordered and [j for _, j in found if j < len(news)] != sorted(j for _, j in found if j < len(news)) and followed(olds, news) is None
-        olds, news = ([row for n, row in enumerate(side) if n not in used] for side, used in ((olds, {i for i, _ in found}), (news, {j for _, j in found})))
+        found, rows_, others = paired(olds, news, old[3], new[3]), [*olds, *old[3]], [*news, *new[3]]
+        steady = [(i, j) for i, j in found if i < len(olds) and j < len(news)]
+        pairs, late = [(olds[i], news[j]) for i, j in steady], [i for i, j in found if i < len(olds) and j >= len(news)]
+        moved = ordered and [j for _, j in steady] != sorted(j for _, j in steady) and followed(olds, news) is None and not left_in_order(olds, news)
+        # What the old build gave in one of its two answers may be there, and nothing else in its place.
+        again = {j: (rows_[i], others[j]) for i, j in found if i >= len(olds) and holds(rows_[i], others[j])}
+        yield from (difference for pair in again.values() for difference in compared(*pair, inner))
+        olds, news = unused(olds, {i for i, _ in found}), unused(others if old[3] else news, {j for i, j in found if i < len(olds) or j in again})
     else:
         pairs = followed(olds, news) if ordered else None
         if pairs is not None:
@@ -632,13 +658,11 @@ def rows(old: tuple, new: tuple, place: str, one_place: bool = False) -> Iterato
     if not one_place and olds and news and (open_in(old) or open_in(new)):  # told by what differs, not by whole rows: they hold what is chance
         found = paired(olds, news)
         yield from (difference for i, j in found for difference in compared(olds[i], news[j], inner))
-        olds, news = ([row for n, row in enumerate(side) if n not in used] for side, used in ((olds, {i for i, _ in found}), (news, {j for _, j in found})))
+        olds, news = unused(olds, {i for i, _ in found}), unused(news, {j for _, j in found})
     if old[3] and not one_place:  # the old build gave more rows or fewer: another number of them is no change
         news = []
-    for once in old[3] if one_place else ():  # what stood here in one of its two answers may stand here, and nothing else
-        news = without(news, once if once in news else next((row for row in news if again(once, row, place)), None))
     if one_place and place.endswith("/" + TABLE):  # a table of columns the section had not
-        names = {key for row in old[1] if row[0] == TABLE for key, _ in row[1][1]}
+        names = {key for row in (*old[1], *old[3]) if row[0] == TABLE for key, _ in row[1][1]}
         fresh = [row for row in news if row[0] == TABLE and not names & {key for key, _ in row[1][1]}]
         yield from (difference for row in fresh for difference in came(row, place))
         news = [row for row in news if row not in fresh]
@@ -647,16 +671,29 @@ def rows(old: tuple, new: tuple, place: str, one_place: bool = False) -> Iterato
     yield from (("added", inner, sorted(leaf for leaf in leaves(row, "") if not leaf[0].startswith(chance)) if chance else row) for row in news)
     here = {inner} | {at for row in new[1] for at, _ in leaves(row, inner)}
     yield from (("gone", *leaf) for row in olds for leaf in leaves(row, inner) if leaf[0] not in here)
-    if old[2]:
-        now, known, open_ = spread(new[1]), dict(new[2]), Counter(hole for row in new[1] for hole in holes(row, ""))
-        for where, values_ in old[2]:
-            less = Counter(values_) - (Counter(known[where]) if where in known else now.get(where, Counter()))
-            room = 0 if where in known else len(values_) if any(where != hole and where.startswith(hole) for hole in open_) else open_[where]
-            if 0 < sum(less.values()) <= room:
-                yield "unstable", inner + where, ""
-            elif less:  # which of them are gone may be chance: how many is not
-                yield "lost", inner + where, sum(less.values()) - room
-                yield from (("added", inner + where, value) for value in (Counter(known.get(where, ())) - Counter(values_)).elements())
+    for where, _ in old[2]:
+        (known, others), (there, room) = in_all(old, where), in_all(new, where)
+        less = known - there
+        if 0 < sum(less.values()) <= room:
+            yield "unstable", inner + where, ""
+        elif less:  # next to values that differ from turn to turn it is chance which of them are gone: how many is not
+            yield "lost", inner + where, sum(less.values()) - room if room else sorted(less.elements())
+            yield from (("added", inner + where, value) for value in sorted((there - known).elements()) if not others)
+
+
+def in_all(tree: tuple, where: str) -> tuple[Counter, int]:
+    """The values at a place in the rows of a list, in whatever row, and how many more there are that no two answers repeat."""
+    steady = spread(tree[1]).get(where, Counter())
+    known, open_ = Counter(dict(tree[2]).get(where, ())) | steady, Counter(hole for row in tree[1] for hole in holes(row, ""))
+    if any(where != hole and where.startswith(hole) for hole in open_):
+        return known, sum(known.values())
+    return known, max(0, open_[where] - sum((known - steady).values()))
+
+
+def left_in_order(olds: Sequence[tuple], news: Sequence[tuple]) -> bool:
+    """Whether the new rows are some of the old ones, in the same order: of two equal rows either may be the one that is gone."""
+    left = iter(olds)
+    return all(any(holds(old, row) for old in left) for row in news)
 
 
 def followed(olds: Sequence[tuple], news: Sequence[tuple]) -> list[tuple] | None:
@@ -665,11 +702,6 @@ def followed(olds: Sequence[tuple], news: Sequence[tuple]) -> list[tuple] | None
     for row in olds:  # the first row that holds it leaves the most for the next ones
         pairs += next(([(row, other)] for other in left if holds(row, other)), [])
     return pairs if len(pairs) == len(olds) else None
-
-
-def again(once: tuple, row: tuple, place: str) -> bool:
-    """Whether what stands at a place of a text is what stood there once, with another value. An item is nothing but its value."""
-    return row[0] == once[0] and (row[1] == once[1] if row[0] == "said" else not place.endswith("/" + ITEM))
 
 
 def without(rows_: list[tuple], row: tuple | None) -> list[tuple]:
@@ -703,6 +735,7 @@ def matched(olds: Sequence[tuple], news: Sequence[tuple], late: Sequence[tuple] 
     A greedy choice may take the row another one needed, so they are found by augmenting paths. Equal rows without a mark are
     left out first: what holds the one holds the other too, so no pair is lost."""
     same = Counter(olds) & Counter(row for row in news if not open_in(row))
+    equal = [(row, row) for row in same.elements()]
     olds, news = list((Counter(olds) - same).elements()), list((Counter(news) - same).elements())
     owner: dict[int, int] = {}
     place: dict[int, int] = {}
@@ -739,7 +772,7 @@ def matched(olds: Sequence[tuple], news: Sequence[tuple], late: Sequence[tuple] 
                                 owner[at], place[reached[at]], at = reached[at], at, place.get(reached[at])
                             queue.clear()
                             break
-    return ([(olds[i], news[j]) for i, j in sorted(place.items()) if j < len(news)], [old for i, old in enumerate(olds) if i not in place],
+    return ([*equal, *((olds[i], news[j]) for i, j in sorted(place.items()) if j < len(news))], [old for i, old in enumerate(olds) if i not in place],
             [new for j, new in enumerate(news) if j not in owner], [olds[i] for i, j in sorted(place.items()) if j >= len(news)])
 
 
