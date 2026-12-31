@@ -743,10 +743,20 @@ class RunTest(unittest.TestCase):
     def test_what_a_failed_edt_left_has_the_whole_wait(self):
         for wait in (30, 7):
             with self.subTest(wait=wait), mock.patch.dict(os.environ, EDT_STOP_SECONDS=str(wait)):
-                _, kernel, _ = self.ran({200: ["xvfb-run", 0, None], 400: ["deaf", 200, None]}, exits={200: (5, 13 << 8)})
+                _, kernel, report = self.ran({200: ["xvfb-run", 0, None], 400: ["deaf", 200, None]}, exits={200: (5, 13 << 8)})
                 (_, _, _), (killed, _, sig) = kernel.signals
                 self.assertEqual(signal.SIGKILL, sig)
                 self.assertAlmostEqual(5 + wait, killed - 1000, delta=0.5, msg="killed when the wait after EDT's end is over")
+                self.assertIn("within %d seconds after EDT had exited" % wait, report)
+
+    def test_a_wrapper_asked_after_the_jvm_has_time_to_clean_up(self):
+        kernel, _ = self.stopped({200: ["xvfb-run", 0, 0.5], 300: ["java", 200, 1]}, {3.3: {210: ["rm", 0, 0.1]}})
+        asked = {pid: when for when, pid, _ in kernel.signals}
+        self.assertAlmostEqual(2, asked[210] - asked[200], delta=0.3)
+
+    def test_what_a_hanging_jvm_started_is_asked_at_two_thirds(self):
+        kernel, _ = self.stopped({300: ["java", 0, None], 400: ["helper", 300, 0.1]}, seconds=9)
+        self.assertAlmostEqual(6, next(when for when, pid, _ in kernel.signals if pid == 400) - 1000, delta=0.3)
 
     def test_an_edt_that_was_asked_to_stop_was_stopped_whatever_its_code(self):
         kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, 0.1]}, exits={200: (0.5, 13 << 8)})
