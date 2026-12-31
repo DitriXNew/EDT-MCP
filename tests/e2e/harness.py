@@ -3679,9 +3679,11 @@ def reset_model(projects=None):
     inventory-plus-detail check, while the others use disk status plus a captured inventory when
     their model was readable before the run.
 
-    The base project goes first and its cycle reverts the named dependents on disk as well, because
-    its clean makes EDT restart them, and a restart imports the disk. A dependent is cleaned on its
-    own only when that did not bring its baseline back (#1678).
+    The base project goes first. A dependent that no call of the test named (it is in the reset
+    because the write named no target) is reverted on disk in the base's cycle, because the base's
+    clean makes EDT restart it and a restart imports the disk; it is cleaned on its own only when
+    that did not bring its baseline back (#1678). A dependent a call named is always cleaned on its
+    own: state its probes do not read would otherwise rest on the restart alone.
 
     @param projects the fixture projects to reset; the base project alone by default, which is
            what the ~331 base-only write tests pay. A test that addressed another fixture names
@@ -3691,13 +3693,17 @@ def reset_model(projects=None):
     for project in requested:
         if project not in FIXTURE_REL_BY_PROJECT:
             raise ValueError("not a fixture project: %r" % project)
-    restarted = [project for project in requested if project in PROJECT_DEPENDENTS] if PROJECT in requested else []
+    named = mutated_fixture_projects()
+    restarted = [project for project in requested if project in PROJECT_DEPENDENTS and project not in named] \
+        if PROJECT in requested else []
     for project in sorted(requested, key=lambda name: name != PROJECT):
         if project == PROJECT:
             _reset_model_project(project, lambda: _reset_with(restarted), _baseline_mismatch)
         else:
             rel = FIXTURE_REL_BY_PROJECT[project]
-            if project in restarted and _non_base_mismatch(project, rel) is None:
+            # Without a captured inventory the check below would rest on the disk alone.
+            if project in restarted and project in _BASELINE_INVENTORY_BY_PROJECT \
+                    and _non_base_mismatch(project, rel) is None:
                 continue
             _reset_model_project(
                 project,
