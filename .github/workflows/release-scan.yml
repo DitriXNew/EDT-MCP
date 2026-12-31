@@ -1,0 +1,162 @@
+name: Release scan
+
+# Build against build, by hand, while a release is being prepared: a published release against another, or a build
+# of the current master against a release before the tag exists. Both sides are named explicitly.
+# Pull requests and master pushes are scanned by the scan job of E2E 2026.2 (e2e-tests.yml).
+# Advisory like that job: a finding or a failed setup is a warning and result.yaml in the release-scan artifact.
+# What the scan compares and how to read the result: tests/release_scan/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        description: "The build to check: a release (X.Y.Z), or master for a build of the current master"
+        required: true
+        type: string
+      base:
+        description: "The build to compare it with: a release (X.Y.Z), or master"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  EDT_CHANNEL: "2026.2"
+  EDT_P2: "https://edt.1c.ru/downloads/releases/ruby/2026.2/"
+  EDT_JAVA: "25"
+  MASTER_P2: master-src/mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository
+  RESULT: release-scan/result.yaml
+  RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  scan:
+    name: Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      # Every step has continue-on-error, as in the scan job of e2e-tests.yml: the result tells what went wrong.
+      - name: Checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Begin with an incomplete result
+        continue-on-error: true
+        run: python3 tests/release_scan/ci.py begin --out "$RESULT" --run "$RUN"
+
+      - name: Scanner tests
+        id: tests
+        continue-on-error: true
+        run: python3 -m unittest discover -s tests/release_scan -p "test_*.py"
+
+      # The run may be started from any branch: the scanner is that branch's, the build called master is master's.
+      - name: Check out master
+        if: inputs.head == 'master' || inputs.base == 'master'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: master
+          path: master-src
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        continue-on-error: true
+        with:
+          distribution: temurin
+          java-version: ${{ env.EDT_JAVA }}
+
+      - name: Install Xvfb and the GTK runtime
+        continue-on-error: true
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/microsoft-prod.list || true
+          sudo apt-get update || true
+          for p in libgtk-3-0t64 libxtst6 libgl1 libasound2t64 libsecret-1-0 libnss3 libwebkit2gtk-4.1-0 fonts-dejavu; do
+            sudo apt-get install -y --no-install-recommends "$p" 2>/dev/null || true
+          done
+          sudo apt-get install -y --no-install-recommends xvfb
+
+      # The channel is replaced in place on every EDT service release, so the served build is part of the key, and so
+      # are the Java that ran the installer and the code that chose what to install.
+      - name: EDT base cache key
+        id: edt
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          build=$(bash .github/scripts/edt-pin.sh "$EDT_CHANNEL" "$EDT_P2")
+          echo "key=release-scan-edt-$EDT_CHANNEL-$build-java$EDT_JAVA-${{ hashFiles('tests/release_scan/scanner/release.py', 'tests/release_scan/scanner/edt.py') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the EDT base
+        id: restore
+        if: steps.edt.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: tests/release_scan/cache/edt-${{ env.EDT_CHANNEL }}
+          key: ${{ steps.edt.outputs.key }}
+
+      - name: Set up Maven
+        if: inputs.head == 'master' || inputs.base == 'master'
+        continue-on-error: true
+        uses: ./.github/actions/setup-maven
+
+      - name: Build master
+        if: inputs.head == 'master' || inputs.base == 'master'
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: master-src/mcp
+        env:
+          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -DskipTests
+
+      # The budget covers installing EDT and the builds and every attempt; the step and the job end later than it does.
+      - name: Scan
+        continue-on-error: true
+        timeout-minutes: 110
+        env:
+          HEAD_BUILD: ${{ inputs.head }}
+          BASE_BUILD: ${{ inputs.base }}
+        run: |
+          # The step runs under bash -e: without +e a finding (exit code 1-4) would end it as a failure.
+          set +e -uo pipefail
+          build() { if [ "$1" = master ]; then echo "$MASTER_P2"; else echo "$1"; fi; }
+          name() { if [ "$1" = master ]; then echo "master-$(git -C master-src rev-parse --short=9 HEAD)"; else echo "$1"; fi; }
+          python3 tests/release_scan/scan.py --edt-version "$EDT_CHANNEL" --java "$JAVA_HOME" \
+            --head "$(build "$HEAD_BUILD")" --head-name "$(name "$HEAD_BUILD")" \
+            --base "$(build "$BASE_BUILD")" --base-name "$(name "$BASE_BUILD")" \
+            --out "$RESULT" --run "$RUN" --budget 6000
+          echo "Exit code $?"
+          exit 0
+
+      # Saved whatever the scan found, so that the next run does not install EDT again.
+      - name: Save the EDT base
+        if: always() && steps.edt.outputs.key != '' && steps.restore.outputs.cache-hit != 'true' && hashFiles(format('tests/release_scan/cache/edt-{0}/ready', env.EDT_CHANNEL)) != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: tests/release_scan/cache/edt-${{ env.EDT_CHANNEL }}
+          key: ${{ steps.edt.outputs.key }}
+
+      - name: Finish the result
+        if: always()
+        continue-on-error: true
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+        run: |
+          python3 tests/release_scan/ci.py finish --out "$RESULT" --run "$RUN" --tests "$TESTS" \
+            || echo "::warning title=Release scan::incomplete: the job did not get as far as a result"
+
+      - name: Upload the result
+        id: upload
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-scan
+          path: ${{ env.RESULT }}
+          if-no-files-found: error
+
+      - name: Tell about a missing upload
+        if: always() && steps.upload.outcome == 'failure'
+        continue-on-error: true
+        run: echo "::warning title=Release scan::the result was not uploaded"

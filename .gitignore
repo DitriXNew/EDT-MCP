@@ -54,3 +54,7 @@ tmp/
 hs_err_pid*.log
 hs_err_pid*.mdmp
 replay_pid*.log
+
+# Release scan: downloaded EDT and plugin builds, reports
+/tests/release_scan/cache/
+/tests/release_scan/results/
