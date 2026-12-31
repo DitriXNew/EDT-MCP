@@ -694,7 +694,8 @@ jobs:
         if: always()
         shell: bash
         run: |
-          sudo dmesg > "$RUNNER_TEMP/kernel.log"
+          sudo dmesg > "$RUNNER_TEMP/kernel.log" ||
+            echo "::warning title=Process crash::the kernel log cannot be read: a process that ended without a report is not named"
           bash .github/scripts/collect-crash-reports.sh "$RUNNER_TEMP/jvm-crash-reports" "$RUNNER_TEMP/kernel.log" "$GITHUB_WORKSPACE" /tmp
 
       - name: Upload JVM crash reports

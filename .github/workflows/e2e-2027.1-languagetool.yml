@@ -25,6 +25,7 @@ on:
       - "tests/e2e/tools/test_*translat*"
       - "tests/e2e/harness.py"
       - "tests/e2e/tools/test_edt_log_ratchet.py"
+      - ".github/scripts/collect-crash-reports.sh"
       - ".github/workflows/e2e-2027.1-languagetool.yml"
       - ".github/workflows/e2e-tests.yml"
 
