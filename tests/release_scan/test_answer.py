@@ -30,6 +30,15 @@ TABLE = "# Objects\n\n**Total:** 2\n\n| Name | Kind |\n|---|---|\n| A | x |\n| B
 class Hidden(unittest.TestCase):
     """Two answers that differ must never give the same facts and wording."""
 
+    def test_a_failure_that_loses_its_flag_is_told(self) -> None:
+        said = {"success": False, "error": "Project not found: X"}
+        for form in ("", "unordered", "page"):
+            for name, structured in (("with a payload that says so", said), ("text alone", None)):
+                with self.subTest(name, form=form):
+                    old = result("Project not found: X", structured=structured, isError=True)
+                    self.assertEqual(codes(old, result("Project not found: X", structured=structured), form), ["part-missing"])
+                    self.assertEqual(codes(old, old, form), [])
+
     def test_a_json_value_keeps_its_type(self) -> None:
         for old, new in ((True, "true"), (2, "2"), (None, "null")):
             with self.subTest(old=old):

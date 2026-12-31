@@ -60,6 +60,8 @@ class Reader:
             self.content(item, structured)
         if self.words and not self.said:  # one sentence is all of the answer: then it is what the answer says
             self.fact("sentence", self.words[0])
+        if result.get("isError"):  # a client tells a failure by this flag, whatever the payload says
+            self.fact("isError", "true")
         return {"facts": self.facts, "json": ["object", members + ([["text", ["list", self.texts]]] if self.texts else [])],
                 "wording": digest(" ".join(sorted(re.findall(r"\w+", " ".join(self.words)))))}
 
