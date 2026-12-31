@@ -20,8 +20,70 @@ REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-# An assumption call up to its semicolon; a string literal may hold a semicolon or an escaped quote.
-GATE = re.compile(r'\bassume\w*\(((?:"(?:\\.|[^"\\])*"|[^;"])*)\);')
+def literal_end(code, start):
+    """Where the string, text block or character literal that starts at `start` ends."""
+    if code.startswith('"""', start):
+        end = code.find('"""', start + 3)
+        return len(code) if end < 0 else end + 3
+    at = start + 1
+    while at < len(code) and code[at] != code[start]:
+        at += 2 if code[at] == "\\" else 1
+    return at + 1
+
+
+def without_comments(code):
+    """Java source with each comment replaced by a space and every literal kept as written."""
+    out, at = [], 0
+    while at < len(code):
+        if code.startswith("//", at) or code.startswith("/*", at):
+            end = code.find("\n" if code[at + 1] == "/" else "*/", at + 2)
+            at = len(code) if end < 0 else end + (0 if code[at + 1] == "/" else 2)
+            out.append(" ")
+        elif code[at] in "\"'":
+            end = literal_end(code, at)
+            out.append(code[at:end])
+            at = end
+        else:
+            out.append(code[at])
+            at += 1
+    return "".join(out)
+
+
+def assumptions(code):
+    """The arguments of every assume...(...) call: literals as written, the Java around them with its whitespace collapsed."""
+    code = without_comments(code)
+    for call in re.finditer(r"\bassume\w*\s*\(", code):
+        at, depth, parts, plain = call.end(), 1, [], ""
+        while at < len(code):
+            if code[at] in "\"'":
+                end = literal_end(code, at)
+                parts += [re.sub(r"\s+", " ", plain), code[at:end]]
+                at, plain = end, ""
+                continue
+            depth += {"(": 1, ")": -1}.get(code[at], 0)
+            if not depth:
+                break
+            plain += code[at]
+            at += 1
+        yield "".join(parts + [re.sub(r"\s+", " ", plain)]).strip()
+
+
+def is_gate(arguments):
+    """An assumption that reads DISPLAY or WAYLAND_DISPLAY, or whose first literal speaks of a display."""
+    return re.search(r'getenv\s*\(\s*"(?:WAYLAND_)?DISPLAY"|^"[^"]*display', arguments, re.IGNORECASE) is not None
+
+
+def step(workflow, first):
+    """The step that starts with `first`, up to the next step: comments and blank lines inside it are its own."""
+    lines = workflow[workflow.index(first):].splitlines(keepends=True)
+    taken = [lines[0]]
+    for line in lines[1:]:
+        if re.match(r" {0,6}\S", line) and not line.lstrip().startswith("#"):
+            break
+        taken.append(line)
+    while taken and (not taken[-1].strip() or taken[-1].lstrip().startswith("#")):
+        taken.pop()  # what stands before the next step
+    return "".join(taken)
 
 
 class UiUnitTestsHaveADisplayTest(unittest.TestCase):
@@ -63,16 +125,31 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
 
     def test_every_display_skip_in_the_unit_tests_uses_the_message_the_check_looks_for(self):
         """A gate is an assumption that reads DISPLAY or WAYLAND_DISPLAY, or whose message speaks of a display."""
-        gates = [(source.name, " ".join(call.split())) for source in (ROOT / "mcp/tests").rglob("*.java")
-                 for call in GATE.findall(source.read_text(encoding="utf-8"))
-                 if re.search(r'getenv\(\s*"(?:WAYLAND_)?DISPLAY"|^\s*"[^"]*display', call, re.IGNORECASE)]
+        gates = [(source.name, call) for source in (ROOT / "mcp/tests").rglob("*.java")
+                 for call in assumptions(source.read_text(encoding="utf-8")) if is_gate(call)]
         self.assertTrue(gates)
         self.assertEqual([], [gate for gate in gates if '"%s"' % check.NO_DISPLAY not in gate[1]])
 
     def test_a_semicolon_in_a_message_does_not_hide_a_gate(self):
         source = 'assumeTrue("No display; skipping \\"SWT\\" tests",\n    System.getenv("DISPLAY") != null);'
-        self.assertEqual(['"No display; skipping \\"SWT\\" tests",\n    System.getenv("DISPLAY") != null'],
-                         GATE.findall(source))
+        self.assertEqual(['"No display; skipping \\"SWT\\" tests", System.getenv("DISPLAY") != null'], list(assumptions(source)))
+
+    def test_a_gate_is_found_whatever_legal_java_surrounds_it(self):
+        reason = '"%s"' % check.NO_DISPLAY
+        for source in ('Assume.assumeTrue\n    (%s, System.getenv ("DISPLAY") != null);',
+                       'assumeTrue(/* a; b ) */ %s, // c; d )\n    System.getenv(\n"WAYLAND_DISPLAY") != null);',
+                       'assumeTrue(%s, isSet(System.getenv("DISPLAY")));'):
+            with self.subTest(source=source):
+                gates = [call for call in assumptions(source % reason) if is_gate(call)]
+                self.assertEqual(1, len(gates), gates)
+                self.assertIn(reason, gates[0])
+        self.assertEqual([], [call for call in assumptions('// assumeTrue("no display", x);\n/* assumeTrue("no display", y); */') if is_gate(call)])
+
+    def test_a_reason_is_compared_as_written(self):
+        changed = 'assumeTrue("%s", System.getenv("DISPLAY") != null);' % check.NO_DISPLAY.replace(" display", "  display")
+        gates = [call for call in assumptions(changed) if is_gate(call)]
+        self.assertEqual(1, len(gates), gates)
+        self.assertNotIn('"%s"' % check.NO_DISPLAY, gates[0])
 
     def test_the_display_action_installs_xvfb_for_real(self):
         action = (ROOT / ".github/actions/setup-display/action.yml").read_text(encoding="utf-8")
@@ -94,10 +171,18 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 checked = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n"
                 self.assertEqual(1, workflow.count(display))
                 self.assertEqual(1, workflow.count(checked))
-                step = re.match(r"      - .*\n(?:        .*\n|[ \t]*\n)*", workflow[workflow.index(checked):])[0]
-                self.assertEqual(checked, step.rstrip() + "\n", "the check runs as written, with no condition and failing the job")
+                self.assertEqual(display, step(workflow, display), "the display is set up as written, with no condition and failing the job")
+                self.assertEqual(checked, step(workflow, checked), "the check runs as written, with no condition and failing the job")
                 self.assertLess(workflow.index(display), workflow.index(full[0]))
                 self.assertLess(workflow.index(full[0]), workflow.index(checked))
+
+    def test_a_step_is_read_up_to_the_next_step(self):
+        first = "      - name: A\n        run: a\n"
+        for added in ("\n        if: false\n", "      # note\n        continue-on-error: true\n", "# note\n\n        if: false\n"):
+            with self.subTest(added=added):
+                self.assertEqual(first + added.rstrip("\n") + "\n", step(first + added + "\n      # next\n      - name: B\n", first))
+        self.assertEqual(first, step(first + "\n      # before B\n      - name: B\n        run: b\n", first))
+        self.assertEqual(first, step(first + "\n  other-job:\n", first))
 
 
 if __name__ == "__main__":
