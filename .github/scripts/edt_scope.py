@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Runs EDT so that Stop EDT ends all it started and nothing else (#1679).
 
-    edt_scope.py run DIR COMMAND...   run COMMAND (xvfb-run ... eclipse ...) and stay until it and all it started end
+    edt_scope.py run DIR COMMAND...   run COMMAND (xvfb-run ... eclipse ...) and stay until it and all it started end;
+                                      when COMMAND ends by itself, stop what it left and exit with its code
     edt_scope.py stop DIR             ask the scope in DIR to stop EDT, wait and print what it reports
 
 The scope is a child subreaper (prctl PR_SET_CHILD_SUBREAPER): when a process below it ends, the kernel hands that
@@ -104,8 +105,23 @@ def held(table):
     return taken
 
 
+def runs_below(pid):
+    """Whether a process runs below this one now. What a process on the way up had started has another parent once it has
+    ended, so the way starts again. One that is missing twice has not ended: this user may not see it."""
+    me, at, missing = os.getpid(), pid, None
+    while at > 1 and at != me:
+        try:
+            at = parent_of(at)
+        except (OSError, IndexError, ValueError):
+            if at in (pid, missing):
+                return False
+            at, missing = pid, at
+    return at == me
+
+
 def java_below(table):
-    """Whether any process of `table` below this one is called java, held or not."""
+    """Whether any process of `table` below this one is called java, held or not. A parent that ended while the table was
+    read is not in it, so for a java the table does not lead to the parents are read anew."""
     below, frontier = set(), [os.getpid()]
     while frontier:
         parent = frontier.pop()
@@ -113,7 +129,7 @@ def java_below(table):
             if ppid == parent and pid not in below:
                 below.add(pid)
                 frontier.append(pid)
-    return any(table[pid][0] == "java" for pid in below)
+    return any(name == "java" and (pid in below or runs_below(pid)) for pid, (name, _) in table.items())
 
 
 def to_term(table, tree, termed, who=None):
@@ -169,20 +185,26 @@ def run(folder, command):
         return 0
     try:
         # Python ignores these two, and what a program ignores the programs it starts ignore as well.
-        os.posix_spawnp(command[0], command, os.environ, setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))
+        edt = os.posix_spawnp(command[0], command, os.environ, setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))
     except OSError as error:
         write(folder, "report", "[edt] EDT could not be started: %s\n" % error)
         return 127
     # termed: {pid: pidfd} of those asked that have not been reaped. java_at: when a java was last seen or somebody asked.
-    stopping, polled, java_at, termed, killed = None, False, None, {}, {}
+    # code: what EDT exited with before anybody asked it to stop.
+    stopping, polled, java_at, termed, killed, status, code = None, False, None, {}, {}, None, None
     while True:
         try:
-            while os.waitpid(-1, os.WNOHANG)[0]:
-                pass
+            pid = -1
+            while pid:
+                pid, how = os.waitpid(-1, os.WNOHANG)
+                if pid == edt:
+                    status = how
         except ChildProcessError:
             break  # no child left, so nothing that EDT started runs
         if stopping is None and (asked or os.path.exists(os.path.join(folder, "stop"))):
             stopping, seconds = time.monotonic(), asked_seconds(folder, seconds)
+        elif stopping is None and status is not None:  # told now: later another process may have EDT's pid
+            stopping, code = time.monotonic(), exit_code(status)
         if stopping is not None:
             table, now = processes(), time.monotonic()
             tree = held(table)
@@ -213,13 +235,23 @@ def run(folder, command):
                         os.close(handle)
         time.sleep(POLL_SECONDS)
     if stopping is None:
-        write(folder, "report", "[edt] nothing to stop: EDT has already exited\n")
-    elif killed:
+        code = exit_code(status)
+    if code is not None:
+        write(folder, "report", ("::warning::what EDT had started did not stop within %g seconds after EDT had exited; killed: %s\n"
+                                 % (seconds, " ".join(killed.values())) if killed else "")
+              + "[edt] nothing to stop: EDT has already exited\n")
+        return code
+    if killed:
         write(folder, "report", "::warning::EDT did not stop by itself within %g seconds; killed: %s\n"
               "[edt] stopped, nothing left running\n" % (seconds, " ".join(killed.values())))
     else:
         write(folder, "report", "[edt] stopped, nothing left running\n")
     return 0
+
+
+def exit_code(status):
+    """The code a shell tells for a wait status."""
+    return 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
 
 
 def asked_seconds(folder, default):

@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import math
 import os
 from pathlib import Path
 import re
@@ -43,6 +44,44 @@ echo $! >> pids
 [ -n "$(head -c 2 java | grep '#!')" ] || touch ready
 wait
 """
+# Each relay starts the next one, in a session of its own, and ends, but only when it is told to. None ends on TERM.
+RELAY = """#!/bin/bash
+trap '' TERM
+cd "$(dirname "$0")"
+n=$(($1 + 1))
+echo $$ >> relays
+while [ ! -e "go-$n" ]; do sleep 0.02; done
+setsid "$0" $n &
+"""
+# The scope, with a relay told to hand on each time it is about to signal what it holds: the relay it holds ends first,
+# and one it does not know of runs instead. Three times in each phase; `handed` tells in which.
+HANDING_SCOPE = """
+import importlib.util, os, signal, sys, time
+spec = importlib.util.spec_from_file_location("edt_scope", sys.argv[1])
+scope = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scope)
+home, signal_all, handed = os.path.dirname(sys.argv[2]), scope.signal_all, []
+
+def relays():
+    with open(home + "/relays") as pids:
+        return [int(pid) for pid in pids.read().split()]
+
+def hand_on(tree, pids, sig):
+    if handed.count(sig) < 3:
+        before, end = relays(), time.monotonic() + 20
+        open("%s/go-%d" % (home, len(before)), "w").close()
+        while relays() == before or before[-1] in scope.processes():
+            if time.monotonic() > end:
+                sys.exit("the relay did not hand on")
+            time.sleep(0.01)
+        handed.append(sig)
+        with open(home + "/handed", "a") as told:
+            told.write(signal.Signals(sig).name + "\\n")
+    return signal_all(tree, pids, sig)
+
+scope.signal_all = hand_on
+sys.exit(scope.run(sys.argv[2], sys.argv[3:]))
+"""
 
 
 def alive(pid):
@@ -69,12 +108,12 @@ class StopEdtTest(unittest.TestCase):
         self.scope = self.folder / "scope"
         self.scope.mkdir()
 
-    def start(self, java, wrapper=WRAPPER):
+    def start(self, java, wrapper=WRAPPER, scope=(str(SCRIPT), "run")):
         """`edt_scope.py run` over a stand-in for `xvfb-run ... eclipse ...`; the JVM is a program with that name."""
         for name, text in {"xvfb-run": wrapper, "launcher": LAUNCHER, "java": java}.items():
             (self.folder / name).write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
             (self.folder / name).chmod(0o755)
-        scope = subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.scope), str(self.folder / "xvfb-run")],
+        scope = subprocess.Popen([sys.executable, *scope, str(self.scope), str(self.folder / "xvfb-run")],
                                  env=dict(os.environ, PIDS_OF_THIS_TEST="1"))
         self.addCleanup(self.end, scope)
         return self.until(lambda: (self.folder / "ready").exists() and len(numbers(self.folder / "pids")) >= 2,
@@ -143,17 +182,26 @@ class StopEdtTest(unittest.TestCase):
         self.assertFalse(alive(helper), out)
 
     def test_a_chain_of_processes_each_started_as_the_last_one_ends_is_followed_to_the_end(self):
-        # Each relay starts the next one in a session of its own and ends, all through the stop and the kill.
         relay = self.folder / "relay"
-        relay.write_text('#!/bin/bash\necho $$ >> "$(dirname "$0")/relays"\n'
-                         '[ "$1" -gt 0 ] && setsid "$0" $(($1 - 1)) &\nsleep 0.05\n')
+        relay.write_text(RELAY)
         relay.chmod(0o755)
-        self.start("#!/bin/bash\n%s 80 &\ntouch ready\nwhile :; do sleep 0.1; done\n" % relay)
-        out = self.stop(str(self.scope), seconds="2")
+        self.addCleanup(self.kill_relays)
+        self.start("#!/bin/bash\ntrap '' TERM\n%s 0 &\ntouch ready\nwhile :; do sleep 0.1; done\n" % relay,
+                   scope=("-c", HANDING_SCOPE, str(SCRIPT)))
+        self.until(lambda: numbers(self.folder / "relays"), "the first relay did not start")
+        out = self.stop(str(self.scope), seconds="1")
+        relays, handed = numbers(self.folder / "relays"), (self.folder / "handed").read_text().split()
+        self.assertEqual({"SIGTERM", "SIGKILL"}, set(handed), "the chain was handed on while EDT was asked and while it was killed")
+        self.assertEqual(len(handed) + 1, len(relays))
+        self.assertEqual([str(relays[-1])], re.findall(r"\brelay\[(\d+)\]", out), "the others had ended before they were signalled")
         self.assertTrue(out.endswith("[edt] stopped, nothing left running\n"), out)
-        relays = numbers(self.folder / "relays")
-        self.assertGreater(len(relays), 10, "the chain was handed on while EDT was stopped")
         self.assertEqual([], [p for p in relays + numbers(self.folder / "pids") if alive(p)], out)
+
+    def kill_relays(self):
+        for pid in numbers(self.folder / "relays"):
+            with contextlib.suppress(OSError):
+                if os.fsencode(self.folder / "relay") in Path("/proc/%d/cmdline" % pid).read_bytes():
+                    os.kill(pid, signal.SIGKILL)
 
     def test_what_outlives_the_jvm_is_asked_to_stop_too(self):
         self.start("#!/bin/bash\nsetsid -f /bin/bash -c 'trap \"touch asked; exit 0\" TERM; echo $$ > helper; while :; do sleep 0.1; done'\n"
@@ -260,11 +308,6 @@ class StopEdtTest(unittest.TestCase):
     def test_the_launch_step_as_written_hands_its_scope_to_the_stop_step(self):
         """The launch lines of each workflow, run as written with stand-ins for xvfb-run and eclipse, then the stop step
         as written, in a fresh environment that holds only what the launch wrote to GITHUB_ENV."""
-        tools = self.folder / "bin"
-        tools.mkdir()
-        (tools / "xvfb-run").write_text('#!/bin/bash\nwhile [ "${1#-}" != "$1" ]; do [ "$1" = -s ] && shift; shift; done\n'
-                                        'sleep 300 &\necho $! >> "$PIDS"\ntrap "kill $!" EXIT\n"$@"\n')
-        (tools / "xvfb-run").chmod(0o755)
         for case, payload, expected in (
                 ("a running EDT", 'sleep 300 &\necho $! >> "$PIDS"\ntouch "$PIDS.ready"\nwait\n',
                  "[edt] stopping EDT\n[edt] stopped, nothing left running\n"),
@@ -273,18 +316,8 @@ class StopEdtTest(unittest.TestCase):
                 ("no EDT to start", None, "[edt] nothing to stop: EDT has already exited\n")):
             for workflow in (".github/workflows/e2e-tests.yml", ".github/actions/setup-edt/action.yml"):
                 with self.subTest(case, workflow=workflow):
-                    run = self.folder / ("%d-%s" % (len(case), Path(workflow).stem))
-                    (run / "eclipse").mkdir(parents=True)
-                    if payload is not None:
-                        (run / "eclipse" / "eclipse").write_text("#!/bin/bash\n" + payload)
-                        (run / "eclipse" / "eclipse").chmod(0o755)
-                    pids, env_file = run / "pids", run / "github-env"
-                    env = dict(os.environ, PATH="%s:%s" % (tools, os.environ["PATH"]), GITHUB_ENV=str(env_file),
-                               RUNNER_TEMP=str(run), GITHUB_WORKSPACE=str(ROOT), ECLIPSE=str(run / "eclipse"),
-                               WS=str(run / "ws"), LOG=str(run / "edt.log"), PIDS=str(pids), JACOCO_AGENT="agent.jar",
-                               EDT_JAVA="25")
-                    subprocess.run(["bash", "-e", "-c", self.launch_lines(workflow)], env=env, cwd=ROOT, check=True, timeout=30)
-                    written = dict(line.split("=", 1) for line in env_file.read_text().split())
+                    launched, written, pids = self.launch(workflow, payload)
+                    self.assertEqual(0, launched.returncode, launched.stderr)
                     self.assertEqual({"edt_scope", "edt_pid"}, set(written), written)
                     report = Path(written["edt_scope"]) / "report"
                     self.until(lambda: Path(str(pids) + ".ready").exists() or report.exists(), "the stand-in did not start")
@@ -294,12 +327,44 @@ class StopEdtTest(unittest.TestCase):
                     self.assertEqual(expected, out)
                     self.assertEqual([], [p for p in numbers(pids) + [int(written["edt_pid"])] if alive(p)], out)
 
-    def launch_lines(self, workflow):
-        """The lines of a launch step from the scope's comment to the export of edt_pid, as bash runs them."""
+    def test_an_edt_that_fails_before_it_answers_ends_the_wait_for_it_with_its_code(self):
+        """The launch lines of each workflow and the wait for the server after them, run as written."""
+        for case, payload in (("what it had started runs on", 'sleep 300 &\necho $! >> "$PIDS"\nexit 13\n'), ("it left nothing", "exit 13\n")):
+            for workflow in (".github/workflows/e2e-tests.yml", ".github/actions/setup-edt/action.yml"):
+                with self.subTest(case, workflow=workflow):
+                    # The server "answers" the twentieth probe, so a wait that does not see the exit ends as well.
+                    launched, written, pids = self.launch(workflow, payload, r'wait_for_edt "\$edt_pid" .*',
+                                                          curl='echo >> "$PIDS.probes"\n[ "$(wc -l < "$PIDS.probes")" -ge 20 ]\n')
+                    out = self.stop_step(workflow, {"PATH": os.environ["PATH"], "edt_scope": written["edt_scope"]})
+                    self.assertIn("::error::MCP server on :8765 did not come up: EDT exited with code 13\n", launched.stdout)
+                    self.assertEqual(1, launched.returncode, launched.stderr)
+                    self.assertEqual("[edt] nothing to stop: EDT has already exited\n", out)
+                    self.assertEqual([], [p for p in numbers(pids) + [int(written["edt_pid"])] if alive(p)], out)
+
+    def launch(self, workflow, payload, last=r'echo "edt_pid=\$(?:!|edt_pid)" >> "\$GITHUB_ENV"', **tools):
+        """Runs the launch step of a workflow up to its line `last`, with stand-ins for xvfb-run, for eclipse, which runs
+        `payload`, and for `tools`: the run, what it wrote to GITHUB_ENV and the file with the pids of what it started."""
+        run = Path(tempfile.mkdtemp(dir=self.folder))
+        tools["xvfb-run"] = ('while [ "${1#-}" != "$1" ]; do [ "$1" = -s ] && shift; shift; done\n'
+                             'sleep 300 &\necho $! >> "$PIDS"\ntrap "kill $!" EXIT\n"$@"\n')
+        for path, text in {**{"bin/" + name: text for name, text in tools.items()}, "eclipse/eclipse": payload}.items():
+            (run / path).parent.mkdir(exist_ok=True)
+            if text is not None:
+                (run / path).write_text("#!/bin/bash\n" + text)
+                (run / path).chmod(0o755)
+        env = dict(os.environ, PATH="%s:%s" % (run / "bin", os.environ["PATH"]), GITHUB_ENV=str(run / "github-env"),
+                   RUNNER_TEMP=str(run), GITHUB_WORKSPACE=str(ROOT), ECLIPSE=str(run / "eclipse"),
+                   WS=str(run / "ws"), LOG=str(run / "edt.log"), PIDS=str(run / "pids"), JACOCO_AGENT="agent.jar",
+                   EDT_JAVA="25", MCP_PORT="8765", EDT_WAIT_POLL_SECONDS="0.5")
+        launched = subprocess.run(["bash", "-e", "-c", self.launch_lines(workflow, last)], env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        return launched, dict(line.split("=", 1) for line in (run / "github-env").read_text().split()), run / "pids"
+
+    def launch_lines(self, workflow, last):
+        """The lines of a launch step from the scope's comment to the first one that is `last`, as bash runs them."""
         text = (ROOT / workflow).read_text(encoding="utf-8").splitlines()
         at = next(i for i, line in enumerate(text) if "Every process EDT starts stays below edt_scope.py" in line)
-        last = next(i for i in range(at, len(text)) if re.fullmatch(r'echo "edt_pid=\$(?:!|edt_pid)" >> "\$GITHUB_ENV"', text[i].strip()))
-        return "\n".join(line.strip() for line in text[at:last + 1]).replace("${{ inputs.java-runtime }}", "25")
+        end = next(i for i in range(at, len(text)) if re.fullmatch(last, text[i].strip()))
+        return "\n".join(line.strip() for line in text[at:end + 1]).replace("${{ inputs.java-runtime }}", "25")
 
     def stop_step(self, workflow, env):
         """The Stop EDT step of the job that starts EDT this way, run as written."""
@@ -394,6 +459,56 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual([child.pid], module.signal_all({child.pid: ("python3", handle)}, [child.pid], signal.SIGKILL))
         self.assertEqual(-signal.SIGKILL, child.wait(timeout=20))
 
+    def test_a_process_is_seen_whatever_its_name(self):
+        module = scope_module()
+        child = self.child(sys.executable, "-c", "import ctypes, time\nctypes.CDLL(None).prctl(15, b'a) Z 1 \\xff')\nprint(flush=True)\ntime.sleep(300)\n")
+        child.stdout.readline()
+        self.assertEqual(("a) Z 1 \ufffd", os.getpid()), module.processes()[child.pid])
+        self.assertEqual(os.getpid(), module.parent_of(child.pid))
+
+    def test_a_process_that_ends_while_the_table_is_read_is_left_out(self):
+        module, child = scope_module(), self.child("sleep", "300")
+        for error in (FileNotFoundError, ProcessLookupError):
+            def opened(path, *args, **more):
+                if path == "/proc/%d/stat" % child.pid:
+                    raise error(path)
+                return open(path, *args, **more)
+            with self.subTest(error=error.__name__), mock.patch.object(module, "open", opened, create=True):
+                self.assertNotIn(child.pid, module.processes())
+                self.assertIn(os.getpid(), module.processes())
+
+    def test_a_process_runs_below_this_one_through_whoever_runs_between(self):
+        module, child = scope_module(), self.child("bash", "-c", "sleep 300 & echo $!; wait")
+        self.addCleanup(lambda: os.kill(below, signal.SIGKILL))
+        below = int(child.stdout.readline())
+        self.assertEqual([True, True, False, False], [module.runs_below(pid) for pid in (child.pid, below, os.getppid(), 1)])
+
+
+class RunsBelowTest(unittest.TestCase):
+    """runs_below() while the parents of a process end one after another, or cannot be seen."""
+
+    def below(self, reads):
+        """reads: what each read of a parent gives, None when there is no such process."""
+        module, reads = scope_module(), iter(reads)
+
+        def parent_of(pid):
+            asked, parent = next(reads)
+            self.assertEqual(asked, pid)
+            if parent is None:
+                raise FileNotFoundError(pid)
+            return parent
+        with mock.patch.object(module, "parent_of", parent_of):
+            return module.runs_below(300), next(reads, None)
+
+    def test_the_way_up_starts_again_when_a_parent_on_it_has_ended(self):
+        me = os.getpid()
+        self.assertEqual((True, None), self.below([(300, 210), (210, 200), (200, None), (300, 210), (210, None), (300, me)]))
+        self.assertEqual((False, None), self.below([(300, 210), (210, None), (300, 1)]))
+
+    def test_a_process_that_has_ended_or_whose_parent_cannot_be_seen_does_not(self):
+        self.assertEqual((False, None), self.below([(300, None)]))
+        self.assertEqual((False, None), self.below([(300, 210), (210, None), (300, 210), (210, None)]))
+
 
 class HeldTest(unittest.TestCase):
     """held() over a made-up process table: what /proc and the pidfds say at each read is the test's to choose."""
@@ -482,10 +597,12 @@ class ToTermTest(unittest.TestCase):
 class Kernel:
     """The clock and the processes run() finds, for the test to choose. A process is [name, parent pid, when TERM ends it]:
     after so many seconds, "before" the signal reaches it, or never (None). events: {second: processes that start then}.
-    stall: when the machine gives the scope no processor for three seconds."""
+    stall: when the machine gives the scope no processor for three seconds. torn: {pid: from when on it ends and is reaped
+    while the table is read, after its children and before it}. exits: {pid: (when it ends by itself, its wait status)}."""
 
-    def __init__(self, processes, events, stall):
+    def __init__(self, processes, events, stall, torn, exits):
         self.now, self.processes, self.events, self.stall = 1000.0, processes, sorted(events.items()), stall
+        self.torn, self.exits, self.unreaped = dict(torn), dict(exits), []
         self.ending, self.handles, self.signals, self.most, self.count = {}, {}, [], 0, 1000
 
     def sleep(self, seconds):
@@ -497,14 +614,31 @@ class Kernel:
             raise AssertionError("run() does not end")
         for pid in [pid for pid, end in self.ending.items() if end <= self.now]:
             self.end(pid)
+        for pid in [pid for pid, (when, _) in self.exits.items() if pid in self.processes and when <= self.now - 1000]:
+            self.end(pid, self.exits.pop(pid)[1])
         while self.events and self.events[0][0] <= self.now - 1000:
             self.processes.update(self.events.pop(0)[1])
 
-    def end(self, pid):
-        del self.processes[pid]
+    def end(self, pid, status=signal.SIGTERM):
+        if self.processes.pop(pid)[1] == os.getpid():
+            self.unreaped.append((pid, status))
         self.ending.pop(pid, None)
         for process in self.processes.values():
             process[1] = os.getpid() if process[1] == pid else process[1]
+
+    def table(self):
+        table = {}
+        for pid in sorted(self.processes, reverse=True):
+            if self.torn.get(pid, math.inf) <= self.now - 1000:
+                self.end(pid)
+            else:
+                table[pid] = tuple(self.processes[pid][:2])
+        return table
+
+    def parent_of(self, pid):
+        if pid not in self.processes:
+            raise FileNotFoundError(pid)
+        return self.processes[pid][1]
 
     def open(self, pid):
         self.count += 1
@@ -531,6 +665,8 @@ class Kernel:
             self.ending.setdefault(pid, self.now + process[2])
 
     def wait(self, *_):
+        if self.unreaped:
+            return self.unreaped.pop(0)
         if not self.processes:
             raise ChildProcessError
         return 0, 0
@@ -538,23 +674,75 @@ class Kernel:
 
 @unittest.skipUnless(sys.platform == "linux", "the scope runs on the Linux runners")
 class RunTest(unittest.TestCase):
-    """run() from the request to stop on, over a made-up kernel."""
+    """run() over a made-up kernel, from the request to stop on or from the end of what it had started."""
 
-    def stopped(self, processes, events=(), seconds=30, stall=None):
+    def stopped(self, processes, events=(), seconds=30, stall=None, torn=(), exits=()):
         """The kernel and the report. A parent pid of 0 is the scope's."""
+        code, kernel, report = self.ran(processes, events, seconds, stall, torn, exits)
+        self.assertEqual(0, code)
+        return kernel, report
+
+    def ran(self, processes, events=(), seconds=None, stall=None, torn=(), exits=()):
+        """The exit code, the kernel and the report. The first process is what run() starts; it is asked to stop at once if `seconds` are given."""
         for process in (*processes.values(), *(one for new in dict(events).values() for one in new.values())):
             process[1] = process[1] or os.getpid()
-        module, kernel = scope_module(), Kernel(processes, dict(events), stall)
+        module, kernel = scope_module(), Kernel(processes, dict(events), stall, torn, exits)
         with tempfile.TemporaryDirectory() as folder:
-            spawn = lambda *_, **__: (Path(folder) / "stop").write_text("%g" % seconds)  # noqa: E731
+            def spawn(*_, **__):
+                if seconds is not None:
+                    (Path(folder) / "stop").write_text("%g" % seconds)
+                return next(iter(processes))
             with mock.patch.multiple(module.os, posix_spawnp=spawn, waitpid=kernel.wait, pidfd_open=kernel.open, close=kernel.handles.pop), \
                     mock.patch.multiple(module.signal, signal=mock.DEFAULT, pidfd_send_signal=kernel.send), \
                     mock.patch.multiple(module, create=True, ctypes=mock.Mock(**{"CDLL.return_value.prctl.return_value": 0}),
                                         time=types.SimpleNamespace(monotonic=lambda: kernel.now, sleep=kernel.sleep), ended=kernel.gone,
-                                        processes=lambda: {pid: tuple(process[:2]) for pid, process in kernel.processes.items()},
-                                        parent_of=lambda pid: kernel.processes[pid][1]):
-                self.assertEqual(0, module.run(folder, ["xvfb-run"]))
-            return kernel, (Path(folder) / "report").read_text()
+                                        processes=kernel.table, parent_of=kernel.parent_of):
+                code = module.run(folder, ["xvfb-run"])
+            return code, kernel, (Path(folder) / "report").read_text()
+
+    def test_a_jvm_whose_launcher_ends_while_the_table_is_read_is_asked_first(self):
+        # The table holds the JVM and its parent's pid, but not the parent.
+        for launchers in ({210: ["launcher", 200, None]}, {210: ["sh", 200, None], 220: ["launcher", 210, None]}):
+            with self.subTest(launchers=len(launchers)):
+                kernel, report = self.stopped({200: ["xvfb-run", 0, 0.1], 205: ["Xvfb", 200, 0.1], **launchers, 300: ["java", max(launchers), 1]},
+                                              torn={pid: 0 for pid in launchers})
+                (first, jvm, _), *rest = kernel.signals
+                self.assertEqual(300, jvm)
+                self.assertEqual({200, 205}, {pid for _, pid, _ in rest})
+                self.assertGreater(min(when for when, _, _ in rest), first + 1, "the wrapper and the display once the JVM has ended")
+                self.assertEqual("[edt] stopped, nothing left running\n", report)
+
+    def test_a_jvm_that_hangs_is_no_reason_to_ask_its_display_when_its_launcher_ends(self):
+        kernel, _ = self.stopped({200: ["xvfb-run", 0, None], 210: ["launcher", 200, None], 300: ["java", 210, None]}, seconds=9, torn={210: 6})
+        self.assertEqual([300], [pid for _, pid, sig in kernel.signals if sig == signal.SIGTERM])
+
+    def test_an_edt_that_ends_by_itself_ends_what_it_had_started_and_the_scope_has_its_code(self):
+        for status, code in ((13 << 8, 13), (0, 0), (signal.SIGKILL, 128 + 9)):
+            with self.subTest(code=code):
+                got, kernel, report = self.ran({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 200, 0.1]}, exits={200: (5, status)})
+                self.assertEqual((code, "[edt] nothing to stop: EDT has already exited\n"), (got, report))
+                (first, jvm, _), (second, helper, _) = kernel.signals
+                self.assertEqual((300, 400), (jvm, helper), "a JVM that is left first, as when EDT is stopped")
+                self.assertAlmostEqual(5, first - 1000, delta=0.3, msg="and nobody while EDT ran")
+
+    def test_only_edt_tells_the_code_and_the_end(self):
+        code, kernel, _ = self.ran({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, None]}, exits={400: (2, 7 << 8), 200: (5, 13 << 8)})
+        self.assertEqual(13, code)
+        self.assertGreater(min(when for when, _, _ in kernel.signals), 1004, "a helper that ends is no end of EDT")
+
+    def test_a_process_with_the_pid_edt_had_does_not_change_its_code(self):
+        code, _, _ = self.ran({200: ["xvfb-run", 0, None], 400: ["helper", 200, 1]}, {5.5: {200: ["rm", 0, 0.1]}}, exits={200: (5, 13 << 8)})
+        self.assertEqual(13, code)
+
+    def test_what_a_failed_edt_left_and_does_not_end_is_killed_and_named(self):
+        code, kernel, report = self.ran({200: ["xvfb-run", 0, None], 400: ["deaf", 200, None]}, exits={200: (5, 13 << 8)})
+        self.assertEqual(13, code)
+        self.assertEqual("::warning::what EDT had started did not stop within 30 seconds after EDT had exited; killed: deaf[400]\n"
+                         "[edt] nothing to stop: EDT has already exited\n", report)
+
+    def test_an_edt_that_was_asked_to_stop_was_stopped_whatever_its_code(self):
+        kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, 0.1]}, exits={200: (0.5, 13 << 8)})
+        self.assertEqual("[edt] stopped, nothing left running\n", report)
 
     def test_a_java_with_the_pid_of_one_that_was_asked_is_asked_too(self):
         kernel, report = self.stopped({300: ["java", 0, 0.1], 400: ["helper", 0, None]}, {1: {300: ["java", 400, 0.1]}, 2: {400: ["helper", 0, 0]}}, seconds=9)
