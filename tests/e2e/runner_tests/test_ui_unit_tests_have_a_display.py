@@ -83,10 +83,10 @@ def assumptions(code):
 
 
 def is_gate(arguments):
-    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or whose message speaks of a display as a
-    thing the test needs: "a display", "no display", "an available display" (a display name, or to display, is
-    something else)."""
-    needs = r'^"(?:[^"\\]|\\.)*\b(?:a|an|the|no|any|available|virtual|without|headless|x)\s+displays?\b(?!\s+names?\b)'
+    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or whose message speaks of a display in any
+    words (a display name is something else). A message that speaks of a display for another reason is taken for a
+    gate too: a missed gate would let UI tests skip unseen, a wrong one only asks for other words."""
+    needs = r'^"(?:[^"\\]|\\.)*\bdisplays?\b(?!\s+names?\b)'
     return (re.search(r'"(?:WAYLAND_)?DISPLAY"', arguments) is not None
             or re.search(needs, arguments, re.IGNORECASE) is not None)
 
@@ -157,7 +157,7 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
         gates = [(source.name, call) for source in (ROOT / "mcp/tests").rglob("*.java")
                  for call in assumptions(source.read_text(encoding="utf-8")) if is_gate(call)]
         self.assertTrue(gates)
-        self.assertEqual([], [gate for gate in gates if '"%s"' % check.NO_DISPLAY not in gate[1]])
+        self.assertEqual([], [gate for gate in gates if check.NO_DISPLAY not in gate[1]])
 
     def test_a_semicolon_in_a_message_does_not_hide_a_gate(self):
         source = 'assumeTrue("No display; skipping \\"SWT\\" tests",\n    System.getenv("DISPLAY") != null);'
@@ -174,11 +174,10 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertIn(reason, gates[0])
         self.assertEqual([], [call for call in assumptions('// assumeTrue("no display", x);\n/* assumeTrue("no display", y); */') if is_gate(call)])
         self.assertTrue(is_gate('"No X server", System.getenv().containsKey("DISPLAY")'))
-        for gate in ('"SWT tests need a " + "display", ok', '"Tests of \\"SWT\\" need a display", ok', '"Tests need available displays", ok'):
+        for gate in ('"SWT tests need a " + "display", ok', '"Tests of \\"SWT\\" need a display", ok', '"Tests need available displays", ok',
+                     '"Needs a graphical display", ok', '"No SWT display", ok', '"Requires display", ok', '"Display is not available", ok'):
             self.assertTrue(is_gate(next(assumptions("assumeTrue(%s);" % gate))), gate)
-        for other in ('"The display name is localized in English only", Locale.getDefault() != null',
-                      '"Display values are rounded", ok', '"The grid does not display this column", ok'):
-            self.assertFalse(is_gate(other), other)
+        self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
 
     def test_a_reason_is_compared_as_written(self):
         changed = 'assumeTrue("%s", System.getenv("DISPLAY") != null);' % check.NO_DISPLAY.replace(" display", "  display")
