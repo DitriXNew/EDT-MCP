@@ -210,6 +210,24 @@ class RunAllRatchetTest(unittest.TestCase):
                     handle.write("!ENTRY %s 4 0 %s.000\n!MESSAGE %s\n\n" % (plugin, stamp(-60), message))
             self.assertEqual(({semantic + ": FrameworkEvent ERROR": 1}, False), RATCHET._collect_our_errors(tmp, None))
 
+    def test_a_bundle_of_ours_counts_by_the_start_of_edt_it_is_written_after(self):
+        def stamp(seconds):
+            return datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT + seconds).strftime("%Y-%m-%d %H:%M:%S")
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+        entry = "!ENTRY %s 4 0 %s.000\n!MESSAGE %s\n\n"
+        for name, logs in (
+                ("the clock was set back between two starts", {".log": "!SESSION %s.000 ---\n" % stamp(-120) + entry % (semantic, stamp(-110), "an earlier EDT")
+                                                                + "!SESSION %s.000 ---\n" % stamp(-600) + entry % (semantic, stamp(-590), "this EDT")}),
+                ("the log rotated after the start", {".bak_0.log": "!SESSION %s.000 ---\n" % stamp(-900) + entry % (semantic, stamp(-800), "an earlier EDT")
+                                                     + "!SESSION %s.000 ---\n" % stamp(-300),
+                                                     ".log": entry % (semantic, stamp(-290), "this EDT")})):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, ".metadata"))
+                for file, text in logs.items():
+                    with open(os.path.join(tmp, ".metadata", file), "w", encoding="utf-8") as handle:
+                        handle.write(text)
+                self.assertEqual(({semantic + ": this EDT": 1}, False), RATCHET._collect_our_errors(tmp, None))
+
     def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
         stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
         with tempfile.TemporaryDirectory() as tmp:

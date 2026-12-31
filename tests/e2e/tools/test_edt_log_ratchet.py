@@ -131,7 +131,9 @@ def _collect_our_errors(workspace, token):
     bundles of ours count too (EDT logs a bundle that fails to start under the bundle's own name), and in
     the LanguageTool workflow LanguageTool's ERROR entries. Both are keyed by their plugin, so no
     baseline line of the main plugin can cover one. The other bundles of ours count from the start of
-    the EDT that serves this run: they start with it, before the run does."""
+    the EDT that serves this run: they start with it, before the run does. That start is found by its
+    place in the log, the last one written before the run started, and not by its time alone: the clock
+    of the machine may have been set back between two starts."""
     metadata = os.path.join(workspace, ".metadata")
     # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log.
     files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log"))) + \
@@ -148,17 +150,16 @@ def _collect_our_errors(workspace, token):
                 logs.append(handle.readlines())
         except OSError:
             continue
-    session = None  # the last start of EDT before this run
-    for lines in logs:
-        for line in lines:
+    session = None  # (log, line) of the last start of EDT written before this run: what follows is of it
+    for number, lines in enumerate(logs):
+        for index, line in enumerate(lines):
             started = _SESSION.match(line)
             try:
-                epoch = _entry_epoch(started.group(1)) if started else None
+                if started and _entry_epoch(started.group(1)) <= RUN_STARTED_AT:
+                    session = (number, index)
             except ValueError:
                 continue
-            if epoch is not None and epoch <= RUN_STARTED_AT and (session is None or epoch > session):
-                session = epoch
-    for lines in logs:
+    for number, lines in enumerate(logs):
         for index, line in enumerate(lines):
             match = _ENTRY.match(line)
             if not match:
@@ -168,11 +169,15 @@ def _collect_our_errors(workspace, token):
             keyed_by_plugin = ours or (LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN))
             if plugin != OUR_PLUGIN and not keyed_by_plugin:
                 continue
-            try:
-                if _entry_epoch(stamp) < (session if ours and session is not None else RUN_STARTED_AT - 1):
+            if ours and session is not None:
+                if (number, index) < session:
                     continue
-            except ValueError:
-                continue
+            else:
+                try:
+                    if _entry_epoch(stamp) < RUN_STARTED_AT - 1:
+                        continue
+                except ValueError:
+                    continue
             message = ""
             for follow in lines[index + 1:index + 3]:
                 if follow.startswith("!MESSAGE"):
