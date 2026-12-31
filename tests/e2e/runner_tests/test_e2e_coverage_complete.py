@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The coverage analysis must not run on the data of a part of the E2E shards."""
+import contextlib
 import importlib.util
+import io
 import re
 import tempfile
 import unittest
@@ -21,7 +23,10 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for shard, data in contents.items():
                 Path(folder, "e2e-jacoco-%s.exec" % shard).write_bytes(data)
-            return CHECK.missing_shards(E2E.read_text(encoding="utf-8"), folder), CHECK.main(E2E, folder)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                code = CHECK.main(E2E, folder)
+            self.said = said.getvalue()
+            return CHECK.missing_shards(E2E.read_text(encoding="utf-8"), folder), code
 
     def test_the_expected_shards_are_those_of_the_workflow(self):
         self.assertEqual("semantic", self.shards[-1])
@@ -45,9 +50,11 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         del data[self.shards[0]]
         data[self.shards[1]] = b""
         self.assertEqual((self.shards[:2], 1), self.result(data))
+        self.assertIn("::error title=Coverage::no JaCoCo data from E2E shard(s) %s; " % ", ".join(self.shards[:2]), self.said)
 
     def test_no_file_at_all_stops_the_analysis(self):
         self.assertEqual((self.shards, 1), self.result({}))
+        self.assertIn("::error title=Coverage::no JaCoCo data from E2E shard(s) %s; " % ", ".join(self.shards), self.said)
 
     def test_a_failed_dump_is_a_warning_that_names_the_shard(self):
         dump = E2E.read_text(encoding="utf-8").split('--destfile "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec"', 1)[1]
@@ -67,6 +74,7 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         while not written[-1].strip() or written[-1].lstrip().startswith("#"):
             written.pop()
         self.assertEqual(step, "".join(written), "the check runs as written, with no condition and failing the job")
+        self.assertNotRegex(coverage, r"(?m)^\s*continue-on-error\s*:", "no step and no job lets the check fail unseen")
         steps = ["path: coverage-execs", "check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs",
                  "Merge unit + e2e coverage"]
         self.assertEqual(steps, sorted((step for step in steps if step in coverage), key=coverage.index))
