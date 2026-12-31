@@ -20,6 +20,10 @@ REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+# An assumption call up to its semicolon; a string literal may hold a semicolon or an escaped quote.
+GATE = re.compile(r'\bassume\w*\(((?:"(?:\\.|[^"\\])*"|[^;"])*)\);')
+
+
 class UiUnitTestsHaveADisplayTest(unittest.TestCase):
     def run_check(self, first_case, report=REPORT):
         with tempfile.TemporaryDirectory() as root:
@@ -42,6 +46,12 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 (folder / "TEST-p.GeneralTabTest.xml").write_text(REPORT % case, encoding="utf-8")
             self.assertEqual((2, 4, ["p.GeneralTabTest.opens"]), check.skipped_without_display(root))
 
+    def test_the_reason_is_read_from_the_message_and_from_the_text(self):
+        for skip in ('<skipped message="Test skipped">%s</skipped>' % check.NO_DISPLAY,
+                     '<skipped>%s</skipped>' % check.NO_DISPLAY):
+            with self.subTest(skip=skip):
+                self.assertEqual(((1, 2, ["p.GeneralTabTest.opens"]), 1), self.run_check(skip))
+
     def test_other_skips_do_not_fail_the_build(self):
         self.assertEqual(((1, 2, []), 0), self.run_check(""))
 
@@ -54,10 +64,15 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
     def test_every_display_skip_in_the_unit_tests_uses_the_message_the_check_looks_for(self):
         """A gate is an assumption that reads DISPLAY or WAYLAND_DISPLAY, or whose message speaks of a display."""
         gates = [(source.name, " ".join(call.split())) for source in (ROOT / "mcp/tests").rglob("*.java")
-                 for call in re.findall(r"\bassume\w*\(([^;]*)\);", source.read_text(encoding="utf-8"))
+                 for call in GATE.findall(source.read_text(encoding="utf-8"))
                  if re.search(r'getenv\(\s*"(?:WAYLAND_)?DISPLAY"|^\s*"[^"]*display', call, re.IGNORECASE)]
         self.assertTrue(gates)
         self.assertEqual([], [gate for gate in gates if '"%s"' % check.NO_DISPLAY not in gate[1]])
+
+    def test_a_semicolon_in_a_message_does_not_hide_a_gate(self):
+        source = 'assumeTrue("No display; skipping \\"SWT\\" tests",\n    System.getenv("DISPLAY") != null);'
+        self.assertEqual(['"No display; skipping \\"SWT\\" tests",\n    System.getenv("DISPLAY") != null'],
+                         GATE.findall(source))
 
     def test_the_display_action_installs_xvfb_for_real(self):
         action = (ROOT / ".github/actions/setup-display/action.yml").read_text(encoding="utf-8")
@@ -76,9 +91,11 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertEqual(1, len(full), full)
                 self.assertTrue(full[0].strip().startswith("run: xvfb-run -a "), full[0])
                 display = "      - name: Set up a virtual display for the UI tests\n        uses: ./.github/actions/setup-display\n"
-                checked = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n\n"
+                checked = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n"
                 self.assertEqual(1, workflow.count(display))
-                self.assertEqual(1, workflow.count(checked), "the check runs as written, with no condition and failing the job")
+                self.assertEqual(1, workflow.count(checked))
+                step = re.match(r"      - .*\n(?:        .*\n|[ \t]*\n)*", workflow[workflow.index(checked):])[0]
+                self.assertEqual(checked, step.rstrip() + "\n", "the check runs as written, with no condition and failing the job")
                 self.assertLess(workflow.index(display), workflow.index(full[0]))
                 self.assertLess(workflow.index(full[0]), workflow.index(checked))
 

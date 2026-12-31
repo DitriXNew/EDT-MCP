@@ -16,7 +16,7 @@ def skipped_without_display(root):
         for case in ElementTree.parse(report).getroot().iter("testcase"):
             tests += 1
             reason = case.find("skipped")
-            if reason is not None and NO_DISPLAY in (reason.get("message") or reason.text or ""):
+            if reason is not None and NO_DISPLAY in (reason.get("message") or "") + "\n" + (reason.text or ""):
                 skipped.append("%s.%s" % (case.get("classname"), case.get("name")))
     return len(reports), tests, skipped
 
