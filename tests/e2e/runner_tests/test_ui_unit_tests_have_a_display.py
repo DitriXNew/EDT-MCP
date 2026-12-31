@@ -25,6 +25,12 @@ ACTION_RUNS = """runs:
         sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libxtst6 fonts-dejavu
 """
 
+MAVEN = {name: '      - name: %s\n        working-directory: mcp\n        env:\n          MAVEN_OPTS: %s\n'
+                '        run: xvfb-run -a -s "-screen 0 1920x1080x24" bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify'
+                ' --batch-mode --no-transfer-progress -T 1C\n' % step
+         for name, step in (("build.yml", ("Maven build", "-Xmx2g -XX:+UseParallelGC -Duser.language=en -Duser.country=US")),
+                            ("coverage.yml", ("Maven build + unit tests (unit jacoco.exec)", "-Xmx2g -XX:+UseParallelGC")))}
+
 REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuite tests="2">
   <testcase classname="p.GeneralTabTest" name="opens">%s</testcase>
@@ -63,9 +69,10 @@ def without_comments(code):
 
 
 def assumptions(code):
-    """The arguments of every assume...(...) call: literals as written, the Java around them with its whitespace collapsed."""
+    """The arguments of every assume...(...) call and of every assumption exception thrown by hand: literals as written,
+    the Java around them with its whitespace collapsed."""
     code = without_comments(code)
-    for call in re.finditer(r"\bassume\w*\s*\(", code):
+    for call in re.finditer(r"\bassume\w*\s*\(|\bnew\s+[\w.]*\b(?:AssumptionViolatedException|TestAbortedException)\s*\(", code):
         at, depth, parts, plain = call.end(), 1, [], ""
         while at < len(code):
             if code[at] in "\"'":
@@ -82,12 +89,20 @@ def assumptions(code):
         yield re.sub(r'"\s*\+\s*"', "", "".join(parts + [re.sub(r"\s+", " ", plain)]).strip())
 
 
+def unescaped(literal):
+    """A Java literal as the program sees it: unicode escapes first, as the compiler reads them, then the others."""
+    text = re.sub(r"\\u+([0-9a-fA-F]{4})", lambda found: chr(int(found[1], 16)), literal)
+    return re.sub(r"\\(.)", lambda found: " " if found[1] in "ntrbfs" else found[1], text)
+
+
 def is_gate(arguments):
-    """An assumption that names DISPLAY or WAYLAND_DISPLAY, in any call, or any literal of which speaks of a display
-    in any words, wherever the message is built (a display name is something else). A message that speaks of a display for another reason is taken for a
-    gate too: a missed gate would let UI tests skip unseen, a wrong one only asks for other words."""
-    literals = re.findall(r'"(?:[^"\\]|\\.)*"', arguments)
+    """An assumption that names DISPLAY or WAYLAND_DISPLAY or asks SWT for its display, in any call, or any literal of
+    which speaks of a display in any words, wherever the message is built (a display name is something else). A message
+    that speaks of a display for another reason is taken for a gate too: a missed gate would let UI tests skip unseen, a
+    wrong one only asks for other words."""
+    literals = [unescaped(literal) for literal in re.findall(r'"(?:[^"\\]|\\.)*"', arguments)]
     return (re.search(r'"(?:WAYLAND_)?DISPLAY"', arguments) is not None
+            or re.search(r"\bDisplay\s*\.\s*(?:getCurrent|getDefault)\b", arguments) is not None
             or any(re.search(r"\bdisplays?\b(?!\s+names?\b)", literal, re.IGNORECASE) for literal in literals))
 
 
@@ -179,6 +194,12 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                      'getClass().getSimpleName() + ": no display", ok', 'String.format("No display for %s", name), ok', '("No display"), ok',
                      'ok, "No display"'):
             self.assertTrue(is_gate(next(assumptions("assumeTrue(%s);" % gate))), gate)
+        for gate in ('org.eclipse.swt.widgets.Display.getCurrent() != null', 'Display.getDefault() != null', '"No\\ndisplay", ok',
+                     '"No \\u0064isplay", ok', '"No\\u0020display", ok'):
+            self.assertTrue(is_gate(next(assumptions("assumeTrue(%s);" % gate))), gate)
+        thrown = [call for call in assumptions('if (d == null) throw new org.junit.AssumptionViolatedException("No display");') if is_gate(call)]
+        self.assertEqual(['"No display"'], thrown)
+        self.assertEqual([], list(assumptions("assertThrows(org.junit.AssumptionViolatedException.class, this::run);")))
         self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
         self.assertFalse(is_gate('"Needs a tree", tree.display() != null'), "a name in the code is not a message")
 
@@ -201,14 +222,16 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 full = [line for line in workflow.splitlines()
                         if "mvn-retry.sh" in line and "clean verify" in line and "coreOnly" not in line]
                 self.assertEqual(1, len(full), full)
-                self.assertTrue(full[0].strip().startswith("run: xvfb-run -a "), full[0])
+                maven = MAVEN[name]
+                self.assertEqual(1, workflow.count(maven))
+                self.assertEqual(maven, step(workflow, maven), "Maven runs as written under the display, failing the job")
                 display = "      - name: Set up a virtual display for the UI tests\n        uses: ./.github/actions/setup-display\n"
                 checked = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n"
                 self.assertEqual(1, workflow.count(display))
                 self.assertEqual(1, workflow.count(checked))
                 self.assertEqual(display, step(workflow, display), "the display is set up as written, with no condition and failing the job")
                 self.assertEqual(checked, step(workflow, checked), "the check runs as written, with no condition and failing the job")
-                self.assertNotRegex(workflow, r"(?m)^    continue-on-error\s*:", "every job fails when a step fails")
+                self.assertNotRegex(workflow, r"(?m)^    continue-on-error\s*:", "no job lets a failed step pass")
                 self.assertLess(workflow.index(display), workflow.index(full[0]))
                 self.assertLess(workflow.index(full[0]), workflow.index(checked))
 
