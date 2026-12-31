@@ -573,7 +573,10 @@ jobs:
           # module system relaxed — exactly the flags EDT's own 1cedt.ini ships (the set is
           # unchanged in 2026.2; only requiredJavaVersion moved 17 → 25). A command-line
           # -vmargs REPLACES the eclipse.ini block, so repeat the osgi flags too.
-          xvfb-run -a -s "-screen 0 1920x1080x24" \
+          # Every process EDT starts stays below edt_scope.py, so Stop EDT ends them all and nothing else.
+          edt_scope=$(mktemp -d "$RUNNER_TEMP/edt-scope.XXXXXX")
+          echo "edt_scope=$edt_scope" >> "$GITHUB_ENV"
+          python3 .github/scripts/edt_scope.py run "$edt_scope" xvfb-run -a -s "-screen 0 1920x1080x24" \
             "$ECLIPSE/eclipse" -data "$WS" -clean -nosplash -consoleLog \
             --launcher.suppressErrors \
             -vmargs \
@@ -730,7 +733,7 @@ jobs:
 
       - name: Stop EDT
         if: always()
-        run: kill "${edt_pid:-0}" 2>/dev/null || true
+        run: python3 .github/scripts/edt_scope.py stop "${edt_scope:-}"
 
   # ONE check for the whole gate, assembled after every shard has reported. The core shards and the dedicated semantic shard are separate
   # jobs, but the question a reader has is one question - "did the e2e suite pass?" - and the
