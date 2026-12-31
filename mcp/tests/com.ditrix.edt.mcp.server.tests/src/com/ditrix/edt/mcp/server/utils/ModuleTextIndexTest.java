@@ -346,6 +346,27 @@ public class ModuleTextIndexTest
     }
 
     @Test
+    public void aSearchCancelledWhileTheLastModuleIsReadDoesNotAskTheIndex() throws CoreException
+    {
+        modules.remove(alpha);
+        boolean[] askedWhenCancelled = {false};
+        duringSearch = () -> askedWhenCancelled[0] |= Thread.currentThread().isInterrupted();
+        when(beta.getContents()).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return new ByteArrayInputStream("text".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
+        });
+        try
+        {
+            assertEquals("it could not be read", lookUp().unavailable()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+        assertFalse(askedWhenCancelled[0]);
+    }
+
+    @Test
     public void theIndexIsNotUsedBeforeEdtHasFinishedOnce()
     {
         finished = false;

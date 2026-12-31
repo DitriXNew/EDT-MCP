@@ -391,6 +391,7 @@ public final class ModuleTextIndex
 
     private static void search(ITextSearchIndex index, Query query, LineConsumer lines) throws IOException
     {
+        stopIfInterrupted();
         index.search(new LineQuery(query), (file, line, start, length, offset, number) -> lines.accept(file, line, number),
             new NullProgressMonitor()
             {
