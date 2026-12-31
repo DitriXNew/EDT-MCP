@@ -256,6 +256,49 @@ class Marks(unittest.TestCase):
         rows = lambda *lines: {"rows": [{"id": i, "name": f"n{i}", "line": line} for i, line in enumerate(lines)]}  # noqa: E731
         self.check((rows(5, 6, 7), rows(6, 5, 8)), ((rows(6, 5, 9), rows(5, 6, 9)),), {"other lines": (rows(1, 2, 3), rows(1, 2, 3)), "one of them": (rows(5, 1, 2), rows(5, 1, 2))}, ("", "unordered"))
 
+    def test_what_changes_places_leaves_the_order_of_the_others(self) -> None:
+        lines = lambda form, end="": lambda order: "# T\n\n" + "".join(form.format(i) for i in order) + end  # noqa: E731
+        twice = lambda one: (one, one)  # noqa: E731
+        for name, form in (("numbers", lambda order: {"rows": [int(i) for i in order]}), ("records", lambda order: {"rows": [{"n": i} for i in order]}), ("items", lines("- item {}\n")), ("sentences", lines("Read `{}`.\n")),
+                           ("lines of code", lambda order: "\n".join(["# T", "```", *order, "```"])), ("values of a sentence", lambda order: "# T\n\nIds " + ", ".join(f"`{i}`" for i in order)),
+                           ("rows of a table", lambda order: "# T\n\n| N |\n|---|\n" + "".join(f"| {i} |\n" for i in order))):
+            with self.subTest(name):
+                self.check((form("1234"), form("2134")), (), {"the two others changed places": (form("1243"), form("2143")), "one of them stands first": (form("3124"), form("3214")), "all": twice(form("4321"))}, ("",))
+                self.check((form("1234"), form("3124")), (twice(form("1324")),), {"two that one row passed": twice(form("2134")), "the last one": twice(form("4123"))}, ("",))
+        told = [compare.answers(self.build([1, 2, 3, 4], [2, 1, 3, 4]), self.build(turn, turn))[0] for turn in ([1, 2, 4, 3], [2, 1, 4, 3], [4, 1, 2, 3])]
+        self.assertEqual([[change["code"] for change in one] for one in told], [["order-changed"]] * 3)
+        self.assertEqual((told[0] == told[1], told[0] == told[2]), (True, False), "the mark names those that changed places")
+        self.assertEqual([change["code"] for change in compare.answers(self.build([1, 2, 3, 4], [2, 1, 3, 4]), self.build([1, 2, 3, 4], [1, 2, 4, 3]))[0]], ["unstable"], "two orders where the old build gave one")
+
+    def test_a_part_that_changes_places_or_is_not_always_there_leaves_the_order_of_the_others(self) -> None:
+        part = {"a": "`A` here.", "b": "`B` there.", "c": "```\nc\n```", "t": "| N |\n|---|\n| 1 |", "i": "- item"}
+        text = lambda order: "\n\n".join(part[one] for one in order)  # noqa: E731
+        twice = lambda order: (text(order), text(order))  # noqa: E731
+        for name, base, same, others in (("a sentence more", ("ac", "acb"), ("bac", "abc"), ("ca", "bca", "cab")), ("a block more", ("ab", "acb"), ("cab",), ("ba", "cba")), ("a table that changes places", ("tabc", "atbc"), (), ("tacb", "abct")),
+                                         ("a sentence that passes a block", ("acbi", "cabi"), (), ("abci", "acib"))):
+            with self.subTest(name):
+                self.check(tuple(map(text, base)), tuple(map(twice, same)), {order: twice(order) for order in others}, ("",))
+        self.assertEqual([change["code"] for change in compare.answers(self.build(text("actb"), text("catb")), self.build(text("actb"), text("atcb")))[0]], ["unstable"], "two orders where the old build gave one")
+
+    def test_values_that_change_rows_together_stay_together(self) -> None:
+        records = lambda *pairs: {"rows": [{"id": i, "f": f"f{i}", "g": f"g{i}", "h": f"h{i}", "a": a, "b": b} for i, (a, b) in enumerate(pairs)]}  # noqa: E731
+        table = lambda *pairs: "| id | f | g | h | a | b |\n|---|---|---|---|---|---|\n" + "".join(f"| {i} | f{i} | g{i} | h{i} | {a} | {b} |\n" for i, (a, b) in enumerate(pairs))  # noqa: E731
+        twice = lambda one: (one, one)  # noqa: E731
+        for name, rows in (("records", records), ("a table", table)):
+            with self.subTest(name):
+                self.check((rows("xp", "yq"), rows("yq", "xp")), (), {"other pairs": twice(rows("xq", "yp")), "other pairs in another order each time": (rows("xq", "yp"), rows("yp", "xq"))}, ("", "unordered"))
+                self.check((rows("xp", "yq", "zr"), rows("yq", "zr", "xp")), (twice(rows("zr", "xp", "yq")),), {"two of three": twice(rows("xp", "yr", "zq"))}, ("", "unordered"))
+        codes = [change["code"] for change in compare.answers(self.build(records("xp", "yq"), records("yq", "xp")), self.build(records("xp", "yq"), records("yp", "xq")))[0]]
+        self.assertEqual(codes, ["unstable"], "only one of its two answers holds them together")
+
+    def test_a_row_on_top_has_a_mark_of_its_own_next_to_one_that_is_another_each_time(self) -> None:
+        for name, base, form in (("a list of values", (["t1"], ["t2"]), lambda new: ["t3", new]), ("with one that stays", (["t1", "a"], ["t2", "a"]), lambda new: ["t3", "a", new]),
+                                 ("a list of records and values", ([{"v": 1}, "t1"], [{"v": 1}, "t2"]), lambda new: [{"v": 1}, "t3", {"name": new}]), ("items", ("- t1", "- t2"), lambda new: f"- t3\n- {new}")):
+            with self.subTest(name):
+                one, other, again = (compare.answers(self.build(*base), self.build(form(new), form(new)))[0] for new in "BCB")
+                self.assertEqual(([change["code"] for change in one], one), (["value-changed"], again))
+                self.assertNotEqual(one, other)
+
     def test_what_is_not_always_there_is_what_was_there(self) -> None:
         page = lambda *more: "# T\n\nHead.\n\n" + "\n".join(more) + "\n"  # noqa: E731
         code = lambda line: f"```\n{line}\n```\n"  # noqa: E731

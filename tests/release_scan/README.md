@@ -30,17 +30,34 @@ counts.
 Markdown follows the same rule. A new field is a new label, heading, column or labelled item of a list, with all that
 stands under a new heading. A sentence is one value, made of the values it names, and so is a block of code, made of its
 lines: a first number or line in it, or two of them swapped, is a change, and so is a sentence, a block or an item without
-a label more in a section that was there.
+a label more in a section that was there. The level of a heading counts too.
 
 Every build is asked everything twice. What the baseline itself does not repeat is left out where it stands and
 counted: one value of one sentence, one field of one row, the order of one table. The next sentence, the other fields
 of the row and the other tables are compared as ever. What both answers of the baseline hold is compared too: values,
-lines or rows that only changed places must all be there, in any order. What only one of them holds, such as a field, a
-label or a block of code, may be missing, but may not be another one. Two things are known only in part: a list with
+lines or rows that only changed places must all be there, and any two of them that stand in the same order in both
+answers must keep it. Values that changed rows together, such as a line and a column, must still stand in one row.
+What only one of the two answers holds, such as a field, a label or a block of code, may be missing, but may not be
+another one, and the order of all the others is compared as ever. Two things are known only in part: a list with
 another number of rows each time may hold any further row, and a sentence with another number of values each time is
-known by its words. A place where only the build under test gives two answers is a finding. If anything differs from the baseline, the build is scanned once more in a new workspace. Only the same
-difference in both attempts is a finding, and a difference of one attempt is listed under `not_compared`; the attempts
-are never merged into one status.
+known by its words. A place where only the build under test gives two answers is a finding. If anything differs from
+the baseline, the build is scanned once more in a new workspace. Only the same difference in both attempts is a
+finding, and a difference of one attempt is listed under `not_compared`; the attempts are never merged into one
+status.
+
+## What is not covered
+
+`clean` speaks of the calls in `probes.json`, not of every tool. A tool may be left out for one of these reasons, and
+none of them means that the tool is broken:
+
+- **It writes or starts something.** The scan only reads. What such a tool does is checked by the e2e suite.
+- **It needs what the machine does not have.** The runner has no 1C platform, so tools that need one are not called.
+  Nor are forms rendered: the form editor of EDT needs `libwebkit2gtk-4.0`, which the runner does not have, and without
+  it the editor opens in one start of EDT and fails in the next.
+
+One call is covered but may tell a difference that is none: `find_references` with a `limit` gives the first references
+the search finds, and in another start of EDT these may be other ones. Both answers of one start are alike, so the scan
+cannot see it. Before such a finding is taken for a change, scan the build against itself.
 
 ## In CI
 
@@ -60,10 +77,7 @@ check. A pull request may change a contract on purpose, and the result simply sh
 The scanner's own tests run in the same job, not in the blocking *Build*: a scanner that fails them makes the scan
 incomplete and stops nobody.
 
-EDT comes from the public update site `edt.1c.ru`, with no account. The 1C platform is not installed, so the scan does
-not cover tools that need it. Nor does it cover the rendering of forms: the form editor of EDT needs
-`libwebkit2gtk-4.0`, which the runner does not have, and without it the editor opens in one start of EDT and fails in
-the next.
+EDT comes from the public update site `edt.1c.ru`, with no account.
 
 ## The result
 

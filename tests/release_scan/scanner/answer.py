@@ -18,7 +18,8 @@ from .e2e import harness
 
 # Fields that hold a sentence for a person. Only the values a sentence names are compared, not its words.
 PROSE = frozenset({"error", "message", "hint", "note", "notes", "warning", "warnings", "description", "suggestion", "details", "nextStep"})
-TOKEN = re.compile(r"`([^`]+)`|\"([^\"]+)\"|«([^»]+)»|'([^']+)'|([^\W\d]\w*(?:\.\w+)+)|((?<![\w.])[-+]?(?:\d+(?:\.\d+)*|\.\d+)(?:[eE][-+]?\d+)?)")
+# The apostrophe in "can't" is no quote: neither a letter before it opens one nor a letter after it closes one.
+TOKEN = re.compile(r"`([^`]+)`|\"([^\"]+)\"|«([^»]+)»|(?<!\w)'((?:[^']|(?<=\w)'(?=\w))+)'(?!\w)|([^\W\d]\w*(?:\.\w+)+)|((?<![\w.])[-+]?(?:\d+(?:\.\d+)*|\.\d+)(?:[eE][-+]?\d+)?)")
 JAVA = re.compile(r"\b[A-Z]\w*(?:Exception|Error)\b")
 LABEL = re.compile(r"\*\*([^*\n]+?):?\*\*:?")
 BULLET = re.compile(r"\s*([-*+]|\d+[.)])\s+(.*)")
@@ -206,7 +207,7 @@ class Reader:
                 title = line.lstrip("#").strip()
                 self.items = []
                 sections.append([digest("#" + re.sub(r"[0-9]+", "", self.scrub(title))), self.items])
-                self.item("#", self.plain(title))
+                self.item("#", self.plain(f"{len(line) - len(line.lstrip('#'))} {title}"))
             elif line.strip():
                 self.line(line)
         self.words = words

@@ -207,6 +207,21 @@ class Hidden(unittest.TestCase):
         self.assertEqual(codes(result(numbered), result(numbered.replace("1", "2"))), ["value-changed"], "a number in a title")
         self.assertEqual(codes(result(numbered), result(numbered + "\n# Item 2\n\nReady.\n")), ["value-changed"], "one more of the same")
 
+    def test_an_apostrophe_is_no_quote(self) -> None:
+        for old, new in (("Can't find 'Foo'.", "Can't find 'Bar'."), ("Doesn't exist: 'A', isn't 'B'.", "Doesn't exist: 'C', isn't 'B'."), ("Can't read 5 of 'Foo'.", "Can't read 6 of 'Foo'."),
+                         ("The modules' owner is 'Foo'.", "The modules' owner is 'Bar'."), ("Found 'Foo's' in 'A'.", "Found 'Bar's' in 'A'."), ("Found 'the owner's name'.", "Found 'the owner's age'.")):
+            with self.subTest(old=old):
+                self.assertEqual(codes(result(f"# T\n\n{old}\n"), result(f"# T\n\n{new}\n")), ["value-changed"])
+                self.assertEqual(codes(result(structured={"error": old}), result(structured={"error": new})), ["value-changed"])
+        self.assertEqual(codes(result("# T\n\nCan't find 'Foo'.\n"), result("# T\n\nCannot find 'Foo'.\n")), [], "other words around the same value")
+
+    def test_the_level_of_a_heading_counts(self) -> None:
+        text = "# R\n\n## A\n\n`a`\n\n{} B\n\n`b`\n"
+        for form in ("", "prose", "unordered"):
+            with self.subTest(form=form):
+                self.assertEqual(codes(result(text.format("##")), result(text.format("###")), form), ["value-changed"])
+        self.assertEqual(codes(result(text.format("##")), result(text.format("##") + "\n### C\n\n`c`\n")), [], "a new one of another level")
+
     def test_a_list_keeps_the_number_it_starts_at(self) -> None:
         for marker in (".", ")"):
             with self.subTest(marker=marker):
