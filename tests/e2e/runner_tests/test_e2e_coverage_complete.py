@@ -26,6 +26,15 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         self.assertEqual("semantic", self.shards[-1])
         self.assertGreater(len(self.shards), 1)
         self.assertEqual([str(n) for n in range(1, len(self.shards))], self.shards[:-1])
+        workflow = "on:\n  workflow_call:\n    inputs:\n      shards:\n        type: string\n        default: \"[7, 9]\"\n"
+        self.assertEqual(["7", "9", "semantic"], CHECK.expected_shards(workflow))
+
+    def test_coverage_reads_a_run_with_the_default_shards_and_one_dedicated_runner(self):
+        """What the check expects holds only while these two do."""
+        e2e = E2E.read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("        shard: ${{ fromJSON(inputs.shards) }}\n        include:\n          - shard: semantic\n    permissions:\n", e2e)
+        self.assertIn('    workflows: ["E2E 2027.1"]\n', (ROOT / ".github/workflows/coverage.yml").read_text(encoding="utf-8").replace("\r\n", "\n"))
+        self.assertNotIn("shards:", (ROOT / ".github/workflows/e2e-2027.1.yml").read_text(encoding="utf-8"))
 
     def test_the_data_of_every_shard_passes(self):
         self.assertEqual(([], 0), self.result({shard: b"exec" for shard in self.shards}))
@@ -44,7 +53,10 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         self.assertIn('|| echo "::warning title=Coverage::shard ${{ matrix.shard }}: ', "\n".join(dump.splitlines()[:2]))
 
     def test_coverage_checks_the_downloaded_files_before_it_merges_them(self):
-        coverage = (ROOT / ".github/workflows/coverage.yml").read_text(encoding="utf-8")
+        coverage = (ROOT / ".github/workflows/coverage.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+        step = ("      - name: Check that every E2E shard sent its coverage\n"
+                "        run: python3 .github/scripts/check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs\n\n")
+        self.assertEqual(1, coverage.count(step), "the check runs as written, with no condition and failing the job")
         steps = ["path: coverage-execs", "check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs",
                  "Merge unit + e2e coverage"]
         self.assertEqual(steps, sorted((step for step in steps if step in coverage), key=coverage.index))
