@@ -412,6 +412,8 @@ public final class ResourceTextSearch implements IResourceVisitor
     public void scan(IResource folder, Function<List<IFile>, Predicate<IFile>> picker) throws CoreException
     {
         folder.accept(this);
+        // A cancel during the last visit meets no later one.
+        interrupted |= Thread.currentThread().isInterrupted();
         if (!interrupted)
         {
             canMatch = picker.apply(candidates.stream().filter(candidate -> !candidate.template())

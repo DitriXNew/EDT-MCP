@@ -473,7 +473,8 @@ def test_a_search_right_after_a_write_sees_the_new_text():
         marker = "E2EFreshMarker_%d_%s" % (round_number, uuid.uuid4().hex[:8])
         _write_module(fqn, marker, mode="searchReplace", oldSource=previous)
         for text, expected in ((marker, 1), (previous, 0)):
-            found = call("search_in_code", {"projectName": PROJECT, "query": text, "outputMode": "count"})
+            found = follow_pending(call("search_in_code",
+                                        {"projectName": PROJECT, "query": text, "outputMode": "count"}))
             assert_ok(found, "search right after write %d" % round_number)
             assert_contains(found.text, "**Total matching lines:** %d in" % expected,
                             "write %d, %s text" % (round_number, "new" if expected else "old"))
@@ -508,12 +509,13 @@ def test_a_module_the_index_does_not_name_is_not_read():
         _searches_agree(PROJECT, "TEST DEBUG", outputMode="count")
     try:
         _replace_keeping_time(path, changed, stat)
-        indexed = call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX", "outputMode": "count"})
+        indexed = follow_pending(call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX",
+                                                       "outputMode": "count"}))
         assert_ok(indexed, "search through the index")
         assert_not_contains(indexed.text, "**Note:**", "the index answers")
         assert_contains(indexed.text, "**Total matching lines:** 0 in", "the index left the module out")
-        full = call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX", "outputMode": "count",
-                                       "fullScan": True})
+        full = follow_pending(call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX",
+                                                    "outputMode": "count", "fullScan": True}))
         assert_ok(full, "full scan")
         assert_contains(full.text, "**Total matching lines:** 1 in", "a full scan reads the saved file")
     finally:

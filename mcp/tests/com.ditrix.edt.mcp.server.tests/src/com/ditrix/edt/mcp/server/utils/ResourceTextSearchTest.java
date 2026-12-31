@@ -174,6 +174,23 @@ public class ResourceTextSearchTest
         assertEquals(1, search.getTotalMatches());
     }
 
+    /** A cancel while the walk visits its last file asks nothing about the modules. */
+    @Test
+    public void testACancelDuringTheLastVisitAsksNothing() throws CoreException
+    {
+        fixture.file("src/Reports/Zeta/Templates/Notes/Template.txt", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(literal("needle", false), null, null, 100, 0, //$NON-NLS-1$
+            true, path -> {
+                Thread.currentThread().interrupt();
+                return true;
+            });
+        search.scan(fixture.project().findMember("src"), modules -> { //$NON-NLS-1$
+            throw new AssertionError("the modules were picked"); //$NON-NLS-1$
+        });
+
+        assertTrue(search.wasInterrupted());
+    }
+
     /** A search cancelled while the modules were being picked reads none of them. */
     @Test
     public void testACancelWhileTheModulesArePickedReadsNothing() throws CoreException
