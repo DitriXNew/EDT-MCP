@@ -29,6 +29,14 @@ SENTENCE, CODE, ITEM, ROWS = UNNAMED = ("sentence", "code", "item", "rows")
 TABLE = "table"
 QUOTED = json.encoder.encode_basestring_ascii  # what json.dumps() makes of a text
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+def unpiped(line: str) -> list[str]:
+    """The cells of a table row that leaves out its outer pipes; none for a heading, list item or quote, or a line with no pipe."""
+    text = line.strip()
+    if text.startswith(("#", ">")) or re.match(r"(?:[-*+]|\d+[.)])\s", text) or not re.search(r"(?<!\\)\|", text):
+        return []
+    return harness.split_markdown_row(("" if text.startswith("|") else "| ") + text + ("" if re.search(r"(?<!\\)\|$", text) else " |"))
+
+
 RULE = re.compile(r"\s*\|?(?:\s*:?-{3,}:?\s*\|)*\s*:?-{3,}:?\s*\|?\s*$")
 
 
@@ -197,8 +205,11 @@ class Reader:
                 fence, code = "", []
                 continue
             cells = harness.split_markdown_row(line)
-            if not cells and not mark and re.search(r"(?<!\\)\|", line) and (bare if table is not None else n + 1 < len(lines) and RULE.match(lines[n + 1]) is not None):
-                cells = harness.split_markdown_row(f"| {line.strip()} |")  # a table may leave out its outer pipes
+            if not cells and not mark:  # a table may leave out its outer pipes
+                if table is not None:
+                    cells = unpiped(line) if bare else []
+                elif n + 1 < len(lines) and RULE.match(lines[n + 1]) and len(unpiped(lines[n + 1])) == len(unpiped(line)) > 0:
+                    cells = unpiped(line)
             if table is not None and not cells:
                 self.table(*table)
                 table = None

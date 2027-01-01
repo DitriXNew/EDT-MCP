@@ -142,7 +142,7 @@ def contract(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[dict], Co
             elif now.get("outputSchema") is None:
                 add(tool, "output-schema-removed")
             elif lost_output(was["outputSchema"], now["outputSchema"]):
-                add(tool, "output-schema-changed", now=bare(now["outputSchema"]))
+                add(tool, "output-schema-changed", now=canonical(now["outputSchema"]))
             else:
                 more["output_fields_added"] += 1
         hints = lambda t: {k: v for k, v in (t.get("annotations") or {}).items() if k != "title"}  # noqa: E731
@@ -158,9 +158,9 @@ def contract(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[dict], Co
 def lost_output(old: object, new: object) -> bool:
     """Whether an answer schema promises less than it did, or something else. Fields that only came on top do not count."""
     if not isinstance(old, dict) or not isinstance(new, dict):
-        return bare(old) != bare(new)
+        return canonical(old) != canonical(new)
     keys = (bare(old).keys() | bare(new).keys()) - {"properties", "required", "items", "additionalProperties"}  # type: ignore[union-attr]
-    if any(canonical(bare(old).get(k)) != canonical(bare(new).get(k)) for k in keys):  # type: ignore[union-attr]
+    if any(canonical(old).get(k) != canonical(new).get(k) for k in keys):  # type: ignore[union-attr]
         return True
     if set(old.get("required") or []) - set(new.get("required") or []):
         return True

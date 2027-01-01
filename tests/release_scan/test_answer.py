@@ -443,6 +443,13 @@ class Texts(unittest.TestCase):
                 self.assertEqual(codes(result(table.format("x", "y")), result(table.format("y", "x")), form), ["order-changed"] if form == "" else ["value-changed"])
                 self.assertIn("part-missing", codes(result(table.format("x", "y")), result("# T\n\nName\n---\nA\nB\n"), form))
                 self.assertEqual(codes(result(table.format("x", "y")), result(table.format("x", "y")), form), [])
+                self.assertEqual(codes(result("# T\n\nN | K |\n--- | --- |\nA | 1 |\n"), result("# T\n\n| N | K |\n| --- | --- |\n| A | 1 |\n"), form), [], "a pipe at one end only")
+        for name, old, new in (("a sentence over a rule", "# T\n\nUse a | b here\n---\n", "# T\n\nUse a | b there\n---\n"),
+                               ("a heading over a rule", "# T\n\n## Mode a|b\n---\n", "# T\n\n## Mode a|b\n\n---\n"),
+                               ("a list item over a rule", "# T\n\n- **Type:** a | b\n\n---\n", "# T\n\n- **Type:** a | b\n---\n"),
+                               ("a heading after the table", "# T\n\nN | K\n--- | ---\nA | 1\n## x | y\n", "# T\n\nN | K\n--- | ---\nA | 1\n\n## x | y\n")):
+            with self.subTest(name):
+                self.assertEqual(codes(result(old), result(new)), [], "no table")
 
     def test_the_spaces_that_end_a_line_of_code_count(self) -> None:
         block = "# T\n\n```bsl\ns = \"Alpha{}\n|Beta\";\n```\n"
