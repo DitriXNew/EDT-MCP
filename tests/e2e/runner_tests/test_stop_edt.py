@@ -336,20 +336,17 @@ class StopEdtTest(unittest.TestCase):
 
     def test_an_edt_that_fails_before_it_answers_ends_the_wait_for_it_with_its_code(self):
         """The launch lines of each workflow and the wait for the server after them, run as written."""
-        for case, payload in (("what it had started runs on", 'sleep 300 &\necho $! >> "$PIDS"\ntouch "$PIDS.exiting"\nexit 13\n'),
-                              ("it left nothing", 'touch "$PIDS.exiting"\nexit 13\n')):
+        for case, payload in (("what it had started runs on", 'sleep 300 &\necho $! >> "$PIDS"\nexit 13\n'), ("it left nothing", "exit 13\n")):
             for workflow in (".github/workflows/e2e-tests.yml", ".github/actions/setup-edt/action.yml"):
                 with self.subTest(case, workflow=workflow):
-                    # The server "answers" the twentieth probe, so a wait that does not see the exit ends as well. A probe
-                    # counts from EDT's exit on: how long the scope and EDT take to start is not what is checked here.
-                    launched, written, pids = self.launch(workflow, payload, r'wait_for_edt "\$edt_pid" .*',
-                                                          curl='[ -e "$PIDS.exiting" ] || exit 1\necho >> "$PIDS.probes"\n[ "$(wc -l < "$PIDS.probes")" -ge 20 ]\n')
+                    # The server never answers, so nothing ends the wait but seeing that EDT is gone: a wait that does not
+                    # see it goes on to the end of its rounds, which this run does not wait for. No time is measured here:
+                    # how soon the scope ends after EDT is RunTest's, over its clock, and that the wait ends in the round
+                    # EDT is gone in is test_wait_edt.py's.
+                    launched, written, pids = self.launch(workflow, payload, r'wait_for_edt "\$edt_pid" .*', curl="exit 1\n")
                     out = self.stop_step(workflow, {"PATH": os.environ["PATH"], "edt_scope": written["edt_scope"]})
                     self.assertIn("::error::MCP server on :8765 did not come up: EDT exited with code 13\n", launched.stdout)
                     self.assertEqual(1, launched.returncode, launched.stderr)
-                    probes = Path("%s.probes" % pids)
-                    asked = len(probes.read_text().splitlines()) if probes.exists() else 0
-                    self.assertLessEqual(asked, 6, "the wait ends at a probe soon after EDT's exit, not when the server answers")
                     self.assertEqual("[edt] nothing to stop: EDT has already exited\n", out)
                     self.assertEqual([], [p for p in numbers(pids) + [int(written["edt_pid"])] if alive(p)], out)
 
@@ -741,6 +738,14 @@ class RunTest(unittest.TestCase):
                 (first, jvm, _), (second, helper, _) = kernel.signals
                 self.assertEqual((300, 400), (jvm, helper), "a JVM that is left first, as when EDT is stopped")
                 self.assertAlmostEqual(5, first - 1000, delta=0.3, msg="and nobody while EDT ran")
+
+    def test_the_scope_of_an_edt_that_ended_by_itself_ends_within_three_polls(self):
+        # The wait for the server looks at the scope, not at EDT: it can see EDT's exit once the scope has ended.
+        for case, left in (("it left nothing", {}), ("what it had started ends when asked", {400: ["helper", 200, 0]})):
+            with self.subTest(case):
+                code, kernel, _ = self.ran({200: ["xvfb-run", 0, None], **left}, exits={200: (5, 13 << 8)})
+                self.assertEqual(13, code)
+                self.assertAlmostEqual(5, kernel.now - 1000, delta=0.3, msg="run() returns within three polls of EDT's exit")
 
     def test_only_edt_tells_the_code_and_the_end(self):
         code, kernel, _ = self.ran({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, None]}, exits={400: (2, 7 << 8), 200: (5, 13 << 8)})
