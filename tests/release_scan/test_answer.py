@@ -444,6 +444,8 @@ class Texts(unittest.TestCase):
                 self.assertIn("part-missing", codes(result(table.format("x", "y")), result("# T\n\nName\n---\nA\nB\n"), form))
                 self.assertEqual(codes(result(table.format("x", "y")), result(table.format("x", "y")), form), [])
                 self.assertEqual(codes(result("# T\n\nN | K |\n--- | --- |\nA | 1 |\n"), result("# T\n\n| N | K |\n| --- | --- |\n| A | 1 |\n"), form), [], "a pipe at one end only")
+                mixed = "# T\n\n| Name | Kind |\n|---|---|\nA | {}\nB | y\n"
+                self.assertEqual(codes(result(mixed.format("x")), result(mixed.format("z")), form), ["value-changed"], "rows without pipes under titles with them")
         for name, old, new in (("a sentence over a rule", "# T\n\nUse a | b here\n---\n", "# T\n\nUse a | b there\n---\n"),
                                ("a heading over a rule", "# T\n\n## Mode a|b\n---\n", "# T\n\n## Mode a|b\n\n---\n"),
                                ("a list item over a rule", "# T\n\n- **Type:** a | b\n\n---\n", "# T\n\n- **Type:** a | b\n---\n"),

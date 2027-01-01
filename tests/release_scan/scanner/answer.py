@@ -207,7 +207,7 @@ class Reader:
             cells = harness.split_markdown_row(line)
             if not cells and not mark:  # a table may leave out its outer pipes
                 if table is not None:
-                    cells = unpiped(line) if bare else []
+                    cells = unpiped(line) if bare or table[0] else []  # under titles a row may leave out its pipes
                 elif n + 1 < len(lines) and RULE.match(lines[n + 1]) and len(unpiped(lines[n + 1])) == len(unpiped(line)) > 0:
                     cells = unpiped(line)
             if table is not None and not cells:

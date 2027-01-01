@@ -31,14 +31,14 @@ def sealed(tools: dict[str, dict]) -> dict[str, dict]:
     keep = lambda name: name if NAME.fullmatch(name) else digest(name)  # noqa: E731
 
     def setwise(value: object) -> object:
-        """A schema kept whole, with its enums and lists of types, which promise sets, in one order."""
+        """A schema kept whole without its texts, with its enums and lists of types, which promise sets, in one order."""
         if isinstance(value, list):
             return [setwise(m) for m in value]
         if not isinstance(value, dict):
             return value
         return {k: sorted(json.dumps(m, sort_keys=True) for m in v) if k in ("enum", "type") and isinstance(v, list) else
                 {n: setwise(s) for n, s in v.items()} if k in ("properties", "$defs", "definitions", "patternProperties", "dependentSchemas") and isinstance(v, dict) else
-                setwise(v) if k in SUBSCHEMAS else v for k, v in value.items()}
+                setwise(v) if k in SUBSCHEMAS else v for k, v in value.items() if k not in TEXTS}
 
     def schema(value: object) -> object:
         if not isinstance(value, dict):

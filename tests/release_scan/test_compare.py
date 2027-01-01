@@ -76,6 +76,9 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "y"]}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["y", "x"]}}}]}), None),
             (tool({}, outputSchema={"type": "object", "$defs": {"d": {"type": ["string", "null"]}}}), tool({}, outputSchema={"type": "object", "$defs": {"d": {"type": ["null", "string"]}}}), None),
             (tool({}, outputSchema={"type": "array", "items": [{"type": ["string", "null"]}]}), tool({}, outputSchema={"type": "array", "items": [{"type": ["null", "string"]}]}), None),
+            (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {**TEXT, "description": "one"}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {**TEXT, "description": "two"}}}]}), None),
+            (tool({}, outputSchema={"type": "object", "$defs": {"d": {**TEXT, "title": "one"}}}), tool({}, outputSchema={"type": "object", "$defs": {"d": {**TEXT, "title": "two"}}}), None),
+            (tool({}, outputSchema={"type": "array", "items": [{**TEXT, "description": "one"}]}), tool({}, outputSchema={"type": "array", "items": [{**TEXT, "description": "two"}]}), None),
             (tool({}, outputSchema={"type": "object", "properties": {}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), "output_fields_added"),
         ]:
             with self.subTest(new=new):
