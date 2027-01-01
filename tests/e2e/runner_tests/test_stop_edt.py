@@ -819,6 +819,12 @@ class RunTest(unittest.TestCase):
                 self.assertEqual((300, 200), (jvm, wrapper))
                 self.assertAlmostEqual(1 + 3 + 2, second - first, delta=0.3, msg="two seconds from the poll that found the JVM gone")
 
+    def test_a_jvm_that_comes_back_holds_the_time_to_clean_up_again(self):
+        # The first JVM is gone at 1, another runs from 2 to 3: what is left is asked two seconds after the second is gone.
+        kernel, _ = self.stopped({200: ["xvfb-run", 0, 0.1], 300: ["java", 200, 1]}, {2: {301: ["java", 200, 1]}})
+        asked = {pid: when for when, pid, _ in kernel.signals}
+        self.assertAlmostEqual(1 + 2, asked[200] - asked[301], delta=0.3)
+
     def test_what_cleans_up_after_a_wrapper_that_was_asked_has_time_for_it(self):
         kernel, _ = self.stopped({200: ["xvfb-run", 0, 0.5]}, {0.3: {210: ["rm", 0, 0.1]}})
         (first, one, _), (second, other, _) = kernel.signals
