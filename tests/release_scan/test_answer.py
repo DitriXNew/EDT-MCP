@@ -457,6 +457,21 @@ class Texts(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(codes(result(old), result(new)), [], "no table")
 
+    def test_a_row_may_leave_out_its_last_pipe_only(self) -> None:
+        table = "# T\n\n| Parameter | Description |\n|---|---|\n| {} | text\n"
+        for form in ("", "unordered", "prose"):
+            with self.subTest(form=form):
+                self.assertEqual(codes(result(table.format("oldName")), result(table.format("newName")), form), ["value-changed"])
+                self.assertEqual(codes(result(table.format("A")), result(table.format("A").replace("text\n", "text |\n")), form), [])
+
+    def test_a_colon_of_a_labelled_value_counts(self) -> None:
+        for old, new in (("**Drive:** C:", "**Drive:** C"), ("**Delimiter:** :", "**Delimiter:**"), ("**Drive:** :C", "**Drive:** C")):
+            with self.subTest(old=old):
+                self.assertEqual(codes(result(f"# T\n\n{old}\n"), result(f"# T\n\n{new}\n")), ["value-changed"])
+        for old in ("**Drive**: C", "**Drive** : C", "**Drive:**C"):
+            with self.subTest(old=old):
+                self.assertEqual(codes(result(f"# T\n\n{old}\n"), result("# T\n\n**Drive:** C\n")), [], "the colon of the label")
+
     def test_a_heading_indented_by_up_to_three_spaces_is_a_heading(self) -> None:
         text = "# Summary\n\n  ## Objects\n\nFound 2.\n"
         for form in ("", "unordered", "prose"):

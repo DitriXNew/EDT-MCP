@@ -205,6 +205,8 @@ class Reader:
                 fence, code = "", []
                 continue
             cells = harness.split_markdown_row(line)
+            if cells and not re.search(r"(?<!\\)\|\s*$", line):  # a row may leave out its last pipe only
+                cells = unpiped(line)
             if not cells and not mark:  # a table may leave out its outer pipes
                 if table is not None:
                     cells = unpiped(line) if table[0] else []  # under titles a row may leave out its pipes
@@ -266,7 +268,8 @@ class Reader:
             self.told(lead, depth)
         for i, label in enumerate(labels):
             end = labels[i + 1].start() if i + 1 < len(labels) else len(line)
-            self.item(f"/{depth}/{self.scrub(label[1])}", self.plain(line[label.end():end].strip(" :\t")))
+            value = line[label.end():end].strip(" \t")  # a colon of the value is part of it
+            self.item(f"/{depth}/{self.scrub(label[1])}", self.plain(value if ":" in label[0] else value.removeprefix(":").lstrip(" \t")))
         return None
 
     def told(self, text: str, depth: int) -> None:
