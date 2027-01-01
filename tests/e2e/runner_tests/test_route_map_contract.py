@@ -20,7 +20,10 @@ class RouteMapIntegrationContractTest(unittest.TestCase):
     def test_e2e_installs_and_keys_the_serializer_feature(self):
         text = (ROOT / ".github/workflows/e2e-tests.yml").read_text(encoding="utf-8")
         self.require('BP_SCHEME_IU: "' + IU + '"', text)
-        cache = text.split("H=$(printf", 1)[1].split("| sha256sum", 1)[0]
+        # the base cache key is computed by a script that both jobs restoring the base call
+        self.require(".github/scripts/edt-base-key.sh", text)
+        key = (ROOT / ".github/scripts/edt-base-key.sh").read_text(encoding="utf-8")
+        cache = key.split("H=$(printf", 1)[1].split("| sha256sum", 1)[0]
         self.require('"$BP_SCHEME_IU"', cache)
         self.require('IUS="$IUS,$BP_SCHEME_IU"', text)
         self.assertEqual(len(re.findall(r"%s", cache)), len(re.findall(r'"\$[A-Z][A-Z0-9_]*"', cache)))
