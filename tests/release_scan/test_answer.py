@@ -434,6 +434,19 @@ class Texts(unittest.TestCase):
         guide = "# tool\n\nLong text about `x`.\n\n| Parameter | Description |\n|---|---|\n| fqn | the object |\n"
         self.assertEqual(codes(result(guide), result(guide.replace("Long text about `x`", "Another `y`").replace("the object", "one object")), "prose"), [])
         self.assertEqual(codes(result(guide), result(guide.replace("| fqn |", "| name |")), "prose"), ["value-changed"])
+        self.assertEqual(codes(result("Took 17 ms in X"), result("Took 18 ms in X"), "prose"), [], "a text of one sentence and no heading")
+
+    def test_a_table_may_leave_out_its_outer_pipes(self) -> None:
+        table = "# T\n\nName | Kind\n--- | ---\nA | {}\nB | {}\n"
+        for form in ("", "unordered"):
+            with self.subTest(form=form):
+                self.assertEqual(codes(result(table.format("x", "y")), result(table.format("y", "x")), form), ["order-changed"] if form == "" else ["value-changed"])
+                self.assertIn("part-missing", codes(result(table.format("x", "y")), result("# T\n\nName\n---\nA\nB\n"), form))
+                self.assertEqual(codes(result(table.format("x", "y")), result(table.format("x", "y")), form), [])
+
+    def test_the_spaces_that_end_a_line_of_code_count(self) -> None:
+        block = "# T\n\n```bsl\ns = \"Alpha{}\n|Beta\";\n```\n"
+        self.assertEqual(codes(result(block.format("  ")), result(block.format(""))), ["value-changed"])
 
 
 class Noise(unittest.TestCase):

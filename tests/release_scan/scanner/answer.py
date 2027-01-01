@@ -58,7 +58,7 @@ class Reader:
         self.said = bool(members)
         for item in result.get("content") or []:
             self.content(item, structured)
-        if self.words and not self.said:  # one sentence is all of the answer: then it is what the answer says
+        if self.words and not self.said and not self.prose:  # one sentence is all of the answer: then it is what the answer says
             self.fact("sentence", self.words[0])
         if result.get("isError"):  # a client tells a failure by this flag, whatever the payload says
             self.fact("isError", "true")
@@ -184,19 +184,21 @@ class Reader:
             for line in lines[1:at - 1]:
                 key, colon, value = line.partition(":")
                 self.item(f"/front/{key.strip()}" if colon else ITEM, self.plain(value.strip() if colon else line))
-        table, fence, code = None, "", []
+        table, fence, code, bare = None, "", [], False
         for n in range(at, len(lines) + 1):
             line = lines[n] if n < len(lines) else ""
             mark = re.match(r"\s*(`{3,}|~{3,})", line)
             if fence:
                 if n < len(lines) and not (mark and line.strip() == fence):
-                    code.append(digest(self.scrub(line.rstrip())))
+                    code.append(digest(self.scrub(line)))
                     continue
                 if not self.prose:
                     self.item(CODE, ["code", code])
                 fence, code = "", []
                 continue
             cells = harness.split_markdown_row(line)
+            if not cells and not mark and re.search(r"(?<!\\)\|", line) and (bare if table is not None else n + 1 < len(lines) and RULE.match(lines[n + 1]) is not None):
+                cells = harness.split_markdown_row(f"| {line.strip()} |")  # a table may leave out its outer pipes
             if table is not None and not cells:
                 self.table(*table)
                 table = None
@@ -206,6 +208,7 @@ class Reader:
             elif cells and table is None:
                 titled = n + 1 < len(lines) and RULE.match(lines[n + 1]) is not None
                 table = (cells if titled else [], [] if titled else [cells])
+                bare = not line.strip().startswith("|")
             elif cells:
                 if not RULE.match(line):
                     table[1].append(cells)

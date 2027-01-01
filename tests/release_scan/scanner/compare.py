@@ -136,7 +136,7 @@ def contract(old: dict[str, dict], new: dict[str, dict]) -> tuple[list[dict], Co
         top = lambda s: {k: v for k, v in s.items() if k not in ("properties", "required")}  # noqa: E731
         for code in narrowed(top(a), top(b)):
             add(tool, code, now=top(b))
-        if bare(was.get("outputSchema")) != bare(now.get("outputSchema")):
+        if canonical(was.get("outputSchema")) != canonical(now.get("outputSchema")):
             if was.get("outputSchema") is None:
                 more["output_schemas_added"] += 1
             elif now.get("outputSchema") is None:
@@ -160,7 +160,7 @@ def lost_output(old: object, new: object) -> bool:
     if not isinstance(old, dict) or not isinstance(new, dict):
         return bare(old) != bare(new)
     keys = (bare(old).keys() | bare(new).keys()) - {"properties", "required", "items", "additionalProperties"}  # type: ignore[union-attr]
-    if any(bare(old).get(k) != bare(new).get(k) for k in keys):  # type: ignore[union-attr]
+    if any(canonical(bare(old).get(k)) != canonical(bare(new).get(k)) for k in keys):  # type: ignore[union-attr]
         return True
     if set(old.get("required") or []) - set(new.get("required") or []):
         return True
@@ -168,6 +168,17 @@ def lost_output(old: object, new: object) -> bool:
     if any(name not in now or lost_output(was[name], now[name]) for name in was):
         return True
     return "items" in old and ("items" not in new or lost_output(old["items"], new["items"]))
+
+
+def canonical(schema: object) -> object:
+    """A schema without its texts, where an enum or a list of types, which promise a set, are in one order."""
+    schema = bare(schema)
+    if isinstance(schema, list):
+        return [canonical(m) for m in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {k: sorted(json.dumps(m, sort_keys=True) for m in v) if k in ("enum", "type") and isinstance(v, list) else
+            {n: canonical(m) for n, m in v.items()} if k == "properties" and isinstance(v, dict) else canonical(v) for k, v in schema.items()}
 
 
 def texts(schema: object, place: str = "") -> dict[str, object]:

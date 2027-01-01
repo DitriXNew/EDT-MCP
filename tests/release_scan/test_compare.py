@@ -49,6 +49,7 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), tool({}), [("output-schema-removed", "")]),
             (tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), tool({}, outputSchema={"type": "object", "properties": {"a": NUMBER}}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "required": ["a"], "properties": {"a": TEXT}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), [("output-schema-changed", "")]),
+            (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "y"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "z"]}}}), [("output-schema-changed", "")]),
             (tool({}, annotations={"readOnlyHint": True}), tool({}, annotations={"readOnlyHint": False}), [("annotations-changed", "")]),
         ]:
             with self.subTest(want=want, new=new):
@@ -67,6 +68,8 @@ class Contract(unittest.TestCase):
             (tool({"a": TEXT}), tool({"a": {**TEXT, "description": "text"}}), None),
             (tool({"a": {**TEXT, "description": "one"}}), tool({"a": {**TEXT, "description": "two"}}), "descriptions_changed"),
             (tool({}), tool({}, outputSchema={"type": "object"}), "output_schemas_added"),
+            (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["help", "modify", "read"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["read", "help", "modify"]}}}), None),
+            (tool({}, outputSchema={"type": "object", "properties": {"a": {"type": ["string", "null"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {"type": ["null", "string"]}}}), None),
             (tool({}, outputSchema={"type": "object", "properties": {}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), "output_fields_added"),
         ]:
             with self.subTest(new=new):
