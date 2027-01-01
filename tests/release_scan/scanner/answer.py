@@ -223,7 +223,7 @@ class Reader:
             elif cells:
                 if not (n == head + 1 and RULE.match(line)):  # only the row under the titles is their delimiter
                     table[1].append(cells)
-            elif re.match(r" {0,3}#", line):  # a heading may be indented by up to three spaces
+            elif re.match(r"#| {1,3}#{1,6}(?:\s|$)", line):  # a heading may be indented by up to three spaces
                 line = line.lstrip(" ")
                 title = line.lstrip("#").strip()
                 self.items = []

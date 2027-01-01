@@ -51,6 +51,7 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "required": ["a"], "properties": {"a": TEXT}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "y"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "z"]}}}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "y"]}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "z"]}}}]}), [("output-schema-changed", "")]),
+            (tool({}, outputSchema={"type": "object", "allOf": [{"const": {"enum": ["x", "y"]}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"const": {"enum": ["y", "x"]}}]}), [("output-schema-changed", "")]),
             (tool({}, annotations={"readOnlyHint": True}), tool({}, annotations={"readOnlyHint": False}), [("annotations-changed", "")]),
         ]:
             with self.subTest(want=want, new=new):

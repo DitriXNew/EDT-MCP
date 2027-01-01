@@ -460,11 +460,16 @@ class Texts(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertEqual(codes(result(text), result(text.replace("Objects", "Items")), form), ["part-missing"])
                 self.assertEqual(codes(result(text), result(text.replace("## Objects", "### Objects")), form), ["value-changed"])
+        for line in ("  #tag of one", "    # code of one"):
+            with self.subTest(line):
+                self.assertEqual(codes(result(f"# T\n\n{line}\n"), result(f"# T\n\n{line.replace('one', 'two')}\n")), [], "no heading")
 
     def test_a_row_of_dashes_below_the_delimiter_is_a_row(self) -> None:
         for table in ("# T\n\n| N | K |\n|---|---|\n| A | x |\n| --- | --- |\n| B | y |\n", "# T\n\nN | K\n--- | ---\nA | x\n--- | ---\nB | y\n"):
             with self.subTest(table=table):
                 self.assertNotEqual(codes(result(table), result(table.replace("x |\n| --- | --- |\n", "x |\n").replace("x\n--- | ---\n", "x\n"))), [])
+        table = "# T\n\n| N | K |\n{}\n| A | x |\n"
+        self.assertEqual(codes(result(table.format("|---|---|")), result(table.format("| :--- | ---: |"))), [], "the delimiter row is no row")
 
     def test_the_spaces_that_end_a_line_of_code_count(self) -> None:
         block = "# T\n\n```bsl\ns = \"Alpha{}\n|Beta\";\n```\n"
