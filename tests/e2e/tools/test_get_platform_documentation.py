@@ -49,7 +49,7 @@ import uuid
 from harness import (
     E2ESkip, call, import_xml_call, rooted,
     assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, wait_for_project_ready, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, wait_for_named_projects_ready, PROJECT,
 )
 
 
@@ -932,7 +932,8 @@ def test_a_builtin_is_searched_in_the_platform_version_of_the_named_project():
     try:
         created = call("create_project", {"projectKind": "configuration", "name": older, "version": "8.3.27"})
         assert_ok(created, "a project of an older platform version")
-        wait_for_project_ready()
+        states = wait_for_named_projects_ready([older, PROJECT], ctx="the two platform versions")
+        assert states.get(older) == states.get(PROJECT) == "ready", states
         found = call("get_platform_documentation", dict(arguments, projectName=PROJECT))
         assert_ok(found, "the function exists in the version of " + PROJECT)
         assert_contains(found.text, "# " + name, "resolved builtin heading")
@@ -941,5 +942,10 @@ def test_a_builtin_is_searched_in_the_platform_version_of_the_named_project():
         assert_error_quality(missed, names=[name, "Searched platform version 8.3.27"], suggests=["projectName"],
                              ctx="the miss names the version that was searched")
     finally:
-        call("delete_project", {"projectName": older, "deleteContent": True, "confirm": True})
+        removed = call("delete_project", {"projectName": older, "deleteContent": True, "confirm": True})
+    # After the finally block, so a failed cleanup cannot hide the failure of the test itself.
+    assert_ok(removed, "remove the temporary project")
+    left = call("list_projects", {"format": "json"})
+    assert_ok(left, "list the projects after the cleanup")
+    assert older not in [row["name"] for row in left.structured["projects"]], "the temporary project is still there"
     assert_no_diff("the fixture must be untouched after the round-trip")
