@@ -52,6 +52,8 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "y"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "z"]}}}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "y"]}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "z"]}}}]}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "allOf": [{"const": {"enum": ["x", "y"]}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"const": {"enum": ["y", "x"]}}]}), [("output-schema-changed", "")]),
+            (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"description": TEXT, "k": TEXT}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"k": TEXT}}]}), [("output-schema-changed", "")]),
+            (tool({}, outputSchema={"type": "object", "$defs": {"title": TEXT}}), tool({}, outputSchema={"type": "object", "$defs": {"title": NUMBER}}), [("output-schema-changed", "")]),
             (tool({}, annotations={"readOnlyHint": True}), tool({}, annotations={"readOnlyHint": False}), [("annotations-changed", "")]),
         ]:
             with self.subTest(want=want, new=new):
@@ -79,6 +81,7 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {**TEXT, "description": "one"}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {**TEXT, "description": "two"}}}]}), None),
             (tool({}, outputSchema={"type": "object", "$defs": {"d": {**TEXT, "title": "one"}}}), tool({}, outputSchema={"type": "object", "$defs": {"d": {**TEXT, "title": "two"}}}), None),
             (tool({}, outputSchema={"type": "array", "items": [{**TEXT, "description": "one"}]}), tool({}, outputSchema={"type": "array", "items": [{**TEXT, "description": "two"}]}), None),
+            (tool({}, outputSchema={"type": "object", "allOf": [{**TEXT, "examples": ["one"], "$comment": "one", "$id": "one", "$schema": "one"}]}), tool({}, outputSchema={"type": "object", "allOf": [{**TEXT, "examples": ["two"], "$comment": "two", "$id": "two", "$schema": "two"}]}), None),
             (tool({}, outputSchema={"type": "object", "properties": {}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), "output_fields_added"),
         ]:
             with self.subTest(new=new):

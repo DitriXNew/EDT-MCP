@@ -452,6 +452,7 @@ class Texts(unittest.TestCase):
                                ("two lines with as many cells and no delimiter row", "# T\n\nA | b\nC | d\n", "# T\n\nA | b\nC | e\n"),
                                ("a list item over a delimiter row", "# T\n\n- a | b\n--- | ---\n", "# T\n\n- a | b\n\n--- | ---\n"),
                                ("a quote over a delimiter row", "# T\n\n> a | b\n--- | ---\n", "# T\n\n> a | b\n\n--- | ---\n"),
+                               ("a line with a pipe under a row with pipes and no delimiter row", "# T\n\n| A | x |\nUse a | b here\n", "# T\n\n| A | x |\n\nUse a | b here\n"),
                                ("a heading after the table", "# T\n\nN | K\n--- | ---\nA | 1\n## x | y\n", "# T\n\nN | K\n--- | ---\nA | 1\n\n## x | y\n")):
             with self.subTest(name):
                 self.assertEqual(codes(result(old), result(new)), [], "no table")

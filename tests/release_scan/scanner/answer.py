@@ -192,7 +192,7 @@ class Reader:
             for line in lines[1:at - 1]:
                 key, colon, value = line.partition(":")
                 self.item(f"/front/{key.strip()}" if colon else ITEM, self.plain(value.strip() if colon else line))
-        table, fence, code, bare = None, "", [], False
+        table, fence, code = None, "", []
         for n in range(at, len(lines) + 1):
             line = lines[n] if n < len(lines) else ""
             mark = re.match(r"\s*(`{3,}|~{3,})", line)
@@ -207,7 +207,7 @@ class Reader:
             cells = harness.split_markdown_row(line)
             if not cells and not mark:  # a table may leave out its outer pipes
                 if table is not None:
-                    cells = unpiped(line) if bare or table[0] else []  # under titles a row may leave out its pipes
+                    cells = unpiped(line) if table[0] else []  # under titles a row may leave out its pipes
                 elif n + 1 < len(lines) and RULE.match(lines[n + 1]) and len(unpiped(lines[n + 1])) == len(unpiped(line)) > 0:
                     cells = unpiped(line)
             if table is not None and not cells:
@@ -219,7 +219,7 @@ class Reader:
             elif cells and table is None:
                 titled = n + 1 < len(lines) and RULE.match(lines[n + 1]) is not None
                 table = (cells if titled else [], [] if titled else [cells])
-                bare, head = not line.strip().startswith("|"), n
+                head = n
             elif cells:
                 if not (n == head + 1 and RULE.match(line)):  # only the row under the titles is their delimiter
                     table[1].append(cells)
