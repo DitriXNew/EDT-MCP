@@ -463,14 +463,17 @@ class Texts(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertEqual(codes(result(table.format("oldName")), result(table.format("newName")), form), ["value-changed"])
                 self.assertEqual(codes(result(table.format("A")), result(table.format("A").replace("text\n", "text |\n")), form), [])
+                self.assertEqual(codes(result(table.format("A").replace("text\n", "b \\|\n")), result(table.format("A").replace("text\n", "b \\| |\n")), form), [], "a cell that ends with an escaped pipe")
+                self.assertEqual(codes(result(table.format("A")), result(table.format("A").replace("Description |", "Description")), form), [], "titles without their last pipe")
 
     def test_a_colon_of_a_labelled_value_counts(self) -> None:
-        for old, new in (("**Drive:** C:", "**Drive:** C"), ("**Delimiter:** :", "**Delimiter:**"), ("**Drive:** :C", "**Drive:** C")):
+        for old, new in (("**Drive:** C:", "**Drive:** C"), ("**Delimiter:** :", "**Delimiter:**"), ("**Drive:** :C", "**Drive:** C"), ("**Drive** :: C", "**Drive** : C")):
             with self.subTest(old=old):
                 self.assertEqual(codes(result(f"# T\n\n{old}\n"), result(f"# T\n\n{new}\n")), ["value-changed"])
         for old in ("**Drive**: C", "**Drive** : C", "**Drive:**C"):
             with self.subTest(old=old):
                 self.assertEqual(codes(result(f"# T\n\n{old}\n"), result("# T\n\n**Drive:** C\n")), [], "the colon of the label")
+        self.assertEqual(codes(result("# T\n\n**At 12:30** : C\n"), result("# T\n\n**At 12:30**: C\n")), [], "a colon inside the name is not the colon of the label")
 
     def test_a_heading_indented_by_up_to_three_spaces_is_a_heading(self) -> None:
         text = "# Summary\n\n  ## Objects\n\nFound 2.\n"

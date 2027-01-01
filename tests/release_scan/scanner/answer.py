@@ -269,7 +269,7 @@ class Reader:
         for i, label in enumerate(labels):
             end = labels[i + 1].start() if i + 1 < len(labels) else len(line)
             value = line[label.end():end].strip(" \t")  # a colon of the value is part of it
-            self.item(f"/{depth}/{self.scrub(label[1])}", self.plain(value if ":" in label[0] else value.removeprefix(":").lstrip(" \t")))
+            self.item(f"/{depth}/{self.scrub(label[1])}", self.plain(value if label[0].rstrip("*").endswith(":") else value.removeprefix(":").lstrip(" \t")))
         return None
 
     def told(self, text: str, depth: int) -> None:
