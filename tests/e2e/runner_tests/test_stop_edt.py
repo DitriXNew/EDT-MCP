@@ -336,12 +336,14 @@ class StopEdtTest(unittest.TestCase):
 
     def test_an_edt_that_fails_before_it_answers_ends_the_wait_for_it_with_its_code(self):
         """The launch lines of each workflow and the wait for the server after them, run as written."""
-        for case, payload in (("what it had started runs on", 'sleep 300 &\necho $! >> "$PIDS"\nexit 13\n'), ("it left nothing", "exit 13\n")):
+        for case, payload in (("what it had started runs on", 'sleep 300 &\necho $! >> "$PIDS"\ntouch "$PIDS.exiting"\nexit 13\n'),
+                              ("it left nothing", 'touch "$PIDS.exiting"\nexit 13\n')):
             for workflow in (".github/workflows/e2e-tests.yml", ".github/actions/setup-edt/action.yml"):
                 with self.subTest(case, workflow=workflow):
-                    # The server "answers" the twentieth probe, so a wait that does not see the exit ends as well.
+                    # The server "answers" the twentieth probe, so a wait that does not see the exit ends as well. A probe
+                    # counts from EDT's exit on: how long the scope and EDT take to start is not what is checked here.
                     launched, written, pids = self.launch(workflow, payload, r'wait_for_edt "\$edt_pid" .*',
-                                                          curl='echo >> "$PIDS.probes"\n[ "$(wc -l < "$PIDS.probes")" -ge 20 ]\n')
+                                                          curl='[ -e "$PIDS.exiting" ] || exit 1\necho >> "$PIDS.probes"\n[ "$(wc -l < "$PIDS.probes")" -ge 20 ]\n')
                     out = self.stop_step(workflow, {"PATH": os.environ["PATH"], "edt_scope": written["edt_scope"]})
                     self.assertIn("::error::MCP server on :8765 did not come up: EDT exited with code 13\n", launched.stdout)
                     self.assertEqual(1, launched.returncode, launched.stderr)
