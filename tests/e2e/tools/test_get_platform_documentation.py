@@ -43,10 +43,12 @@ actionable available-types/functions list is preserved as the error body.
 version, so the happy paths do not depend on the (minimal) fixture content.
 """
 
+import tempfile
 import uuid
 
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal,
+    E2ESkip, call, import_xml_call, rooted,
+    assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, wait_for_project_ready, PROJECT,
 )
 
@@ -567,8 +569,9 @@ def test_nonexistent_builtin_reports_not_found_with_suggestions():
     r = call("get_platform_documentation",
              {"projectName": PROJECT, "typeName": bad, "category": "builtin"})
     err = assert_error(r, "nonexistent builtin is a real is_error")
-    # The error must name the bad value AND list the available global methods.
-    assert_error_quality(err, names=[bad], suggests=["Available global methods"],
+    # The error must name the bad value, the version of the project that was searched (#1693: the fixture's
+    # Runtime-Version), AND list the available global methods.
+    assert_error_quality(err, names=[bad, "Searched platform version 8.5.1"], suggests=["Available global methods"],
                          ctx="builtin not found names the bad value and lists available methods")
     assert_no_diff("an invalid lookup must not touch the project on disk")
 
@@ -914,8 +917,16 @@ def test_a_builtin_is_searched_in_the_platform_version_of_the_named_project():
 
     GetCommonTableIconsColorPalette is a global function of 8.5.1, the version of the fixture, and not of
     8.3.27. With a project of each version open, one of the two answers is wrong whenever projectName is
-    ignored, whichever of the two EDT lists first."""
+    ignored, whichever of the two EDT lists first. An EDT without support for 8.3.27 cannot hold the
+    second project, so the test skips there; the unit tests cover the choice of the version."""
     older = "ZZDocVersion" + uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(prefix="edt_doc_version_") as folder:
+        # An empty folder is never imported: the refusal only tells whether EDT supports the version.
+        probe = assert_error(import_xml_call({"importPath": rooted(folder), "projectName": older,
+                                              "platformVersion": "8.3.27"}), "platform version probe")
+    if probe.startswith("platformVersion '8.3.27' is not supported by this EDT"):
+        raise E2ESkip("no project of a second platform version can be created: " + probe)
+    assert_contains(probe, "neither Configuration.xml nor an external-object XML file", "supported version")
     name = "GetCommonTableIconsColorPalette"
     arguments = {"typeName": name, "category": "builtin"}
     try:
