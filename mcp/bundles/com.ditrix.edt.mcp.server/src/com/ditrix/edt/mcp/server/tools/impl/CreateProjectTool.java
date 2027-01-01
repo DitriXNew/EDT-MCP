@@ -1171,8 +1171,8 @@ public class CreateProjectTool implements IMcpTool
             return taken;
         }
 
-        // Parse version (read-only)
-        VersionResolution versionResolution = ProjectCreationInputs.parseVersion(req.versionStr);
+        // Resolve version (read-only)
+        VersionResolution versionResolution = ProjectCreationInputs.resolveNewProjectVersion(req.versionStr);
         if (versionResolution.error != null)
         {
             return versionResolution.error;
@@ -1687,7 +1687,7 @@ public class CreateProjectTool implements IMcpTool
     {
         if (base == null)
         {
-            return ProjectCreationInputs.parseVersion(requested);
+            return ProjectCreationInputs.resolveNewProjectVersion(requested);
         }
         String runtime = ProjectImportValidation.runtimeVersionOf(base);
         if (runtime == null)

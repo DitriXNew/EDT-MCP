@@ -86,6 +86,8 @@ refused and the error names the running job, and so is another project job, such
 ### configuration kind
 
 - **version** (optional): platform version string, e.g. `'8.3.27'`. Default: `Version.LATEST`.
+  A version this EDT has no platform support for is refused before anything is created; the
+  refusal lists the supported ones.
 - **synonym** (optional): human-readable synonym for the Configuration.
 - **comment** (optional): free-text comment on the Configuration.
 - **scriptVariant** (optional, `Russian` or `English`, default `Russian`): sets the
@@ -113,7 +115,8 @@ refused and the error names the running job, and so is another project job, such
 
 - **baseProjectName** (optional): existing, open configuration project supplying metadata.
 - **version** (optional): defaults to the base runtime, or `Version.LATEST` without a base.
-  An explicit version must match the base, as in EDT's wizard.
+  An explicit version must match the base, as in EDT's wizard; without a base it must be one
+  this EDT supports, as for a configuration.
 - **externalObject** (optional): root object to seed, addressed as
   `ExternalDataProcessor.<Name>` or `ExternalReport.<Name>`. The TYPE token is resolved by
   the shared bilingual metadata resolver, so its registered Russian spellings work too, and
