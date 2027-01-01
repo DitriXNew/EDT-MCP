@@ -809,6 +809,16 @@ class RunTest(unittest.TestCase):
         self.assertEqual((300, 200), (jvm, wrapper))
         self.assertAlmostEqual(8 + 2, second - first, delta=0.3, msg="however long the scope did not look")
 
+    def test_the_time_to_clean_up_after_the_jvm_counts_from_the_poll_that_finds_it_gone(self):
+        # The scope gets no processor from the first second to the fourth, and the JVM ends in between: early, or right
+        # before the scope looks again. The last poll that saw the JVM is three seconds old by then.
+        for ends in (1.5, 3.95):
+            with self.subTest(ends=ends):
+                kernel, _ = self.stopped({200: ["xvfb-run", 0, 0.1], 300: ["java", 200, ends]}, stall=1)
+                (first, jvm, _), (second, wrapper, _) = kernel.signals
+                self.assertEqual((300, 200), (jvm, wrapper))
+                self.assertAlmostEqual(1 + 3 + 2, second - first, delta=0.3, msg="two seconds from the poll that found the JVM gone")
+
     def test_what_cleans_up_after_a_wrapper_that_was_asked_has_time_for_it(self):
         kernel, _ = self.stopped({200: ["xvfb-run", 0, 0.5]}, {0.3: {210: ["rm", 0, 0.1]}})
         (first, one, _), (second, other, _) = kernel.signals

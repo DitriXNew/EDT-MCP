@@ -189,7 +189,9 @@ def run(folder, command):
     except OSError as error:
         write(folder, "report", "[edt] EDT could not be started: %s\n" % error)
         return 127
-    # termed: {pid: pidfd} of those asked that have not been reaped. java_at: when a java was last seen or somebody asked.
+    # termed: {pid: pidfd} of those asked that have not been reaped. java_at: when a poll first saw no java, or when somebody
+    # was last asked with no java left; infinite while a java runs. So the time to clean up after the JVM counts from the
+    # poll that finds it gone: the last one that saw it may be long ago, when the scope got no processor in between.
     # code: what EDT exited with before anybody asked it to stop.
     stopping, polled, java_at, termed, killed, status, code = None, False, None, {}, {}, None, None
     while True:
@@ -223,7 +225,7 @@ def run(folder, command):
                         who = "all"
                     pids = to_term(table, tree, termed, who)
                     termed.update((pid, tree[pid][1]) for pid in signal_all(tree, pids, signal.SIGTERM))
-                    java_at = now if java or pids else java_at
+                    java_at = math.inf if java else now if pids or java_at == math.inf else java_at
                     polled = True
                 else:
                     for pid in signal_all(tree, list(tree), signal.SIGKILL):
