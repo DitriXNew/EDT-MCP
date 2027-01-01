@@ -454,6 +454,18 @@ class Texts(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(codes(result(old), result(new)), [], "no table")
 
+    def test_a_heading_indented_by_up_to_three_spaces_is_a_heading(self) -> None:
+        text = "# Summary\n\n  ## Objects\n\nFound 2.\n"
+        for form in ("", "unordered", "prose"):
+            with self.subTest(form=form):
+                self.assertEqual(codes(result(text), result(text.replace("Objects", "Items")), form), ["part-missing"])
+                self.assertEqual(codes(result(text), result(text.replace("## Objects", "### Objects")), form), ["value-changed"])
+
+    def test_a_row_of_dashes_below_the_delimiter_is_a_row(self) -> None:
+        for table in ("# T\n\n| N | K |\n|---|---|\n| A | x |\n| --- | --- |\n| B | y |\n", "# T\n\nN | K\n--- | ---\nA | x\n--- | ---\nB | y\n"):
+            with self.subTest(table=table):
+                self.assertNotEqual(codes(result(table), result(table.replace("x |\n| --- | --- |\n", "x |\n").replace("x\n--- | ---\n", "x\n"))), [])
+
     def test_the_spaces_that_end_a_line_of_code_count(self) -> None:
         block = "# T\n\n```bsl\ns = \"Alpha{}\n|Beta\";\n```\n"
         self.assertEqual(codes(result(block.format("  ")), result(block.format(""))), ["value-changed"])

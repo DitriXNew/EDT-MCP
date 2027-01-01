@@ -20,15 +20,29 @@ TEXTS = ("description", "title", "examples", "$comment", "$id", "$schema")
 
 # ─────────────────────────────── the contract ──────────────────────────────
 
+SUBSCHEMAS = {"items", "prefixItems", "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contains", "propertyNames",
+              "additionalProperties", "properties", "$defs", "definitions", "patternProperties", "dependentSchemas"}
+
+
 def sealed(tools: dict[str, dict]) -> dict[str, dict]:
     """tools/list cut down to what is compared: names, types and limits as they are, every text and value as a digest.
 
     The observation of a master build is kept as an artifact, so it holds nothing a server may have put into a text."""
     keep = lambda name: name if NAME.fullmatch(name) else digest(name)  # noqa: E731
 
+    def setwise(value: object) -> object:
+        """A schema kept whole, with its enums and lists of types, which promise sets, in one order."""
+        if isinstance(value, list):
+            return [setwise(m) for m in value]
+        if not isinstance(value, dict):
+            return value
+        return {k: sorted(json.dumps(m, sort_keys=True) for m in v) if k in ("enum", "type") and isinstance(v, list) else
+                {n: setwise(s) for n, s in v.items()} if k in ("properties", "$defs", "definitions", "patternProperties", "dependentSchemas") and isinstance(v, dict) else
+                setwise(v) if k in SUBSCHEMAS else v for k, v in value.items()}
+
     def schema(value: object) -> object:
         if not isinstance(value, dict):
-            return value if isinstance(value, bool) or value is None else digest(json.dumps(value, sort_keys=True))
+            return value if isinstance(value, bool) or value is None else digest(json.dumps(setwise(value), sort_keys=True))
         out: dict = {}
         for key, member in value.items():
             if key == "properties" and isinstance(member, dict):
@@ -46,7 +60,7 @@ def sealed(tools: dict[str, dict]) -> dict[str, dict]:
             elif isinstance(member, (int, float)) and key in NUMERIC:
                 out[key] = member
             else:
-                out[keep(key)] = digest(json.dumps(member, sort_keys=True))
+                out[keep(key)] = digest(json.dumps(setwise({key: member})[key] if key in SUBSCHEMAS else member, sort_keys=True))
         return out
     return {keep(name): {"description": digest(str(t.get("description"))), "inputSchema": schema(t.get("inputSchema") or {}),
                          "outputSchema": schema(t.get("outputSchema")),

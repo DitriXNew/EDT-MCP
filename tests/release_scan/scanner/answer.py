@@ -219,11 +219,12 @@ class Reader:
             elif cells and table is None:
                 titled = n + 1 < len(lines) and RULE.match(lines[n + 1]) is not None
                 table = (cells if titled else [], [] if titled else [cells])
-                bare = not line.strip().startswith("|")
+                bare, head = not line.strip().startswith("|"), n
             elif cells:
-                if not RULE.match(line):
+                if not (n == head + 1 and RULE.match(line)):  # only the row under the titles is their delimiter
                     table[1].append(cells)
-            elif line.startswith("#"):
+            elif re.match(r" {0,3}#", line):  # a heading may be indented by up to three spaces
+                line = line.lstrip(" ")
                 title = line.lstrip("#").strip()
                 self.items = []
                 sections.append([digest("#" + re.sub(r"[0-9]+", "", self.scrub(title))), self.items])

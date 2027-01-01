@@ -50,6 +50,7 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), tool({}, outputSchema={"type": "object", "properties": {"a": NUMBER}}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "required": ["a"], "properties": {"a": TEXT}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), [("output-schema-changed", "")]),
             (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "y"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "z"]}}}), [("output-schema-changed", "")]),
+            (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "y"]}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "z"]}}}]}), [("output-schema-changed", "")]),
             (tool({}, annotations={"readOnlyHint": True}), tool({}, annotations={"readOnlyHint": False}), [("annotations-changed", "")]),
         ]:
             with self.subTest(want=want, new=new):
@@ -71,6 +72,9 @@ class Contract(unittest.TestCase):
             (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["help", "modify", "read"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["read", "help", "modify"]}}}), None),
             (tool({}, outputSchema={"type": "object", "properties": {"a": {"type": ["string", "null"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {"type": ["null", "string"]}}}), None),
             (tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["x", "y"]}}}), tool({}, outputSchema={"type": "object", "properties": {"a": {**TEXT, "enum": ["y", "x"]}, "b": TEXT}}), "output_fields_added"),
+            (tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["x", "y"]}}}]}), tool({}, outputSchema={"type": "object", "allOf": [{"properties": {"e": {"enum": ["y", "x"]}}}]}), None),
+            (tool({}, outputSchema={"type": "object", "$defs": {"d": {"type": ["string", "null"]}}}), tool({}, outputSchema={"type": "object", "$defs": {"d": {"type": ["null", "string"]}}}), None),
+            (tool({}, outputSchema={"type": "array", "items": [{"type": ["string", "null"]}]}), tool({}, outputSchema={"type": "array", "items": [{"type": ["null", "string"]}]}), None),
             (tool({}, outputSchema={"type": "object", "properties": {}}), tool({}, outputSchema={"type": "object", "properties": {"a": TEXT}}), "output_fields_added"),
         ]:
             with self.subTest(new=new):
