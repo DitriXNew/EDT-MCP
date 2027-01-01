@@ -247,6 +247,23 @@ class RunAllRatchetTest(unittest.TestCase):
                     os.utime(path, (HARNESS.RUN_STARTED_AT + written * 60,) * 2)
                 self.assertEqual((expected, False), RATCHET._collect_our_errors(tmp, None))
 
+    def test_edt_started_again_in_the_first_second_of_the_run_is_told_by_its_milliseconds(self):
+        run = int(HARNESS.RUN_STARTED_AT) + 0.1
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+
+        def stamp(seconds):
+            return datetime.datetime.fromtimestamp(run + seconds).strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(RATCHET, "RUN_STARTED_AT", run):
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                handle.write("!SESSION %s ---\n" % stamp(-300))
+                for seconds, message in ((-290, "this EDT"), (0.1, "in the first second")):
+                    handle.write("!ENTRY %s 4 0 %s\n!MESSAGE %s\n\n" % (semantic, stamp(seconds), message))
+                handle.write("!SESSION %s ---\n" % stamp(0.2))
+                handle.write("!ENTRY %s 4 0 %s\n!MESSAGE the next EDT\n\n" % (semantic, stamp(1)))
+            self.assertEqual(({semantic + ": this EDT": 1, semantic + ": in the first second": 1,
+                               semantic + ": the next EDT": 1}, False), RATCHET._collect_our_errors(tmp, None))
+
     def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
         stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
         with tempfile.TemporaryDirectory() as tmp:

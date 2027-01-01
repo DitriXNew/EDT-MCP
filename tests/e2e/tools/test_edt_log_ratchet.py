@@ -65,7 +65,7 @@ BASELINE_FILE = os.path.join(HARNESS_DIR, "edt_log_baseline.txt")
 
 # !ENTRY <plugin> <severity> <code> <YYYY-MM-DD HH:MM:SS.mmm>
 # !SESSION <YYYY-MM-DD HH:MM:SS.mmm> ------, written each time EDT starts
-_SESSION = re.compile(r"^!SESSION ((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.\d+)?)")
+_SESSION = re.compile(r"^!SESSION (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)")
 _ENTRY = re.compile(
     r"^!ENTRY (\S+) (\d+) (\d+) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)")
 
@@ -88,9 +88,9 @@ def _normalize(message):
 
 
 def _entry_epoch(stamp):
-    """EDT stamps local time; convert to epoch seconds for comparison with RUN_STARTED_AT."""
+    """EDT stamps local time to the millisecond; convert to epoch seconds for comparison with RUN_STARTED_AT."""
     import datetime
-    parsed = datetime.datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
+    parsed = datetime.datetime.strptime(stamp[:26], "%Y-%m-%d %H:%M:%S.%f" if "." in stamp else "%Y-%m-%d %H:%M:%S")
     return parsed.timestamp()
 
 
@@ -165,7 +165,7 @@ def _collect_our_errors(workspace, token):
         for index, line in enumerate(lines):
             started = _SESSION.match(line)
             try:
-                if started and _entry_epoch(started.group(2)) <= RUN_STARTED_AT:
+                if started and _entry_epoch(started.group(1)) <= RUN_STARTED_AT:
                     starts.append((number, index, started.group(1)))
             except ValueError:
                 continue
