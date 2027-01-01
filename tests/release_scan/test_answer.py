@@ -447,6 +447,9 @@ class Texts(unittest.TestCase):
         for name, old, new in (("a sentence over a rule", "# T\n\nUse a | b here\n---\n", "# T\n\nUse a | b there\n---\n"),
                                ("a heading over a rule", "# T\n\n## Mode a|b\n---\n", "# T\n\n## Mode a|b\n\n---\n"),
                                ("a list item over a rule", "# T\n\n- **Type:** a | b\n\n---\n", "# T\n\n- **Type:** a | b\n---\n"),
+                               ("two lines with as many cells and no delimiter row", "# T\n\nA | b\nC | d\n", "# T\n\nA | b\nC | e\n"),
+                               ("a list item over a delimiter row", "# T\n\n- a | b\n--- | ---\n", "# T\n\n- a | b\n\n--- | ---\n"),
+                               ("a quote over a delimiter row", "# T\n\n> a | b\n--- | ---\n", "# T\n\n> a | b\n\n--- | ---\n"),
                                ("a heading after the table", "# T\n\nN | K\n--- | ---\nA | 1\n## x | y\n", "# T\n\nN | K\n--- | ---\nA | 1\n\n## x | y\n")):
             with self.subTest(name):
                 self.assertEqual(codes(result(old), result(new)), [], "no table")

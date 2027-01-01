@@ -382,6 +382,10 @@ class Attempts(unittest.TestCase):
         self.assertEqual(judged(seen(), less, less)[0], [("parameter-removed", "a")])
         self.assertEqual(judged(seen(), less, seen())[:2], ([], [("not-repeated", "a")]))
 
+    def test_an_output_schema_that_lists_an_enum_in_another_order_each_time_is_confirmed(self) -> None:
+        schema = lambda *fields, order=("x", "y"): seen(tools={"t": tool({}, outputSchema={"type": "object", "properties": {"e": {**TEXT, "enum": list(order)}, **{f: TEXT for f in fields}}})})  # noqa: E731
+        self.assertEqual(judged(schema("a"), schema(), schema(order=("y", "x")))[0], [("output-schema-changed", "")])
+
     def test_a_contract_that_changes_in_another_way_each_time_is_not_confirmed(self) -> None:
         bound = lambda most: seen(tools={"t": tool({"a": {**NUMBER, "maximum": most}})})  # noqa: E731
         self.assertEqual(judged(bound(100), bound(10), bound(20))[:2], ([], [("different-each-time", "a")]))
