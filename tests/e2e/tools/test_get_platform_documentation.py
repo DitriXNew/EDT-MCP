@@ -43,9 +43,11 @@ actionable available-types/functions list is preserved as the error body.
 version, so the happy paths do not depend on the (minimal) fixture content.
 """
 
+import uuid
+
 from harness import (
     call, assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, wait_for_project_ready, PROJECT,
 )
 
 
@@ -904,3 +906,29 @@ def test_unknown_project_is_refused():
     result = call("get_platform_documentation", {"projectName": bad, "typeName": "Array"})
     assert_unknown_project_refusal(result, bad)
     assert_no_diff()
+
+
+@e2e_test(tool="get_platform_documentation", kind="action")
+def test_a_builtin_is_searched_in_the_platform_version_of_the_named_project():
+    """#1693: with category=builtin the lookup took the version of the FIRST project of the workspace.
+
+    GetCommonTableIconsColorPalette is a global function of 8.5.1, the version of the fixture, and not of
+    8.3.27. With a project of each version open, one of the two answers is wrong whenever projectName is
+    ignored, whichever of the two EDT lists first."""
+    older = "ZZDocVersion" + uuid.uuid4().hex[:8]
+    name = "GetCommonTableIconsColorPalette"
+    arguments = {"typeName": name, "category": "builtin"}
+    try:
+        created = call("create_project", {"projectKind": "configuration", "name": older, "version": "8.3.27"})
+        assert_ok(created, "a project of an older platform version")
+        wait_for_project_ready()
+        found = call("get_platform_documentation", dict(arguments, projectName=PROJECT))
+        assert_ok(found, "the function exists in the version of " + PROJECT)
+        assert_contains(found.text, "# " + name, "resolved builtin heading")
+        missed = assert_error(call("get_platform_documentation", dict(arguments, projectName=older)),
+                              "8.3.27 has no such function")
+        assert_error_quality(missed, names=[name, "Searched platform version 8.3.27"], suggests=["projectName"],
+                             ctx="the miss names the version that was searched")
+    finally:
+        call("delete_project", {"projectName": older, "deleteContent": True, "confirm": True})
+    assert_no_diff("the fixture must be untouched after the round-trip")

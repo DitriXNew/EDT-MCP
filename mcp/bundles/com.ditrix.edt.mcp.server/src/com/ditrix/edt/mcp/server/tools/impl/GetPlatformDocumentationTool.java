@@ -174,7 +174,7 @@ public class GetPlatformDocumentationTool implements IMcpTool
                     limit, useRussian, detailed);
                 break;
             case CATEGORY_BUILTIN:
-                result = service.getBuiltinFunctionDocumentation(typeName, useRussian, detailed);
+                result = service.getBuiltinFunctionDocumentation(typeName, projectName, useRussian, detailed);
                 break;
             default:
                 return ToolResult.error("Unknown category '" + category + "'. " + //$NON-NLS-1$ //$NON-NLS-2$
