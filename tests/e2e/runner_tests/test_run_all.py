@@ -257,9 +257,9 @@ class RunAllRatchetTest(unittest.TestCase):
             os.makedirs(os.path.join(tmp, ".metadata"))
             with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
                 handle.write("!SESSION %s ---\n" % stamp(-300))
-                for seconds, message in ((-290, "this EDT"), (0.1, "in the first second")):
+                for seconds, message in ((-290, "this EDT"), (0.001, "in the first second")):
                     handle.write("!ENTRY %s 4 0 %s\n!MESSAGE %s\n\n" % (semantic, stamp(seconds), message))
-                handle.write("!SESSION %s ---\n" % stamp(0.2))
+                handle.write("!SESSION %s ---\n" % stamp(0.002))
                 handle.write("!ENTRY %s 4 0 %s\n!MESSAGE the next EDT\n\n" % (semantic, stamp(1)))
             self.assertEqual(({semantic + ": this EDT": 1, semantic + ": in the first second": 1,
                                semantic + ": the next EDT": 1}, False), RATCHET._collect_our_errors(tmp, None))
