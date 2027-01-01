@@ -885,6 +885,14 @@ def test_unsupported_version_is_refused_and_a_supported_one_creates():
         r = follow_pending(r)
         assert_ok(r, "create with a version the refusal lists")
         assert r.structured.get("version") == supported, r.structured
+        # The answer only echoes the version: read the project back from the workspace and its manifest.
+        projects = call("list_projects", {"format": "json"})
+        assert_ok(projects, "look up the created project independently")
+        assert [row["name"] for row in projects.structured["projects"]].count(NEW_UNSUPPORTED) == 1, projects.structured
+        manifest = os.path.join(_project_dir(NEW_UNSUPPORTED), "DT-INF", "PROJECT.PMF")
+        with open(manifest, encoding="utf-8-sig") as stream:
+            assert "Runtime-Version: " + supported in stream.read().splitlines(), \
+                "the project must be created on the requested runtime " + supported
     finally:
         _ensure_absent(NEW_UNSUPPORTED)
     assert_no_diff("neither a refusal nor the round-trip may touch the fixture")
