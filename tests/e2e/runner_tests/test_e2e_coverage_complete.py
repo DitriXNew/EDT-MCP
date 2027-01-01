@@ -60,9 +60,16 @@ class E2eCoverageCompleteTest(unittest.TestCase):
         self.assertIn("::error title=Coverage::no JaCoCo data from E2E shard(s) %s; " % ", ".join(self.shards), self.said)
 
     def test_a_failed_dump_is_a_warning_that_names_the_shard(self):
-        dump = E2E.read_text(encoding="utf-8").split('--destfile "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec"', 1)[1]
-        self.assertIn('|| echo "::warning title=Coverage::shard ${{ matrix.shard }}: JaCoCo dump failed (agent unreachable / EDT not up)"\n',
-                      "\n".join(dump.splitlines()[:2]) + "\n", "a warning, and the shard itself does not fail")
+        text = E2E.read_text(encoding="utf-8").replace("\r\n", "\n")
+        step = text.split('      - name: "Coverage \u00b7 dump JaCoCo exec from the EDT JVM"\n', 1)[1].split("\n      - ", 1)[0]
+        lines = step.rstrip().splitlines()  # after a "\\", a blank or comment line is part of the command
+        commands = [line.lstrip() for before, line in zip([""] + lines, lines) if before.endswith("\\") or line.strip() and not line.strip().startswith("#")]
+        self.assertEqual(["if: always() && steps.jacoco-tools.outcome == 'success'", "shell: bash", "run: |", "set -uxo pipefail",
+                          'java -jar "$JACOCO_CLI" dump \\', "--address 127.0.0.1 --port 6300 \\",
+                          '--destfile "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec" \\',
+                          '|| echo "::warning title=Coverage::shard ${{ matrix.shard }}: JaCoCo dump failed (agent unreachable / EDT not up)"',
+                          'ls -la "$RUNNER_TEMP/e2e-jacoco-${{ matrix.shard }}.exec" 2>/dev/null \\',
+                          '|| echo "[coverage] no e2e exec produced"'], commands, "a warning, and the shard itself does not fail")
 
     def test_the_script_exits_with_the_result(self):
         script = ROOT / ".github/scripts/check_e2e_coverage.py"
