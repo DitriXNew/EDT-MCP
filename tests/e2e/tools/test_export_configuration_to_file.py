@@ -75,6 +75,26 @@ def _job_status(markdown):
     return m.group(1) if m else None
 
 
+def _cancel_the_abandoned_job(job_id):
+    """Really cancels the job the poll loop gave up on, so it does not keep the Designer busy
+    while the rest of the shard runs: `cancel_job` without `confirm` only previews and changes
+    nothing. Returns the outcome cancel_job reports.
+
+    The export commits the moment it is handed to EDT, and it declares no committed-run
+    cancellation capability, so the honest outcomes are `cancelled` (the interrupt arrived before
+    the hand-over), `alreadyCommitted` (the dump runs on until the plugin's own 30-minute cap) or
+    `alreadyTerminal` (it ended between the last poll and the cancel)."""
+    cancelled = call("cancel_job", {"jobId": job_id, "confirm": True})
+    assert_ok(cancelled, "cancel the export job that did not finish")
+    m = re.search(r"^# Background job cancellation: (\w+)\s*$", cancelled.text or "", re.MULTILINE)
+    assert m, "cancel_job must report an outcome: %s" % (cancelled.text or "")[:400]
+    outcome = m.group(1)
+    assert outcome in ("cancelled", "alreadyCommitted", "alreadyTerminal"), (
+        "cancel_job must answer cancelled, alreadyCommitted or alreadyTerminal: %s"
+        % (cancelled.text or "")[:400])
+    return outcome
+
+
 def _export(args):
     """Runs one export to completion. Returns (outcome, text): outcome is 'done', 'error' or
     'cancelled'; text is the report or the error."""
@@ -96,8 +116,11 @@ def _export(args):
         if status == "done":
             return "done", s.text
         return "cancelled", s.text
-    call("cancel_job", {"jobId": job_id})
-    raise AssertionError("the export job did not finish within %d polls" % _MAX_POLLS)
+    outcome = _cancel_the_abandoned_job(job_id)
+    raise AssertionError(
+        "the export job did not finish within %d polls; cancel_job answered '%s'%s"
+        % (_MAX_POLLS, outcome,
+           " - the dump was already handed to EDT and runs on" if outcome == "alreadyCommitted" else ""))
 
 
 def _assert_env_refusal(err, ctx):
