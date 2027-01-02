@@ -91,6 +91,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # Bounded so a hang ends here and not at GitHub's own six-hour ceiling, where it would hold one
+    # of the account's concurrent runners all that time for a check that fails anyway. The value
+    # sits well ABOVE this job's longest healthy run, so it can only end a hang, never a good run.
+    # Tycho build of the plugin: ~15 min cold (no p2 cache), a few minutes warm.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -161,6 +166,9 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     name: "e2e (shard ${{ matrix.shard }})"
+    # EDT setup + the shard's slice of the suite. The longest regular shard takes ~74 min today
+    # (#1678), so 120 leaves a healthy run untouched and ends a stuck EDT in two hours, not six.
+    timeout-minutes: 120
     # SHARDED across runners, which is also what makes it safe. The suite is serial by
     # construction - every test resets the same git fixture and the same EDT workspace, so two
     # tests must never run against one checkout. A matrix does not share anything: each shard gets
@@ -600,8 +608,14 @@ jobs:
           wait_for_edt "$edt_pid" "$MCP_PORT" "$LOG" "$WS"
       # ── end EDT setup ────────────────────────────────────────────────────────────
 
+      # ONE core shard per EDT line, not all four. The check does not depend on the shard - it starts
+      # the stdio transport against the same EDT install and the same workspace every time - so the
+      # other three only repeated it, at ~2 min each (measured 134/131/124/124 s on shards 1..4).
+      # It stays a FAILING step where it runs: the transport is covered once per run, not zero times.
+      # The first entry of inputs.shards rather than a literal '1', so re-balancing the shard list
+      # stays the single edit its description promises.
       - name: Verify stdio attach transport
-        if: matrix.shard != 'semantic'
+        if: matrix.shard == fromJSON(inputs.shards)[0]
         env:
           E2E_PROJECT_READY_TIMEOUT: "1200"
         run: |
@@ -716,8 +730,9 @@ jobs:
           path: ${{ env.edt_log }}
           if-no-files-found: ignore
 
+      # Same shard as the step that writes them; elsewhere this would upload an empty artifact.
       - name: Upload stdio headless host logs
-        if: always()
+        if: ${{ always() && matrix.shard == fromJSON(inputs.shards)[0] }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-headless-log-${{ inputs.edt }}-${{ matrix.shard }}
@@ -746,6 +761,8 @@ jobs:
     needs: e2e
     if: always()
     runs-on: ubuntu-24.04
+    # Downloads the shard reports and publishes one check - minutes, never more.
+    timeout-minutes: 20
     permissions:
       contents: read
       checks: write

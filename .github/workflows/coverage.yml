@@ -20,6 +20,11 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
+    # Bounded so a hang ends here and not at GitHub's own six-hour ceiling, where it would hold one
+    # of the account's concurrent runners all that time for a check that fails anyway. The value
+    # sits well ABOVE this job's longest healthy run, so it can only end a hang, never a good run.
+    # Maven build + unit JaCoCo, then the merged report.
+    timeout-minutes: 60
     steps:
       - name: Checkout (the analyzed commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
