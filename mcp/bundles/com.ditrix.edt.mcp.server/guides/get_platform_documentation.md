@@ -41,8 +41,7 @@ could not be read.
 
 - **typeName** (required): the type or symbol name. Both the English name and its Russian equivalent are accepted (e.g. the English 'ValueTable' or its Russian name).
 - **category**: `type` (platform types, the default) or `builtin` (global built-in functions).
-  A global function name is answered under `type` too. With `builtin`, member filters and `limit` are ignored
-  and the default platform version is used.
+  A global function name is answered under `type` too. With `builtin`, member filters and `limit` are ignored.
 - **memberName**: case-insensitive substring in either the English or Russian name. A miss returns an error with the requested type and member name, plus nearby names from the selected member kind when available. Omit this filter to list all members, including unnamed constructors.
 - **memberType**: one of `method`, `property`, `constructor`, `event`, `all`. Default `all`. An out-of-set value is rejected with an error rather than silently matching nothing.
 - **projectName**: an EDT project name used to pin which platform version's documentation to read, for types and for global functions alike. The project must exist and be open. Omit to use the version of the first project in the workspace; a name that a later version added is then not found.
