@@ -273,6 +273,10 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # ── EDT setup (inlined for per-step visibility) ──────────────────────────────
+      - name: Log fatal signals
+        shell: bash
+        run: sudo sysctl -w kernel.print-fatal-signals=1
+
       - name: "EDT setup 1/8 · system libs (apt — NOT cached)"
         shell: bash
         env:
@@ -682,6 +686,27 @@ jobs:
           name: e2e-jacoco-exec-${{ inputs.edt }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-jacoco-${{ matrix.shard }}.exec
           if-no-files-found: warn
+
+      # EDT's form renderer runs in worker JVMs of its own: when one of them crashes, EDT goes on and the tool
+      # still answers, so without this step a crash leaves no trace on a green run (#1688). A JVM that dies in
+      # native code writes hs_err_pid<n>.log to its working directory, or to /tmp when it cannot, but not every
+      # abort() leaves one. The kernel log names each process that a fatal signal ended.
+      - name: Collect JVM crash reports
+        id: crashes
+        if: always()
+        shell: bash
+        run: |
+          sudo dmesg > "$RUNNER_TEMP/kernel.log" ||
+            echo "::warning title=Process crash::the kernel log cannot be read: a process that ended without a report is not named"
+          bash .github/scripts/collect-crash-reports.sh "$RUNNER_TEMP/jvm-crash-reports" "$RUNNER_TEMP/kernel.log" "$GITHUB_WORKSPACE" /tmp
+
+      - name: Upload JVM crash reports
+        if: ${{ always() && steps.crashes.outputs.count != '' && steps.crashes.outputs.count != '0' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-jvm-crash-reports-${{ inputs.edt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/jvm-crash-reports
+          if-no-files-found: warn  # a report that cannot be read is named, but not copied
 
       - name: Dump EDT IDE log (the real boot/index log — separate from this console)
         if: always()
