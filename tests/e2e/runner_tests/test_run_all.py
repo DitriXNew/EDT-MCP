@@ -6,6 +6,7 @@ import importlib.util
 import inspect
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -51,6 +52,27 @@ class ExactToolSelectionTest(unittest.TestCase):
             self.assertEqual(1, sum(entry in shard for shard in core_shards))
         self.assertEqual(2, sum(entry["name"] == "test_optional_feature_not_installed"
                                 for shard in core_shards for entry in shard))
+
+    def test_every_e2e_runner_checks_its_own_edt_log(self):
+        """A run split into shards gets the EDT log ratchet by itself; a run selected by --tool has it only when it is named."""
+        with open(os.path.join(E2E_DIR, "..", "..", ".github", "workflows", "e2e-tests.yml"),
+                  encoding="utf-8") as handle:
+            workflow = handle.read().replace("\\\n", " ").replace("$SHARD/$CORE_TOTAL", "1/4")
+        script = "tests/e2e/run_all.py"
+        runs = [shlex.split(line) for line in workflow.splitlines() if script in line]
+        self.assertEqual(2, len(runs), "the core shards and the semantic runner")
+        ratchet = {"tool": "_edt_log_ratchet", "name": "audit", "last": True}
+        registry = [{"tool": tool, "name": "test"} for tool in ("alpha", "semantic_index", "semantic_search")] + [ratchet]
+        for run in runs:
+            with self.subTest(run=run), mock.patch.object(RUN_ALL.sys, "argv", run[run.index(script):]):
+                args = RUN_ALL.parse_args()
+                index, total = RUN_ALL.parse_shard(args.shard)
+                if not args.tool:
+                    self.assertGreater(total, 1, "the core runs are split into shards, so they get the check by themselves")
+                chosen = RUN_ALL.select_shard(RUN_ALL.select_tests(registry, args.filter, args.tool), index, total)
+                _, held = RUN_ALL.schedule_tests(chosen, registry, total > 1)
+                self.assertEqual([ratchet], held)
+
 
 class RunAllRatchetTest(unittest.TestCase):
     def _probe_token_from(self, captured_calls):
@@ -162,11 +184,95 @@ class RunAllRatchetTest(unittest.TestCase):
                 with open(log_path, encoding="utf-8") as handle:
                     self.assertIn("Project not found: %s" % probe_token, handle.read())
 
+    def test_errors_of_every_bundle_of_the_plugin_count_and_no_baseline_line_covers_the_others(self):
+        stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                for plugin, severity, message in ((RATCHET.OUR_PLUGIN, "4", "same text"),
+                                                  (semantic, "4", "same text"),
+                                                  (semantic, "2", "a warning"),
+                                                  (RATCHET.OUR_PLUGIN + "x", "4", "another vendor")):
+                    handle.write("!ENTRY %s %s 0 %s.000\n!MESSAGE %s\n\n" % (plugin, severity, stamp, message))
+            self.assertEqual(({"same text": 1, semantic + ": same text": 1}, False),
+                             RATCHET._collect_our_errors(tmp, None))
+
+    def test_a_bundle_of_ours_that_fails_while_edt_starts_counts(self):
+        def stamp(seconds):
+            return datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT + seconds).strftime("%Y-%m-%d %H:%M:%S")
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                handle.write("!SESSION %s.000 ---------------\n" % stamp(-900))
+                handle.write("!ENTRY %s 4 0 %s.000\n!MESSAGE an earlier EDT\n\n" % (semantic, stamp(-800)))
+                handle.write("!SESSION %s.000 ---------------\n" % stamp(-120))
+                for plugin, message in ((semantic, "FrameworkEvent ERROR"), (RATCHET.OUR_PLUGIN, "before the run")):
+                    handle.write("!ENTRY %s 4 0 %s.000\n!MESSAGE %s\n\n" % (plugin, stamp(-60), message))
+            self.assertEqual(({semantic + ": FrameworkEvent ERROR": 1}, False), RATCHET._collect_our_errors(tmp, None))
+
+    def test_a_bundle_of_ours_counts_by_the_start_of_edt_it_is_written_after(self):
+        def stamp(seconds):
+            return datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT + seconds).strftime("%Y-%m-%d %H:%M:%S")
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+        entry = "!ENTRY %s 4 0 %s.000\n!MESSAGE %s\n\n"
+
+        def start(seconds):
+            return "!SESSION %s.719 ---\n" % stamp(seconds)
+        this = {semantic + ": this EDT": 1}
+        # Each log as (file, its text, minutes from the run start to its last write); EDT repeats its start at
+        # the top of a log it rotates to.
+        for name, logs, expected in (
+                ("the clock was set back between two starts", [(".log", start(-120) + entry % (semantic, stamp(-110), "an earlier EDT")
+                                                               + start(-600) + entry % (semantic, stamp(-590), "this EDT"), 0)], this),
+                ("the log rotated after the start", [(".bak_0.log", start(-900) + entry % (semantic, stamp(-800), "an earlier EDT")
+                                                      + start(-300) + entry % (semantic, stamp(-290), "this EDT"), -1),
+                                                     (".log", start(-300) + entry % (semantic, stamp(30), "after the rotation"), 0)],
+                 dict(this, **{semantic + ": after the rotation": 1})),
+                ("the numbers of the rotated logs went round", [(".bak_0.log", start(-300) + entry % (semantic, stamp(-290), "this EDT"), -2),
+                                                                (".bak_1.log", start(-900) + entry % (semantic, stamp(-800), "an earlier EDT"), -3),
+                                                                (".log", start(-300), 0)], this),
+                ("EDT started again during the run", [(".log", start(-300) + entry % (semantic, stamp(-290), "this EDT")
+                                                       + start(20) + entry % (semantic, stamp(30), "the next EDT"), 0)],
+                 dict(this, **{semantic + ": the next EDT": 1})),
+                ("another bundle of ours", [(".log", start(-300) + entry % (RATCHET.OUR_PLUGIN + ".other", stamp(-290), "this EDT"), 0)],
+                 {RATCHET.OUR_PLUGIN + ".other: this EDT": 1})):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                os.makedirs(os.path.join(tmp, ".metadata"))
+                for file, text, written in logs:
+                    path = os.path.join(tmp, ".metadata", file)
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(text)
+                    os.utime(path, (HARNESS.RUN_STARTED_AT + written * 60,) * 2)
+                self.assertEqual((expected, False), RATCHET._collect_our_errors(tmp, None))
+
+    def test_edt_started_again_in_the_first_second_of_the_run_is_told_by_its_milliseconds(self):
+        run = int(HARNESS.RUN_STARTED_AT) + 0.1
+        semantic = RATCHET.OUR_PLUGIN + ".semantic"
+
+        def stamp(seconds):
+            return datetime.datetime.fromtimestamp(run + seconds).strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(RATCHET, "RUN_STARTED_AT", run):
+            os.makedirs(os.path.join(tmp, ".metadata"))
+            with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                handle.write("!SESSION %s ---\n" % stamp(-300))
+                for seconds, message in ((-290, "this EDT"), (0.001, "in the first second")):
+                    handle.write("!ENTRY %s 4 0 %s\n!MESSAGE %s\n\n" % (semantic, stamp(seconds), message))
+                handle.write("!SESSION %s ---\n" % stamp(0.002))
+                handle.write("!ENTRY %s 4 0 %s\n!MESSAGE the next EDT\n\n" % (semantic, stamp(1)))
+            self.assertEqual(({semantic + ": this EDT": 1, semantic + ": in the first second": 1,
+                               semantic + ": the next EDT": 1}, False), RATCHET._collect_our_errors(tmp, None))
+
     def test_languagetool_errors_count_only_in_the_languagetool_workflow(self):
         stamp = datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT).strftime("%Y-%m-%d %H:%M:%S")
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, ".metadata"))
             with open(os.path.join(tmp, ".metadata", ".log"), "w", encoding="utf-8") as handle:
+                before = [datetime.datetime.fromtimestamp(HARNESS.RUN_STARTED_AT - seconds).strftime("%Y-%m-%d %H:%M:%S")
+                          for seconds in (300, 290)]
+                # LanguageTool counts from the start of the run, though EDT started before it
+                handle.write("!SESSION %s.000 ---\n!ENTRY com.e1c.langtool 4 0 %s.000\n!MESSAGE before the run\n" % tuple(before))
                 for plugin, severity, message in (
                         (RATCHET.OUR_PLUGIN, "4", "ours"),
                         ("com.e1c.langtool", "4", "Resource '/TestConfiguration' does not exist."),

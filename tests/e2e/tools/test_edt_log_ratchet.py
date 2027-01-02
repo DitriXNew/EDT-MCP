@@ -21,9 +21,11 @@ The ratchet first makes the server write a run-unique line of its own and refuse
 anything unless it finds that line back. Locating a workspace does not establish that its logs
 are the ones this server writes; a live workspace can belong to a different EDT instance.
 
-Only entries whose plugin is `com.ditrix.edt.mcp.server` at severity 4 (ERROR), plus in the
-LanguageTool workflow those of `com.e1c.langtool*` (see below), and only those stamped at or
-after this run started. Platform noise is deliberately out of scope: EDT
+Only entries whose plugin is `com.ditrix.edt.mcp.server` or another bundle of ours (the optional
+`com.ditrix.edt.mcp.server.semantic`) at severity 4 (ERROR), plus in the
+LanguageTool workflow those of `com.e1c.langtool*` (see below), and only those of this run: stamped at
+or after it started, or, for the other bundles of ours, written since the start of the EDT that serves
+it, since they start with EDT and before the run. Platform noise is deliberately out of scope: EDT
 logs plenty of its own errors (its Xtext builder opening a nested transaction, legacy BSL checks
 throwing) and we neither cause nor can fix those. Ours are the ones we own.
 
@@ -62,6 +64,8 @@ SEVERITY_ERROR = "4"
 BASELINE_FILE = os.path.join(HARNESS_DIR, "edt_log_baseline.txt")
 
 # !ENTRY <plugin> <severity> <code> <YYYY-MM-DD HH:MM:SS.mmm>
+# !SESSION <YYYY-MM-DD HH:MM:SS.mmm> ------, written each time EDT starts
+_SESSION = re.compile(r"^!SESSION (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)")
 _ENTRY = re.compile(
     r"^!ENTRY (\S+) (\d+) (\d+) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)")
 
@@ -84,9 +88,9 @@ def _normalize(message):
 
 
 def _entry_epoch(stamp):
-    """EDT stamps local time; convert to epoch seconds for comparison with RUN_STARTED_AT."""
+    """EDT stamps local time to the millisecond; convert to epoch seconds for comparison with RUN_STARTED_AT."""
     import datetime
-    parsed = datetime.datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
+    parsed = datetime.datetime.strptime(stamp[:26], "%Y-%m-%d %H:%M:%S.%f" if "." in stamp else "%Y-%m-%d %H:%M:%S")
     return parsed.timestamp()
 
 
@@ -123,38 +127,69 @@ def _emit_log_probe():
     return token
 
 
+def _written_at(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
 def _collect_our_errors(workspace, token):
-    """Every ERROR entry of ours stamped this run, plus whether an optional probe was found. In the
-    LanguageTool workflow LanguageTool's ERROR entries count too, keyed by their plugin, so no
-    baseline line of ours can cover one."""
+    """Every ERROR entry of ours of this run, plus whether an optional probe was found. The other
+    bundles of ours count too (EDT logs a bundle that fails to start under the bundle's own name), and in
+    the LanguageTool workflow LanguageTool's ERROR entries. Both are keyed by their plugin, so no
+    baseline line of the main plugin can cover one. The other bundles of ours count from the start of
+    the EDT that serves this run: they start with it, before the run does. That EDT is the last start
+    written before the run started, in the order the logs were written, and not the latest time: the clock
+    of the machine may have been set back between two starts. EDT repeats the line of its start at the top
+    of each log it rotates to, so the start is where that line first appears."""
     metadata = os.path.join(workspace, ".metadata")
-    # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log.
-    files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log"))) + \
+    # The log rotates at ~1 MB, so one run can span .log plus several .bak_N.log. The numbers of the
+    # rotated logs go round, so they are read in the order they were last written.
+    files = sorted(glob.glob(os.path.join(metadata, ".bak_*.log")), key=_written_at) + \
         [os.path.join(metadata, ".log")]
 
     found = {}
     saw_probe = False
+    logs = []
     for path in files:
         if not os.path.isfile(path):
             continue
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
-                lines = handle.readlines()
+                logs.append(handle.readlines())
         except OSError:
             continue
+    starts = []  # (log, line, time as written) of each start line of EDT
+    for number, lines in enumerate(logs):
+        for index, line in enumerate(lines):
+            started = _SESSION.match(line)
+            try:
+                if started and _entry_epoch(started.group(1)) <= RUN_STARTED_AT:
+                    starts.append((number, index, started.group(1)))
+            except ValueError:
+                continue
+    # (log, line) where the last EDT started before this run first wrote its start: what follows is of it
+    session = next(((number, index) for number, index, stamp in starts if stamp == starts[-1][2]), None) if starts else None
+    for number, lines in enumerate(logs):
         for index, line in enumerate(lines):
             match = _ENTRY.match(line)
             if not match:
                 continue
             plugin, severity, _code, stamp = match.groups()
-            try:
-                if _entry_epoch(stamp) < RUN_STARTED_AT - 1:
+            ours = plugin.startswith(OUR_PLUGIN + ".")
+            keyed_by_plugin = ours or (LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN))
+            if plugin != OUR_PLUGIN and not keyed_by_plugin:
+                continue
+            if ours and session is not None:
+                if (number, index) < session:
                     continue
-            except ValueError:
-                continue
-            languagetool = LANGUAGETOOL_EXPECTED and plugin.startswith(LANGUAGETOOL_PLUGIN)
-            if plugin != OUR_PLUGIN and not languagetool:
-                continue
+            else:
+                try:
+                    if _entry_epoch(stamp) < RUN_STARTED_AT - 1:
+                        continue
+                except ValueError:
+                    continue
             message = ""
             for follow in lines[index + 1:index + 3]:
                 if follow.startswith("!MESSAGE"):
@@ -165,7 +200,7 @@ def _collect_our_errors(workspace, token):
             if severity != SEVERITY_ERROR or (token is not None and token in message):
                 continue
             key = _normalize(message) or "(no message)"
-            if languagetool:
+            if keyed_by_plugin:
                 key = "%s: %s" % (plugin, key)
             found[key] = found.get(key, 0) + 1
     return found, saw_probe
@@ -233,7 +268,7 @@ def test_run_adds_no_unbaselined_error_entries_to_the_edt_log():
           "failure: its stack shows what failed behind the refusal the server relayed. Only add a line to %s "
           "when you have decided the entry is acceptable.\n%s"
           % (len(new), "y" if len(new) == 1 else "ies",
-             OUR_PLUGIN + (" or " + LANGUAGETOOL_PLUGIN + "*" if LANGUAGETOOL_EXPECTED else ""), workspace,
+             OUR_PLUGIN + "*" + (" or " + LANGUAGETOOL_PLUGIN + "*" if LANGUAGETOOL_EXPECTED else ""), workspace,
              BASELINE_FILE, "\n".join(lines)))
 
 
