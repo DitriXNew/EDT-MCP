@@ -40,6 +40,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationCapability;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.YaxunitJobCancellation;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -479,5 +480,58 @@ public class CancelJobToolTest
                 assertContains(result, "IllegalStateException");
             }
         }
+    }
+
+    /**
+     * Both answers of cancel_job hide this host's locations, the way get_job_status does: a job that logged an
+     * absolute path under the temporary folder must not print it back in the preview or in the confirmed answer.
+     */
+    @Test
+    public void testBothAnswersHideTheHostLocationsOfTheJobPage() throws Exception
+    {
+        String exported = Path.of(System.getProperty("java.io.tmpdir"), "cancel-job-export.xml").toString(); //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot started = jobs.start("export_configuration_to_file", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+            progress.add("exported to " + exported); //$NON-NLS-1$
+            return "saved to " + exported; //$NON-NLS-1$
+        });
+        assertEquals(Status.DONE, jobs.await(started.getId(), 10_000L).getStatus());
+
+        assertHidesTheTemporaryFolder(tool.execute(Map.of("jobId", started.getId()))); //$NON-NLS-1$
+        assertHidesTheTemporaryFolder(
+            tool.execute(Map.of("jobId", started.getId(), "confirm", "true"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** A location the call that started the job passed in is the caller's own: both answers keep it as written. */
+    @Test
+    public void testBothAnswersKeepTheLocationTheStartingCallSupplied() throws Exception
+    {
+        String supplied = Path.of(System.getProperty("java.io.tmpdir"), "cancel-job-caller-root").toString(); //$NON-NLS-1$ //$NON-NLS-2$
+        JobSnapshot started;
+        try (var caller = LocationScrubber.asCaller(java.util.List.of(supplied)))
+        {
+            started = jobs.start("export_configuration_to_file", 5_000L, "Accepted", //$NON-NLS-1$ //$NON-NLS-2$
+                progress -> "saved to " + supplied); //$NON-NLS-1$
+        }
+        assertEquals(Status.DONE, jobs.await(started.getId(), 10_000L).getStatus());
+
+        for (Map<String, String> call : java.util.List.of(Map.of("jobId", started.getId()), //$NON-NLS-1$
+            Map.of("jobId", started.getId(), "confirm", "true"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            String answer = tool.execute(call);
+            assertFalse(answer, answer.contains(LocationScrubber.TEMP));
+        }
+    }
+
+    /** The answer names the temporary folder only as its token, in no spelling a Markdown answer may carry. */
+    private static void assertHidesTheTemporaryFolder(String answer)
+    {
+        String temp = System.getProperty("java.io.tmpdir"); //$NON-NLS-1$
+        while (temp.length() > 1 && (temp.endsWith("/") || temp.endsWith("\\"))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            temp = temp.substring(0, temp.length() - 1);
+        }
+        assertTrue(answer, answer.contains(LocationScrubber.TEMP));
+        assertFalse(answer, answer.contains(temp));
+        assertFalse(answer, answer.contains(temp.replace("\\", "\\\\"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }
