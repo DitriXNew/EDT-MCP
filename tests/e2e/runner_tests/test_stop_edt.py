@@ -245,6 +245,7 @@ class StopEdtTest(unittest.TestCase):
         self.assertEqual("[edt] stopped, nothing left running\n", (self.scope / "report").read_text())
         self.assertTrue((self.folder / "jvm-ended").exists(), "the JVM was asked to stop")
         self.assertEqual([], [p for p in pids if alive(p)])
+        self.assertTrue((self.folder / "cleaned").exists(), "the wrapper was left to clean up")
 
     def test_a_scope_that_was_killed_is_a_warning(self):
         pids = self.start(Path(shutil.which("sleep")).read_bytes())
@@ -631,16 +632,19 @@ class Kernel:
     after so many seconds, "before" the signal reaches it, or never (None). events: {second: processes that start then}.
     stall: when the machine gives the scope no processor for three seconds. torn: {pid: from when on it ends and is reaped
     while the table is read, after its children and before it}. exits: {pid: (when it ends by itself, its wait status)}.
+    asked: (second, signal): the scope itself gets that signal then, in its sleep, and Python runs what the scope has set
+    for it.
 
     signals: every signal that reached a process, in the order the scope sent them, as (seconds since the start, pid,
     "TERM" or "KILL"). The table is read from the highest pid down, so one poll signals a process before what it started
     and, of what one process started, the highest pid first. A test compares the whole of it: a signal too many, one to
     another process or one at another poll fails it."""
 
-    def __init__(self, processes, events, stall, torn, exits):
+    def __init__(self, processes, events, stall, torn, exits, asked):
         self.now, self.processes, self.events, self.stall = 1000.0, processes, sorted(events.items()), stall
         self.torn, self.exits, self.unreaped = dict(torn), dict(exits), []
         self.ending, self.handles, self.signals, self.most, self.count = {}, {}, [], 0, 1000
+        self.asked, self.handlers = asked, {}
 
     def sleep(self, seconds):
         self.most = max(self.most, len(self.handles))
@@ -652,6 +656,9 @@ class Kernel:
             self.now, self.stall = self.now + 3, None
         if self.now > 1100:
             raise AssertionError("run() does not end")
+        if self.asked is not None and self.asked[0] <= self.now - 1000:
+            (_, sig), self.asked = self.asked, None
+            self.handlers[sig](sig, None)
         for pid in [pid for pid, end in self.ending.items() if end <= self.now]:
             self.end(pid)
         for pid in [pid for pid, (when, _) in self.exits.items() if pid in self.processes and when <= self.now - 1000]:
@@ -723,18 +730,19 @@ class RunTest(unittest.TestCase):
         self.assertEqual(0, code)
         return kernel, report
 
-    def ran(self, processes, events=(), seconds=None, stall=None, torn=(), exits=()):
-        """The exit code, the kernel and the report. The first process is what run() starts; it is asked to stop at once if `seconds` are given."""
+    def ran(self, processes, events=(), seconds=None, stall=None, torn=(), exits=(), asked=None):
+        """The exit code, the kernel and the report. The first process is what run() starts; it is asked to stop at once if
+        `seconds` are given. With `asked`, (second, signal), nobody leaves a request: the scope itself gets that signal."""
         for process in (*processes.values(), *(one for new in dict(events).values() for one in new.values())):
             process[1] = process[1] or os.getpid()
-        module, kernel = scope_module(), Kernel(processes, dict(events), stall, torn, exits)
+        module, kernel = scope_module(), Kernel(processes, dict(events), stall, torn, exits, asked)
         with tempfile.TemporaryDirectory() as folder:
             def spawn(*_, **__):
                 if seconds is not None:
                     (Path(folder) / "stop").write_text("%g" % seconds)
                 return next(iter(processes))
             with mock.patch.multiple(module.os, posix_spawnp=spawn, waitpid=kernel.wait, pidfd_open=kernel.open, close=kernel.handles.pop), \
-                    mock.patch.multiple(module.signal, signal=mock.DEFAULT, pidfd_send_signal=kernel.send), \
+                    mock.patch.multiple(module.signal, signal=kernel.handlers.__setitem__, pidfd_send_signal=kernel.send), \
                     mock.patch.multiple(module, create=True, ctypes=mock.Mock(**{"CDLL.return_value.prctl.return_value": 0}),
                                         time=types.SimpleNamespace(monotonic=lambda: kernel.now, sleep=kernel.sleep), ended=kernel.gone,
                                         processes=kernel.table, parent_of=kernel.parent_of):
@@ -831,6 +839,27 @@ class RunTest(unittest.TestCase):
                           (9, 200, "KILL"), (9, 210, "KILL"), (9, 205, "KILL"), (9, 300, "KILL")], kernel.signals)
         self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] launcher[210] Xvfb[205] java[300]\n"
                          "[edt] stopped, nothing left running\n", report, "the helper was asked, and gone before the kill")
+
+    def test_a_scope_that_gets_a_signal_stops_edt_as_a_request_does(self):
+        # The scope gets the signal at 1, while EDT runs, and nobody has left a request. The JVM is asked at that poll and
+        # is gone at 2; the wrapper, the display and the launcher get no signal before the two seconds after that are over.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig.name):
+                code, kernel, report = self.ran({200: ["xvfb-run", 0, 0.1], 205: ["Xvfb", 200, 0.1], 210: ["launcher", 200, 0.1],
+                                                 300: ["java", 210, 1]}, asked=(1, sig))
+                self.assertEqual([(1, 300, "TERM"), (4, 200, "TERM"), (4, 210, "TERM"), (4, 205, "TERM")], kernel.signals)
+                self.assertEqual((0, "[edt] stopped, nothing left running\n"), (code, report))
+
+    def test_a_scope_that_gets_a_signal_leaves_what_a_hanging_jvm_keeps_until_the_kill(self):
+        # As test_what_a_hanging_jvm_started_is_asked_at_two_thirds, a second later: the wait is EDT_STOP_SECONDS, and it
+        # counts from the poll that finds the signal.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig.name), mock.patch.dict(os.environ, EDT_STOP_SECONDS="9"):
+                code, kernel, report = self.ran({**self.hanging_edt(), 400: ["helper", 300, 0.1]}, asked=(1, sig))
+                self.assertEqual([(1, 300, "TERM"), (7, 400, "TERM"),
+                                  (10, 200, "KILL"), (10, 210, "KILL"), (10, 205, "KILL"), (10, 300, "KILL")], kernel.signals)
+                self.assertEqual((0, "::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] launcher[210] Xvfb[205] java[300]\n"
+                                     "[edt] stopped, nothing left running\n"), (code, report))
 
     def test_an_edt_that_was_asked_to_stop_was_stopped_whatever_its_code(self):
         kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, 0.1]}, exits={200: (0.5, 13 << 8)})
