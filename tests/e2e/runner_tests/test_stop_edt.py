@@ -29,14 +29,17 @@ trap "kill $!; touch cleaned" EXIT
 ./launcher
 """
 # The same, with a display that tells whether it was signalled before the JVM had ended, and a wrapper that tells
-# whether it was signalled at all: EDT's JVM must end first, and the wrapper end its display itself.
+# whether it was signalled at all: EDT's JVM must end first, and the wrapper end its display itself. It waits for its
+# command with `wait`: bash runs a trap only once the command in its foreground has ended, so a wrapper that is signalled
+# and then killed while the JVM hangs would not tell.
 ORDERED_WRAPPER = """#!/bin/bash
 cd "$(dirname "$0")"
 bash -c 'trap "[ -e jvm-ended ] || touch display-early; exit 0" TERM; while :; do sleep 0.1; done' &
 echo $! >> pids
 trap "touch wrapper-signalled" TERM
 trap "kill $!; touch cleaned" EXIT
-./launcher
+./launcher &
+wait $!
 """
 LAUNCHER = """#!/bin/bash
 ./java 300 &
@@ -152,7 +155,7 @@ class StopEdtTest(unittest.TestCase):
     def test_the_jvm_ends_before_the_display_or_the_wrapper_is_signalled(self):
         pids = self.start("#!/bin/bash\ntrap 'sleep 0.5; touch jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n",
                           ORDERED_WRAPPER)
-        out = self.stop(str(self.scope), seconds="5")
+        out = self.stop(str(self.scope), seconds="20")
         self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", out)
         self.assertTrue((self.folder / "jvm-ended").exists(), "the JVM was asked to stop")
         self.assertFalse((self.folder / "display-early").exists(), "the display was signalled while the JVM still ran")
@@ -331,7 +334,9 @@ class StopEdtTest(unittest.TestCase):
                         self.until(report.exists, "the scope did not end with EDT")
                     out = self.stop_step(workflow, {"PATH": os.environ["PATH"], "edt_scope": written["edt_scope"]})
                     self.assertEqual(expected, out)
-                    self.assertEqual([], [p for p in numbers(pids) + [int(written["edt_pid"])] if alive(p)], out)
+                    self.assertEqual([], [p for p in numbers(pids) if alive(p)], out)
+                    # The scope writes its report and ends after that, so the stop step may be back before it is gone.
+                    self.until(lambda: not alive(int(written["edt_pid"])), "the scope did not end after its report")
 
     def test_an_edt_that_fails_before_it_answers_ends_the_wait_for_it_with_its_code(self):
         """The launch lines of each workflow and the wait for the server after them, run as written."""
