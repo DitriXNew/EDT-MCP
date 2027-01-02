@@ -98,10 +98,10 @@ def unicode_unescaped(code):
     return re.sub(r"(?<!\\)((?:\\\\)*)\\u+([0-9a-fA-F]{4})", lambda found: found[1] + chr(int(found[2], 16)).replace("\r", "\n"), code)
 
 
-def assumptions(code):
+def assumptions(code, named=False):
     """The arguments of every assume...(...) call and of every assumption exception made by hand, whatever stands
     before its class name: string literals as written, a text block as the string Java makes of it, those joined by +
-    as one, the Java around them with its whitespace collapsed."""
+    as one, the Java around them with its whitespace collapsed. With `named`, the name of the call comes before them."""
     code = without_comments(unicode_unescaped(code))
     for call in re.finditer(r"\bassume\w*\s*\(|\b(?:AssumptionViolatedException|TestAbortedException)\s*\(", code):
         at, depth, parts, plain = call.end(), 1, [], ""
@@ -120,7 +120,8 @@ def assumptions(code):
                 break
             plain += code[at]
             at += 1
-        yield "".join(parts + [re.sub(r"\s+", " ", plain)]).strip()
+        arguments = "".join(parts + [re.sub(r"\s+", " ", plain)]).strip()
+        yield (re.match(r"\w+", call[0])[0], arguments) if named else arguments
 
 
 def strings(code):
@@ -152,6 +153,19 @@ def is_gate(arguments):
     return (re.search(r"\bDisplay\s*\.\s*(?:getCurrent|getDefault)\b", arguments) is not None
             or any(re.search(r"\b(?:WAYLAND_)?displays?\b(?!\s+names?\b)", unescaped(literal), re.IGNORECASE)
                    for literal in strings(arguments)))
+
+
+# The JUnit 4 calls and the exceptions whose first argument is the message of the skip.
+WITH_MESSAGE = ("assumeTrue", "assumeFalse", "assumeThat", "assumeNoException", "AssumptionViolatedException", "TestAbortedException")
+
+
+def carries(name, arguments, reason):
+    """Whether the skip of such a call is sure to carry `reason`: the call is one of those above, and its first argument
+    is string literals and text blocks joined by + and nothing else, with the reason in it as written. What a method
+    called on a literal, a name joined to it, a format, a cast or a choice makes of the message is not read here, and
+    a reason written with an escape is not the reason as written."""
+    end = literal_end(arguments, 0) if arguments[:1] == '"' else 0
+    return name in WITH_MESSAGE and reason in arguments[:end] and re.match(r"\s*(?:,|$)", arguments[end:]) is not None
 
 
 def under_jobs(workflow):
@@ -258,10 +272,10 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
 
     def test_every_display_skip_in_the_unit_tests_uses_the_message_the_check_looks_for(self):
         """A gate is an assumption that reads DISPLAY or WAYLAND_DISPLAY, or whose message speaks of a display."""
-        gates = [(source.name, call) for source in (ROOT / "mcp/tests").rglob("*.java")
-                 for call in assumptions(source.read_text(encoding="utf-8")) if is_gate(call)]
+        gates = [(source.name, name, call) for source in (ROOT / "mcp/tests").rglob("*.java")
+                 for name, call in assumptions(source.read_text(encoding="utf-8"), named=True) if is_gate(call)]
         self.assertTrue(gates)
-        self.assertEqual([], [gate for gate in gates if check.NO_DISPLAY not in gate[1]])
+        self.assertEqual([], [gate for gate in gates if not carries(gate[1], gate[2], check.NO_DISPLAY)])
 
     def test_a_semicolon_in_a_message_does_not_hide_a_gate(self):
         source = 'assumeTrue("No display; skipping \\"SWT\\" tests",\n    System.getenv("DISPLAY") != null);'
@@ -330,6 +344,29 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
         gates = [call for call in assumptions(changed) if is_gate(call)]
         self.assertEqual(1, len(gates), gates)
         self.assertNotIn('"%s"' % check.NO_DISPLAY, gates[0])
+
+    def test_the_reason_is_the_message_only_as_literals_joined_by_plus(self):
+        """The check finds the reason anywhere in the message of the skip, so a longer message of literals carries it too."""
+        reason, rest = '"%s"' % check.NO_DISPLAY, ', System.getenv("DISPLAY") != null'
+        first, second = reason[:21] + '"', '"' + reason[21:]
+
+        def carried(source):
+            return [carries(name, call, check.NO_DISPLAY) for name, call in assumptions(source, named=True) if is_gate(call)]
+        for message in (reason, first + " +\n    " + second, first + "\n    + // a note\n    " + second,
+                        '"""\n    %s""" + %s' % (first[1:-1], second), '"""\n    %s\\\n    """' % reason[1:-1],
+                        reason + ' + " (no X server)"', '"GeneralTabTest: " + ' + reason):
+            with self.subTest(message=message):
+                self.assertEqual([True], carried("assumeTrue(%s%s);" % (message, rest)))
+        for message in (reason + '.replace("display", "screen")', reason + ".trim()", reason + " + suffix", "prefix + " + reason,
+                        "String.format(%s)" % reason, 'String.format("%%s", %s)' % reason, 'headless ? %s : "No screen"' % reason,
+                        "(String) " + reason, "(%s)" % reason, reason + " + 'x'", "new String(%s)" % reason,
+                        reason.replace("display", "\\144isplay"), reason.replace(" display", "\\ndisplay")):
+            with self.subTest(message=message):
+                self.assertEqual([False], carried("assumeTrue(%s%s);" % (message, rest)))
+        self.assertEqual([True], carried("throw new org.junit.AssumptionViolatedException(%s);" % reason))
+        self.assertEqual([False], carried("assumeNotNull(%s, Display.getCurrent());" % reason), "a call that takes no message")
+        for source in ("assumeTrue(Display.getCurrent() != null, %s);", 'assumeTrue("No display", %s.equals(why));'):
+            self.assertEqual([False], carried(source % reason), "the message is the first argument")
 
     def assert_the_action_installs_xvfb(self, action):
         self.assertEqual(ACTION, action)
