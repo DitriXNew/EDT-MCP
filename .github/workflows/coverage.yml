@@ -62,6 +62,9 @@ jobs:
           path: coverage-execs
           merge-multiple: true
 
+      - name: Check that every E2E shard sent its coverage
+        run: python3 .github/scripts/check_e2e_coverage.py .github/workflows/e2e-tests.yml coverage-execs
+
       - name: Set up JaCoCo
         uses: ./.github/actions/setup-jacoco
 
@@ -74,9 +77,6 @@ jobs:
           EXECS=(coverage-execs/*.exec)
           java -jar "$RUNNER_TEMP/jacoco-tools/jacococli.jar" merge "$UNIT" mcp/tests/com.ditrix.edt.mcp.server.semantic.tests/target/jacoco.exec "${EXECS[@]}" --destfile "$RUNNER_TEMP/merged.exec"
           cp "$RUNNER_TEMP/merged.exec" "$UNIT"
-          if (( ${#EXECS[@]} == 0 )); then
-            echo "[coverage] WARNING: no e2e exec downloaded — analysing unit coverage only"
-          fi
 
       - name: JaCoCo coverage report (merged)
         working-directory: mcp
