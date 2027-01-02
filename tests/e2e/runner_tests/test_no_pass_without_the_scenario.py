@@ -169,10 +169,11 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
                 patches = dict(quiet, print=lambda *args, **kwargs: None,
                                **(marks(module, name, stand) if application and not broken else {}))
                 with mock.patch.multiple(module, create=True, call=stand.call, rooted=str, **patches):
-                    with self.subTest(tool=tool, test=name, broken=broken), self.assertRaises(expected) as raised:
-                        getattr(module, name)()
-                    if expected is HARNESS.E2ESkip:
-                        self.assertIn("on this stand", str(raised.exception))
+                    with self.subTest(tool=tool, test=name, broken=broken):
+                        with self.assertRaises(expected) as raised:
+                            getattr(module, name)()
+                        if expected is HARNESS.E2ESkip:
+                            self.assertIn("on this stand", str(raised.exception))
 
     def test_without_an_infobase_each_of_them_is_skipped_with_its_reason(self):
         self.run_all(False, HARNESS.E2ESkip)
