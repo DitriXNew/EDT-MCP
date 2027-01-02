@@ -417,6 +417,8 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
         self.run_all("server", ScenarioReached, only=SCENARIOS["infobase_sessions"])
         # A build that never went to the background is no round trip.
         self.run_all(True, FAILED, "inline", SCENARIOS["build_external_objects"][:1])
+        # A failure the fixture shows is not swallowed on the way out of a test.
+        self.run_all(True, FAILED, fixture=touched)
 
     def test_a_failure_where_an_infobase_may_be_is_no_skip(self):
         for broken in ("unknown", "lookup"):
@@ -427,6 +429,8 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
         self.run_all(False, FAILED, fixture=touched)
         self.run_all(False, FAILED, "alone", SCENARIOS["get_applications"], fixture=touched)
         self.run_all(False, FAILED, "succeeds", LAUNCH + SCENARIOS["infobase_sessions"])
+        # A build or a dump that works without an application is its scenario, not a reason to skip.
+        self.run_all(False, ScenarioReached, "succeeds", WORK)
         self.run_all(False, FAILED, "mute", CHECK_WHAT_IS_SAID)
         self.run_all(False, FAILED, "vague", SCENARIOS["build_external_objects"])
 
