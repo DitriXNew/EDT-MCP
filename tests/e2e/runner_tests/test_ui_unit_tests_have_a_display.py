@@ -14,7 +14,9 @@ spec = importlib.util.spec_from_file_location("check_ui_tests_ran", SCRIPT)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
-ACTION_RUNS = """runs:
+ACTION = """name: Set up a virtual display
+description: Install Xvfb and GTK, so that the unit tests that open SWT widgets run instead of skipping themselves.
+runs:
   using: composite
   steps:
     # A bad index in a third-party list we do not use makes apt-get update exit 100; the install is the real gate.
@@ -30,6 +32,8 @@ MAVEN = {name: '      - name: %s\n        working-directory: mcp\n        env:\n
                 ' --batch-mode --no-transfer-progress -T 1C\n' % step
          for name, step in (("build.yml", ("Maven build", "-Xmx2g -XX:+UseParallelGC -Duser.language=en -Duser.country=US")),
                             ("coverage.yml", ("Maven build + unit tests (unit jacoco.exec)", "-Xmx2g -XX:+UseParallelGC")))}
+DISPLAY = "      - name: Set up a virtual display for the UI tests\n        uses: ./.github/actions/setup-display\n"
+CHECKED = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n"
 
 REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuite tests="2">
@@ -66,6 +70,14 @@ def without_comments(code):
     return "".join(out)
 
 
+def joined(first, second):
+    """Two string literals joined by + as one literal, as Java builds the message: a text block if either is one, and
+    then without the line that opens it and the indent of its first line."""
+    quote = '"""' if '"""' in (first[:3], second[:3]) else '"'
+    return quote + "".join(re.sub(r'^"""[ \t]*\n[ \t]*', "", literal)[:-3] if literal.startswith('"""') else literal[1:-1]
+                           for literal in (first, second)) + quote
+
+
 def unicode_unescaped(code):
     """Java source with its unicode escapes replaced, as the compiler replaces them before it reads anything else: a
     letter of a name, a quote, a parenthesis or the end of a comment or of a line may be written as one. A backslash
@@ -75,14 +87,18 @@ def unicode_unescaped(code):
 
 def assumptions(code):
     """The arguments of every assume...(...) call and of every assumption exception made by hand, whatever stands
-    before its class name: literals as written, the Java around them with its whitespace collapsed."""
+    before its class name: literals as written, those joined by + as one, the Java around them with its whitespace
+    collapsed."""
     code = without_comments(unicode_unescaped(code))
     for call in re.finditer(r"\bassume\w*\s*\(|\b(?:AssumptionViolatedException|TestAbortedException)\s*\(", code):
         at, depth, parts, plain = call.end(), 1, [], ""
         while at < len(code):
             if code[at] in "\"'":
                 end = literal_end(code, at)
-                parts += [re.sub(r"\s+", " ", plain), code[at:end]]
+                if parts and plain.strip() == "+" and parts[-1][0] == code[at] == '"':
+                    parts[-1] = joined(parts[-1], code[at:end])
+                else:
+                    parts += [re.sub(r"\s+", " ", plain), code[at:end]]
                 at, plain = end, ""
                 continue
             depth += {"(": 1, ")": -1}.get(code[at], 0)
@@ -90,8 +106,7 @@ def assumptions(code):
                 break
             plain += code[at]
             at += 1
-        # Literals joined by + are one message, as Java builds it
-        yield re.sub(r'"\s*\+\s*"', "", "".join(parts + [re.sub(r"\s+", " ", plain)]).strip())
+        yield "".join(parts + [re.sub(r"\s+", " ", plain)]).strip()
 
 
 def strings(code):
@@ -124,6 +139,21 @@ def is_gate(arguments):
                    for literal in strings(arguments)))
 
 
+def under_jobs(workflow):
+    """The lines under `jobs:`, which stands once and bare at the start of a line; a comment may follow it."""
+    parts = re.split(r"(?m)^jobs:(?:[ \t]+#.*)?\n", workflow)
+    if len(parts) != 2:
+        raise ValueError("`jobs:` must stand once, unquoted, on a line of its own: found %d" % (len(parts) - 1))
+    return parts[1]
+
+
+def job_steps(workflow):
+    """The steps of each job, as this repository indents them: the lines under the bare `steps:` key of a job, up to its
+    next key or the next job. What stands anywhere else (in a block scalar of another key, in a value before `jobs:`)
+    is no step of a job, whatever it looks like."""
+    return re.findall(r"(?m)^    steps:(?:[ \t]+#.*)?\n((?:(?: {5,}.*| *(?:#.*)?)\n)*)", under_jobs(workflow))
+
+
 def loose_job_lines(workflow):
     """The lines under `jobs:`, the last key of the workflow, that are not the bare name of a job or, among its keys, a
     plain lower-case key other than `continue-on-error`. The first line sets the indent of the job names, the next one
@@ -131,8 +161,7 @@ def loose_job_lines(workflow):
     spelling of the key (quoted, escaped, `? key`, anchored, merged in, a job in braces or as an alias) lets a job pass
     a failed step unseen."""
     loose, jobs, keys, named = [], None, None, False
-    under, = workflow.split("\njobs:\n")[1:]
-    for line in under.splitlines():
+    for line in under_jobs(workflow).splitlines():
         text, depth = line.strip(), len(line) - len(line.lstrip(" "))
         if not text or text.startswith("#"):
             continue
@@ -145,6 +174,10 @@ def loose_job_lines(workflow):
         if not plain or not re.fullmatch(plain, text):
             loose.append(line)
     return loose
+
+
+def workflow_text(name):
+    return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
 def step(workflow, first):
@@ -250,12 +283,18 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                        'throw new org.junit . AssumptionViolatedException("No display");',
                        'throw new org.junit./* a note */AssumptionViolatedException("No display");',
                        'throw new org\n    .junit\n    .AssumptionViolatedException("No display");',
-                       'throw new org.junit.@Deprecated AssumptionViolatedException("No display");',
-                       'throw new AssumptionViolated\\u0045xception("No display");'):
+                       'throw new org.junit.@NonNull AssumptionViolatedException("No display");',
+                       'throw new AssumptionViolated\\u0045xception("No display");',
+                       'assumeTrue("No dis" + """\n    play""", ok);', 'assumeTrue("""\n    No dis""" + "play", ok);',
+                       'assumeTrue("""\n    No dis""" + """\n    play""", ok);', 'assumeTrue("No " + "dis" + """\n    play""", ok);',
+                       'assumeTrue("""\n    a""" + "b", """\n    No display""");'):
             with self.subTest(source=source):
                 self.assertEqual(1, len([call for call in assumptions(source) if is_gate(call)]))
         self.assertFalse(is_gate(next(assumptions('assumeTrue("No \\\\u0064isplay", ok);'))), "an escaped backslash starts no unicode escape")
         self.assertEqual([], list(assumptions("assertThrows(org.junit.AssumptionViolatedException.class, this::run);")))
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("""\n    No data""" + "base", tree.display() != null);'))),
+                         "the code after a joined text block is not a message")
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("No dis" + \'p\' + "lay", ok);'))), "a character literal is not joined")
         self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
         self.assertFalse(is_gate('"Needs a tree", tree.display() != null'), "a name in the code is not a message")
 
@@ -265,31 +304,56 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
         self.assertEqual(1, len(gates), gates)
         self.assertNotIn('"%s"' % check.NO_DISPLAY, gates[0])
 
+    def assert_the_action_installs_xvfb(self, action):
+        self.assertEqual(ACTION, action)
+
     def test_the_display_action_installs_xvfb_for_real(self):
-        """What the action runs, as written: no condition, no `continue-on-error`, and nothing after the install
+        """The action, whole and as written: no condition, no `continue-on-error`, and nothing after the install
         that would hide its failure. Only `apt-get update` may fail, for a list of another vendor."""
         action = (ROOT / ".github/actions/setup-display/action.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
-        self.assertEqual(ACTION_RUNS, action[action.index("runs:\n"):])
+        self.assert_the_action_installs_xvfb(action)
+        weak = "runs: # what runs\n  using: composite\n  steps:\n    - shell: bash\n      run: sudo apt-get install -y xvfb || true\n"
+        with self.assertRaises(AssertionError, msg="the right steps in a block scalar are not what runs"):
+            self.assert_the_action_installs_xvfb(ACTION.replace("runs:\n", weak + "author: |\n runs:\n"))
+
+    def assert_the_unit_tests_run_under_a_display(self, name, workflow):
+        full = [line for line in workflow.splitlines()
+                if "mvn-retry.sh" in line and "clean verify" in line and "coreOnly" not in line]
+        self.assertEqual(1, len(full), full)
+        jobs = [steps for steps in job_steps(workflow) if DISPLAY in steps]
+        self.assertEqual(1, len(jobs), "one job sets up the display, in a step of its own")
+        steps, maven = jobs[0], MAVEN[name]
+        self.assertEqual(1, steps.count(maven))
+        self.assertEqual(maven, step(steps, maven), "Maven runs as written under the display, failing the job")
+        self.assertEqual(1, steps.count(DISPLAY))
+        self.assertEqual(1, steps.count(CHECKED))
+        self.assertEqual(DISPLAY, step(steps, DISPLAY), "the display is set up as written, with no condition and failing the job")
+        self.assertEqual(CHECKED, step(steps, CHECKED), "the check runs as written, with no condition and failing the job")
+        self.assertEqual([], loose_job_lines(workflow), "no job lets a failed step pass")
+        self.assertLess(steps.index(DISPLAY), steps.index(full[0]))
+        self.assertLess(steps.index(full[0]), steps.index(CHECKED))
 
     def test_build_and_coverage_run_the_unit_tests_under_a_display_and_check_it(self):
         for name in ("build.yml", "coverage.yml"):
             with self.subTest(workflow=name):
-                workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8").replace("\r\n", "\n")
-                full = [line for line in workflow.splitlines()
-                        if "mvn-retry.sh" in line and "clean verify" in line and "coreOnly" not in line]
-                self.assertEqual(1, len(full), full)
-                maven = MAVEN[name]
-                self.assertEqual(1, workflow.count(maven))
-                self.assertEqual(maven, step(workflow, maven), "Maven runs as written under the display, failing the job")
-                display = "      - name: Set up a virtual display for the UI tests\n        uses: ./.github/actions/setup-display\n"
-                checked = "      - name: Check that the UI tests ran\n        run: python3 .github/scripts/check_ui_tests_ran.py mcp/tests\n"
-                self.assertEqual(1, workflow.count(display))
-                self.assertEqual(1, workflow.count(checked))
-                self.assertEqual(display, step(workflow, display), "the display is set up as written, with no condition and failing the job")
-                self.assertEqual(checked, step(workflow, checked), "the check runs as written, with no condition and failing the job")
-                self.assertEqual([], loose_job_lines(workflow), "no job lets a failed step pass")
-                self.assertLess(workflow.index(display), workflow.index(full[0]))
-                self.assertLess(workflow.index(full[0]), workflow.index(checked))
+                self.assert_the_unit_tests_run_under_a_display(name, workflow_text(name))
+
+    def test_a_step_written_outside_the_steps_of_the_job_is_not_one(self):
+        for name in ("build.yml", "coverage.yml"):
+            workflow, maven = workflow_text(name), MAVEN[name]
+            moved = workflow.replace(DISPLAY, "").replace(maven, "").replace(CHECKED, "")
+            for case, changed in (
+                    ("the check in a block scalar of the job", workflow.replace(CHECKED, "") + "    name: |\n" + CHECKED),
+                    ("the display in a block scalar of the job",
+                     workflow.replace(DISPLAY, "").replace("\n    steps:\n", "\n    name: |\n" + DISPLAY + "    steps:\n")),
+                    ("the three steps in a block scalar before the jobs",
+                     moved.replace("\njobs:\n", "\nenv:\n  NOTE: |\n" + DISPLAY + maven + CHECKED + "jobs:\n"))):
+                with self.subTest(workflow=name, case=case):
+                    self.assertNotEqual(workflow, changed)
+                    with self.assertRaises(AssertionError):
+                        self.assert_the_unit_tests_run_under_a_display(name, changed)
+            with self.subTest(workflow=name, case="a comment after `jobs:`"):
+                self.assert_the_unit_tests_run_under_a_display(name, workflow.replace("\njobs:\n", "\njobs:  # a note\n"))
 
     def test_no_spelling_of_the_key_lets_a_job_pass_a_failed_step(self):
         head = "name: W\njobs:\n"
@@ -309,8 +373,10 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                  ['    b: c"', deeper])):
             with self.subTest(name):
                 self.assertEqual(loose, loose_job_lines(head + jobs))
-        with self.assertRaises(ValueError):
-            loose_job_lines('name: W\n"jobs":\n' + job % '    "continue-on-error": true\n')
+        self.assertEqual([deeper], loose_job_lines("name: W\njobs:  # a note\n" + job % "" + "  other:\n%s\n      steps: []\n" % deeper))
+        for jobs in ('"jobs":\n', "jobs:\n  first:\n    steps: []\njobs:\n"):
+            with self.subTest(jobs=jobs), self.assertRaisesRegex(ValueError, "`jobs:` must stand once"):
+                loose_job_lines("name: W\n" + jobs + job % '    "continue-on-error": true\n')
 
     def test_a_step_is_read_up_to_the_next_step(self):
         first = "      - name: A\n        run: a\n"
