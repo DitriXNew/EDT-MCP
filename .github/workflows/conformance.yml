@@ -180,4 +180,4 @@ jobs:
 
       - name: Stop EDT
         if: always()
-        run: kill "${edt_pid:-0}" 2>/dev/null || true
+        run: python3 .github/scripts/edt_scope.py stop "${edt_scope:-}"
