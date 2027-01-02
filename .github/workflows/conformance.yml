@@ -55,6 +55,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # Bounded so a hang ends here and not at GitHub's own six-hour ceiling, where it would hold one
+    # of the account's concurrent runners all that time for a check that fails anyway. The value
+    # sits well ABOVE this job's longest healthy run, so it can only end a hang, never a good run.
+    # Tycho build of the plugin under test.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -114,6 +119,8 @@ jobs:
   conformance:
     needs: build
     runs-on: ubuntu-24.04
+    # Boots EDT and runs both protocol suites against it; a stand that never answers hangs here.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
