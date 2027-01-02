@@ -20,9 +20,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / ".github/scripts/edt_scope.py"
-# What xvfb-run does: it starts a display, runs its command as a child and cleans up when the command ends. It traps
-# TERM, which would else end bash halfway through a clean-up it had begun: `cleaned` is to tell that the wrapper was not
-# killed, whenever it was asked.
+# What xvfb-run does: it starts a display, runs its command as a child and cleans up when the command ends. The stand-in
+# also traps TERM, which would else end bash halfway through a clean-up it had begun: `cleaned` is
+# to tell that the wrapper was not killed, whenever it was asked.
 WRAPPER = """#!/bin/bash
 cd "$(dirname "$0")"
 sleep 300 &
@@ -34,10 +34,12 @@ trap "kill $!; : > cleaned" EXIT
 # The same, with a display and a wrapper that tell whether they were signalled before the JVM had ended: EDT's JVM must
 # end first. They tell the order and no more: a wrapper that is slow to end after the JVM is asked as well, and how long
 # it has is RunTest's to say, over its clock. It waits for its command with `wait`: bash runs a trap only once the command
-# in its foreground has ended, so a wrapper that is signalled and then killed while the JVM hangs would not tell.
+# in its foreground has ended, so a wrapper that is signalled and then killed while the JVM hangs would not tell. The
+# display writes `display-ready` once its trap is set, and start() waits for it: a TERM that came before would end the
+# display and tell nothing.
 ORDERED_WRAPPER = """#!/bin/bash
 cd "$(dirname "$0")"
-bash -c 'trap "[ -e jvm-ended ] || touch display-early; exit 0" TERM; while :; do sleep 0.1; done' &
+bash -c 'trap "[ -e jvm-ended ] || touch display-early; exit 0" TERM; : > display-ready; while :; do sleep 0.1; done' &
 echo $! >> pids
 trap "[ -e jvm-ended ] || touch wrapper-early" TERM
 trap "kill $!; : > cleaned" EXIT
@@ -122,7 +124,8 @@ class StopEdtTest(unittest.TestCase):
         scope = subprocess.Popen([sys.executable, *scope, str(self.scope), str(self.folder / "xvfb-run")],
                                  env=dict(os.environ, PIDS_OF_THIS_TEST="1"))
         self.addCleanup(self.end, scope)
-        return self.until(lambda: (self.folder / "ready").exists() and len(numbers(self.folder / "pids")) >= 2,
+        return self.until(lambda: (self.folder / "ready").exists() and len(numbers(self.folder / "pids")) >= 2
+                          and (wrapper is not ORDERED_WRAPPER or (self.folder / "display-ready").exists()),
                           "the stand-in did not start") or numbers(self.folder / "pids")
 
     def end(self, scope):
@@ -154,7 +157,7 @@ class StopEdtTest(unittest.TestCase):
         out = self.stop(str(self.scope))
         self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", out)
         self.assertEqual([], [p for p in pids if alive(p)])
-        self.assertTrue((self.folder / "cleaned").exists(), "the JVM ended first, so the wrapper removed what it had made")
+        self.assertTrue((self.folder / "cleaned").exists(), "the wrapper was left to clean up")
 
     def test_the_jvm_ends_before_the_display_or_the_wrapper_is_signalled(self):
         pids = self.start("#!/bin/bash\ntrap 'sleep 0.5; : > jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n",
@@ -244,7 +247,9 @@ class StopEdtTest(unittest.TestCase):
 
     def test_a_scope_that_was_killed_is_a_warning(self):
         pids = self.start(Path(shutil.which("sleep")).read_bytes())
-        self.addCleanup(self.until, lambda: not any(alive(p) for p in pids), "the test left something running")
+        # The wrapper writes `cleaned` after it has ended its display, and the folder is removed only after that.
+        self.addCleanup(self.until, lambda: (self.folder / "cleaned").exists() and not any(alive(p) for p in pids),
+                        "the test left something running")
         self.addCleanup(os.kill, pids[1], signal.SIGKILL)  # the wrapper then ends the rest
         os.kill(numbers(self.scope / "pid")[0], signal.SIGKILL)
         # No time is measured here: that the stop step does not wait for a scope that is gone is StopStepTest's, over its clock.
