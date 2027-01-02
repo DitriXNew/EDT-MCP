@@ -20,23 +20,26 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / ".github/scripts/edt_scope.py"
-# What xvfb-run does: it starts a display, runs its command as a child and cleans up when the command ends.
+# What xvfb-run does: it starts a display, runs its command as a child and cleans up when the command ends. It traps
+# TERM, which would else end bash halfway through a clean-up it had begun: `cleaned` is to tell that the wrapper was not
+# killed, whenever it was asked.
 WRAPPER = """#!/bin/bash
 cd "$(dirname "$0")"
 sleep 300 &
 echo $! >> pids
+trap : TERM
 trap "kill $!; : > cleaned" EXIT
 ./launcher
 """
-# The same, with a display that tells whether it was signalled before the JVM had ended, and a wrapper that tells
-# whether it was signalled at all: EDT's JVM must end first, and the wrapper end its display itself. It waits for its
-# command with `wait`: bash runs a trap only once the command in its foreground has ended, so a wrapper that is signalled
-# and then killed while the JVM hangs would not tell.
+# The same, with a display and a wrapper that tell whether they were signalled before the JVM had ended: EDT's JVM must
+# end first. They tell the order and no more: a wrapper that is slow to end after the JVM is asked as well, and how long
+# it has is RunTest's to say, over its clock. It waits for its command with `wait`: bash runs a trap only once the command
+# in its foreground has ended, so a wrapper that is signalled and then killed while the JVM hangs would not tell.
 ORDERED_WRAPPER = """#!/bin/bash
 cd "$(dirname "$0")"
 bash -c 'trap "[ -e jvm-ended ] || touch display-early; exit 0" TERM; while :; do sleep 0.1; done' &
 echo $! >> pids
-trap "touch wrapper-signalled" TERM
+trap "[ -e jvm-ended ] || touch wrapper-early" TERM
 trap "kill $!; : > cleaned" EXIT
 ./launcher &
 wait $!
@@ -138,8 +141,9 @@ class StopEdtTest(unittest.TestCase):
             self.assertLess(time.monotonic(), end, message)
             time.sleep(0.05)
 
-    def stop(self, *args, seconds="3"):
-        """The stop step's whole output, both streams. How long EDT may take is the stop step's to say, as in CI."""
+    def stop(self, *args, seconds="20"):
+        """The stop step's whole output, both streams. How long EDT may take is the stop step's to say, as in CI: twenty
+        seconds, as long as the tests themselves wait for a real process, unless a test looks at the kill and gives less."""
         run = subprocess.run([sys.executable, str(SCRIPT), "stop", *args], env=dict(os.environ, EDT_STOP_SECONDS=seconds),
                              capture_output=True, text=True, timeout=90)
         self.assertEqual(0, run.returncode, run.stderr)
@@ -153,14 +157,16 @@ class StopEdtTest(unittest.TestCase):
         self.assertTrue((self.folder / "cleaned").exists(), "the JVM ended first, so the wrapper removed what it had made")
 
     def test_the_jvm_ends_before_the_display_or_the_wrapper_is_signalled(self):
-        pids = self.start("#!/bin/bash\ntrap 'sleep 0.5; touch jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n",
+        pids = self.start("#!/bin/bash\ntrap 'sleep 0.5; : > jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n",
                           ORDERED_WRAPPER)
         out = self.stop(str(self.scope), seconds="20")
         self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", out)
         self.assertTrue((self.folder / "jvm-ended").exists(), "the JVM was asked to stop")
-        self.assertFalse((self.folder / "display-early").exists(), "the display was signalled while the JVM still ran")
-        self.assertFalse((self.folder / "wrapper-signalled").exists(), "the wrapper was signalled")
-        self.assertTrue((self.folder / "cleaned").exists(), "the wrapper ended its display itself")
+        # The order, which no delay changes. That a wrapper which ends in its two seconds is not signalled at all is
+        # test_a_wrapper_that_ends_in_the_time_to_clean_up_is_never_asked, over RunTest's clock.
+        for name in ("display-early", "wrapper-early"):
+            self.assertFalse((self.folder / name).exists(), "the display or the wrapper was signalled while the JVM still ran")
+        self.assertTrue((self.folder / "cleaned").exists(), "the wrapper was left to clean up")
         self.assertEqual([], [p for p in pids if alive(p)])
 
     def test_an_edt_that_does_not_end_is_killed_and_named(self):
@@ -209,26 +215,27 @@ class StopEdtTest(unittest.TestCase):
 
     def test_what_outlives_the_jvm_is_asked_to_stop_too(self):
         self.start("#!/bin/bash\nsetsid -f /bin/bash -c 'trap \": > asked; exit 0\" TERM; echo $$ > helper; while :; do sleep 0.1; done'\n"
-                   "trap 'exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n", ORDERED_WRAPPER)
+                   "trap ': > jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n", ORDERED_WRAPPER)
         helper = self.folder / "helper"
         self.until(lambda: numbers(helper), "the helper did not start")
         out = self.stop(str(self.scope), seconds="20")
         self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", out, "nothing had to be killed")
         self.assertTrue((self.folder / "asked").exists(), "the helper got TERM")
-        self.assertFalse((self.folder / "wrapper-signalled").exists(), "the wrapper had time to end by itself")
+        for name in ("display-early", "wrapper-early"):
+            self.assertFalse((self.folder / name).exists(), "the display or the wrapper was signalled while the JVM still ran")
         self.assertFalse(alive(numbers(helper)[0]))
 
-    def test_what_a_jvm_that_hangs_has_started_is_asked_before_it_is_killed(self):
-        pids = self.start("#!/bin/bash\ntrap : TERM\n/bin/bash -c 'trap \": > asked; exit 0\" TERM; touch ready; while :; do sleep 0.1; done' &\n"
-                          "while :; do sleep 0.1; done\n", ORDERED_WRAPPER)
+    def test_neither_the_display_nor_the_wrapper_of_a_jvm_that_hangs_is_asked(self):
+        pids = self.start("#!/bin/bash\ntrap : TERM\ntouch ready\nwhile :; do sleep 0.1; done\n", ORDERED_WRAPPER)
         out = self.stop(str(self.scope), seconds="9")
         self.assertRegex(out, r"::warning::EDT did not stop by itself within 9 seconds; killed: .*\bjava\[%d\]" % pids[1])
-        self.assertTrue((self.folder / "asked").exists(), "what runs below the JVM got TERM")
-        for name in ("display-early", "wrapper-signalled"):
+        # This JVM never ends, so no delay decides what follows. That what it has started is asked before the kill is
+        # test_what_a_hanging_jvm_started_is_asked_at_two_thirds, over RunTest's clock: here it would have to answer in time.
+        for name in ("display-early", "wrapper-early"):
             self.assertFalse((self.folder / name).exists(), "neither the display nor the wrapper did while the JVM ran")
 
     def test_a_scope_that_is_asked_to_end_stops_edt_first(self):
-        pids = self.start("#!/bin/bash\ntrap 'touch jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n")
+        pids = self.start("#!/bin/bash\ntrap ': > jvm-ended; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n")
         os.kill(numbers(self.scope / "pid")[0], signal.SIGTERM)
         self.until((self.scope / "report").exists, "the scope did not stop EDT")
         self.assertEqual("[edt] stopped, nothing left running\n", (self.scope / "report").read_text())
@@ -782,8 +789,10 @@ class RunTest(unittest.TestCase):
         self.assertAlmostEqual(2, asked[210] - asked[200], delta=0.3)
 
     def test_what_a_hanging_jvm_started_is_asked_at_two_thirds(self):
-        kernel, _ = self.stopped({300: ["java", 0, None], 400: ["helper", 300, 0.1]}, seconds=9)
+        kernel, report = self.stopped({300: ["java", 0, None], 400: ["helper", 300, 0.1]}, seconds=9)
         self.assertAlmostEqual(6, next(when for when, pid, _ in kernel.signals if pid == 400) - 1000, delta=0.3)
+        self.assertEqual([signal.SIGTERM], [sig for _, pid, sig in kernel.signals if pid == 400], "asked, and gone before the kill")
+        self.assertIn("; killed: java[300]\n", report, "which names the JVM alone")
 
     def test_an_edt_that_was_asked_to_stop_was_stopped_whatever_its_code(self):
         kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 0, 0.1]}, exits={200: (0.5, 13 << 8)})
@@ -813,6 +822,18 @@ class RunTest(unittest.TestCase):
         (first, jvm, _), (second, wrapper, _) = kernel.signals
         self.assertEqual((300, 200), (jvm, wrapper))
         self.assertAlmostEqual(8 + 2, second - first, delta=0.3, msg="however long the scope did not look")
+
+    def test_a_wrapper_that_ends_in_the_time_to_clean_up_is_never_asked(self):
+        # The JVM is gone half a second after it is asked, and what is left is asked at the poll two seconds after the one
+        # that finds it gone: at 2.5. A wrapper that ends by itself before that poll, at once or at the last moment, gets
+        # no signal at all; one that is still there is asked at it, and not before. A helper outlives the JVM in each case.
+        for ends, asked in ((0.6, []), (2.45, []), (2.55, [(2.5, 200)])):
+            with self.subTest(ends=ends):
+                kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 0.5], 400: ["helper", 0, 0.1]},
+                                              exits={200: (ends, 0)})
+                self.assertEqual([(0, 300), *asked, (2.5, 400)],
+                                 sorted((round(when - 1000, 1), pid) for when, pid, sig in kernel.signals if sig == signal.SIGTERM))
+                self.assertEqual("[edt] stopped, nothing left running\n", report, "and nobody is killed")
 
     def test_the_time_to_clean_up_after_the_jvm_counts_from_the_poll_that_finds_it_gone(self):
         # The scope gets no processor from the first second to the fourth, and the JVM ends in between: early, or right
