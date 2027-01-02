@@ -40,14 +40,12 @@ REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def literal_end(code, start):
-    """Where the string, text block or character literal that starts at `start` ends."""
-    if code.startswith('"""', start):
-        end = code.find('"""', start + 3)
-        return len(code) if end < 0 else end + 3
-    at = start + 1
-    while at < len(code) and code[at] != code[start]:
+    """Where the string, text block or character literal that starts at `start` ends: an escaped quote ends none."""
+    quote = '"""' if code.startswith('"""', start) else code[start]
+    at = start + len(quote)
+    while at < len(code) and not code.startswith(quote, at):
         at += 2 if code[at] == "\\" else 1
-    return at + 1
+    return at + len(quote)
 
 
 def without_comments(code):
@@ -68,11 +66,18 @@ def without_comments(code):
     return "".join(out)
 
 
+def unicode_unescaped(code):
+    """Java source with its unicode escapes replaced, as the compiler replaces them before it reads anything else: a
+    letter of a name, a quote, a parenthesis or the end of a comment or of a line may be written as one. A backslash
+    that follows an odd number of backslashes starts none."""
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\u+([0-9a-fA-F]{4})", lambda found: found[1] + chr(int(found[2], 16)).replace("\r", "\n"), code)
+
+
 def assumptions(code):
-    """The arguments of every assume...(...) call and of every assumption exception thrown by hand: literals as written,
-    the Java around them with its whitespace collapsed."""
-    code = without_comments(code)
-    for call in re.finditer(r"\bassume\w*\s*\(|\bnew\s+[\w.]*\b(?:AssumptionViolatedException|TestAbortedException)\s*\(", code):
+    """The arguments of every assume...(...) call and of every assumption exception made by hand, whatever stands
+    before its class name: literals as written, the Java around them with its whitespace collapsed."""
+    code = without_comments(unicode_unescaped(code))
+    for call in re.finditer(r"\bassume\w*\s*\(|\b(?:AssumptionViolatedException|TestAbortedException)\s*\(", code):
         at, depth, parts, plain = call.end(), 1, [], ""
         while at < len(code):
             if code[at] in "\"'":
@@ -89,21 +94,57 @@ def assumptions(code):
         yield re.sub(r'"\s*\+\s*"', "", "".join(parts + [re.sub(r"\s+", " ", plain)]).strip())
 
 
+def strings(code):
+    """The string literals and text blocks of Java code, as written: a quote in a character literal starts none."""
+    at = 0
+    while at < len(code):
+        end = literal_end(code, at) if code[at] in "\"'" else at + 1
+        if code[at] == '"':
+            yield code[at:end]
+        at = end
+
+
 def unescaped(literal):
-    """A Java literal as the program sees it: unicode escapes first, as the compiler reads them, then the others."""
-    text = re.sub(r"\\u+([0-9a-fA-F]{4})", lambda found: chr(int(found[1], 16)), literal)
-    return re.sub(r"\\(.)", lambda found: " " if found[1] in "ntrbfs" else found[1], text)
+    """A Java literal as the program sees it, its unicode escapes replaced before: an octal escape is its character,
+    a backslash that ends a line of a text block joins the next line, another escape is a space or the character."""
+    def character(found):
+        if found[1][0] in "01234567":
+            return chr(int(found[1], 8))
+        return "" if found[1][0] == "\n" else " " if found[1] in "ntrbfs" else found[1]
+    return re.sub(r"\\([0-3][0-7]{2}|[0-7]{1,2}|\n[ \t]*|[\s\S])", character, literal)
 
 
 def is_gate(arguments):
-    """An assumption that names DISPLAY or WAYLAND_DISPLAY or asks SWT for its display, in any call, or any literal of
-    which speaks of a display in any words, wherever the message is built (a display name is something else). A message
-    that speaks of a display for another reason is taken for a gate too: a missed gate would let UI tests skip unseen, a
-    wrong one only asks for other words."""
-    literals = [unescaped(literal) for literal in re.findall(r'"(?:[^"\\]|\\.)*"', arguments)]
-    return (re.search(r'"(?:WAYLAND_)?DISPLAY"', arguments) is not None
-            or re.search(r"\bDisplay\s*\.\s*(?:getCurrent|getDefault)\b", arguments) is not None
-            or any(re.search(r"\bdisplays?\b(?!\s+names?\b)", literal, re.IGNORECASE) for literal in literals))
+    """An assumption that calls Display.getCurrent() or Display.getDefault(), or any literal of which, as the program
+    sees it, names DISPLAY or WAYLAND_DISPLAY or speaks of a display in any words, in any call and wherever the message
+    is built (a display name is something else). A message that speaks of a display for another reason is taken for a
+    gate too: a missed gate would let UI tests skip unseen, a wrong one only asks for other words."""
+    return (re.search(r"\bDisplay\s*\.\s*(?:getCurrent|getDefault)\b", arguments) is not None
+            or any(re.search(r"\b(?:WAYLAND_)?displays?\b(?!\s+names?\b)", unescaped(literal), re.IGNORECASE)
+                   for literal in strings(arguments)))
+
+
+def loose_job_lines(workflow):
+    """The lines under `jobs:`, the last key of the workflow, that are not the bare name of a job or, among its keys, a
+    plain lower-case key other than `continue-on-error`. The first line sets the indent of the job names, the next one
+    the indent of the keys, the same in every job, and a deeper line belongs to a key. Read so, no indent and no
+    spelling of the key (quoted, escaped, `? key`, anchored, merged in, a job in braces or as an alias) lets a job pass
+    a failed step unseen."""
+    loose, jobs, keys, named = [], None, None, False
+    under, = workflow.split("\njobs:\n")[1:]
+    for line in under.splitlines():
+        text, depth = line.strip(), len(line) - len(line.lstrip(" "))
+        if not text or text.startswith("#"):
+            continue
+        jobs = depth if jobs is None else jobs
+        keys = depth if keys is None and depth > jobs else keys
+        if keys is not None and depth > keys and not named:
+            continue
+        plain = {jobs: r"[\w-]+:(?:\s+#.*)?", keys: r"(?!continue-on-error:)[a-z-]+:(?:\s.*)?"}.get(depth)
+        named = depth == jobs
+        if not plain or not re.fullmatch(plain, text):
+            loose.append(line)
+    return loose
 
 
 def step(workflow, first):
@@ -199,6 +240,21 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
             self.assertTrue(is_gate(next(assumptions("assumeTrue(%s);" % gate))), gate)
         thrown = [call for call in assumptions('if (d == null) throw new org.junit.AssumptionViolatedException("No display");') if is_gate(call)]
         self.assertEqual(['"No display"'], thrown)
+        for source in ('assumeTrue(System.getenv("WAYLAND_\\u0044ISPLAY") != null);', 'assumeTrue(System.getenv("WAYLAND_\\104ISPLAY") != null);',
+                       'assumeTrue(System.getenv(\\u0022WAYLAND_DISPLAY\\u0022) != null);',
+                       'assumeTrue(System.getenv("""\n    WAYLAND_DISPLAY""") != null);', 'assum\\u0065True("No display", ok);',
+                       '// a note \\u000a assumeTrue("No display", ok);', '// a note \\u000d assumeTrue("No display", ok);',
+                       '/* a note \\u002a/ assumeTrue("No display", ok);', 'assumeTrue("""\n    A \\""" and no display""", ok);',
+                       'assumeTrue(Display.get\\u0043urrent() != null);', 'assumeTrue("No \\144isplay", ok);',
+                       'assumeTrue("""\n    No dis\\\n    play""", ok);', 'assumeTrue(quote == \'"\' ? "No display" : "", ok);',
+                       'throw new org.junit . AssumptionViolatedException("No display");',
+                       'throw new org.junit./* a note */AssumptionViolatedException("No display");',
+                       'throw new org\n    .junit\n    .AssumptionViolatedException("No display");',
+                       'throw new org.junit.@Deprecated AssumptionViolatedException("No display");',
+                       'throw new AssumptionViolated\\u0045xception("No display");'):
+            with self.subTest(source=source):
+                self.assertEqual(1, len([call for call in assumptions(source) if is_gate(call)]))
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("No \\\\u0064isplay", ok);'))), "an escaped backslash starts no unicode escape")
         self.assertEqual([], list(assumptions("assertThrows(org.junit.AssumptionViolatedException.class, this::run);")))
         self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
         self.assertFalse(is_gate('"Needs a tree", tree.display() != null'), "a name in the code is not a message")
@@ -231,9 +287,30 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                 self.assertEqual(1, workflow.count(checked))
                 self.assertEqual(display, step(workflow, display), "the display is set up as written, with no condition and failing the job")
                 self.assertEqual(checked, step(workflow, checked), "the check runs as written, with no condition and failing the job")
-                self.assertNotRegex(workflow, r"(?m)^    continue-on-error\s*:", "no job lets a failed step pass")
+                self.assertEqual([], loose_job_lines(workflow), "no job lets a failed step pass")
                 self.assertLess(workflow.index(display), workflow.index(full[0]))
                 self.assertLess(workflow.index(full[0]), workflow.index(checked))
+
+    def test_no_spelling_of_the_key_lets_a_job_pass_a_failed_step(self):
+        head = "name: W\njobs:\n"
+        job = "  build:\n    runs-on: x\n%s\n    # a note\n    steps:\n      - run: a\n        continue-on-error: true\n"
+        self.assertEqual([], loose_job_lines(head + job % "" + "  other:  # a note\n    steps: []\n"), "a step may have the key")
+        for added in ("    continue-on-error: true\n", '    "continue-on-error": true\n', "    'continue-on-error': true\n",
+                      '    "continue-on-\\x65rror": true\n', "    ? continue-on-error\n    : true\n", "    &key continue-on-error: true\n",
+                      "    !!str continue-on-error: true\n", "    Continue-On-Error: true\n"):
+            with self.subTest(added=added):
+                self.assertEqual(added.splitlines(), loose_job_lines(head + job % added))
+        deeper, braces = "      continue-on-error: true", "  build: {runs-on: x, continue-on-error: true, steps: [{run: a}]}"
+        for name, jobs, loose in (
+                ("keys at another indent", "  build:\n      runs-on: x\n%s\n      steps:\n        - run: a\n" % deeper, [deeper]),
+                ("a second job with deeper keys", job % "" + "  other:\n%s\n      steps: []\n" % deeper, [deeper]),
+                ("a job in braces", braces + "\n", [braces]),
+                ("a job name inside a quoted value", '  build:\n      name: "a\n  fake:\n    b: c"\n%s\n      steps: []\n' % deeper,
+                 ['    b: c"', deeper])):
+            with self.subTest(name):
+                self.assertEqual(loose, loose_job_lines(head + jobs))
+        with self.assertRaises(ValueError):
+            loose_job_lines('name: W\n"jobs":\n' + job % '    "continue-on-error": true\n')
 
     def test_a_step_is_read_up_to_the_next_step(self):
         first = "      - name: A\n        run: a\n"
