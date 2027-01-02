@@ -70,12 +70,25 @@ def without_comments(code):
     return "".join(out)
 
 
+# What Java takes for white space inside a line of a text block: Character.isWhitespace.
+BLANKS = " \t\x0b\f\x1c\x1d\x1e\x1f\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000"
+
+
+def text_block(literal):
+    """A text block as the string literal Java makes of it before it reads an escape: without the line that opens it,
+    the indent shared by its lines that are not blank and the line that closes it, and the blanks that end a line. A
+    quote of its own is escaped."""
+    lines = literal[3:-3].split("\n")[1:]
+    counted = [line for line in lines[:-1] if line.strip(BLANKS)] + lines[-1:]
+    shared = min((len(line) - len(line.lstrip(BLANKS)) for line in counted), default=0)
+    text = "\n".join(line[shared:].rstrip(BLANKS) for line in lines)
+    return '"%s"' % re.sub(r'(\\[\s\S])|"', lambda found: found[1] or '\\"', text)
+
+
 def joined(first, second):
-    """Two string literals joined by + as one literal, as Java builds the message: a text block if either is one, and
-    then without the line that opens it and the indent of its first line."""
-    quote = '"""' if '"""' in (first[:3], second[:3]) else '"'
-    return quote + "".join(re.sub(r'^"""(?:[ \t]*\n[ \t]*)?', "", literal)[:-3] if literal.startswith('"""') else literal[1:-1]
-                           for literal in (first, second)) + quote
+    """Two string literals joined by + as one literal, as Java builds the message: a digit that starts the second is
+    written as an escape, so that it is not read into an octal escape that ends the first."""
+    return first[:-1] + re.sub(r"^[0-7]", lambda digit: "\\06" + digit[0], second[1:])
 
 
 def unicode_unescaped(code):
@@ -87,18 +100,19 @@ def unicode_unescaped(code):
 
 def assumptions(code):
     """The arguments of every assume...(...) call and of every assumption exception made by hand, whatever stands
-    before its class name: literals as written, those joined by + as one, the Java around them with its whitespace
-    collapsed."""
+    before its class name: string literals as written, a text block as the string Java makes of it, those joined by +
+    as one, the Java around them with its whitespace collapsed."""
     code = without_comments(unicode_unescaped(code))
     for call in re.finditer(r"\bassume\w*\s*\(|\b(?:AssumptionViolatedException|TestAbortedException)\s*\(", code):
         at, depth, parts, plain = call.end(), 1, [], ""
         while at < len(code):
             if code[at] in "\"'":
                 end = literal_end(code, at)
+                literal = text_block(code[at:end]) if code.startswith('"""', at) else code[at:end]
                 if parts and plain.strip() == "+" and parts[-1][0] == code[at] == '"':
-                    parts[-1] = joined(parts[-1], code[at:end])
+                    parts[-1] = joined(parts[-1], literal)
                 else:
-                    parts += [re.sub(r"\s+", " ", plain), code[at:end]]
+                    parts += [re.sub(r"\s+", " ", plain), literal]
                 at, plain = end, ""
                 continue
             depth += {"(": 1, ")": -1}.get(code[at], 0)
@@ -121,12 +135,13 @@ def strings(code):
 
 def unescaped(literal):
     """A Java literal as the program sees it, its unicode escapes replaced before: an octal escape is its character,
-    a backslash that ends a line of a text block joins the next line, another escape is a space or the character."""
+    a backslash that ends a line of a text block joins the next line as it stands, another escape is a space or the
+    character."""
     def character(found):
         if found[1][0] in "01234567":
             return chr(int(found[1], 8))
-        return "" if found[1][0] == "\n" else " " if found[1] in "ntrbfs" else found[1]
-    return re.sub(r"\\([0-3][0-7]{2}|[0-7]{1,2}|\n[ \t]*|[\s\S])", character, literal)
+        return "" if found[1] == "\n" else " " if found[1] in "ntrbfs" else found[1]
+    return re.sub(r"\\([0-3][0-7]{2}|[0-7]{1,2}|[\s\S])", character, literal)
 
 
 def is_gate(arguments):
@@ -288,7 +303,10 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                        'assumeTrue("No dis" + """\n    play""", ok);', 'assumeTrue("""\n    No dis""" + "play", ok);',
                        'assumeTrue("""\n    No dis""" + """\n    play""", ok);', 'assumeTrue("No " + "dis" + """\n    play""", ok);',
                        'assumeTrue("""\n    No dis""" + "pl" + "ay", ok);', 'assumeTrue("No " + """\n    dis""" + "play", ok);',
-                       'assumeTrue("""\n    a""" + "b", """\n    No display""");'):
+                       'assumeTrue("""\n    a""" + "b", """\n    No display""");',
+                       'assumeTrue("""\n    Needs a dis   """ + "play", ok);', 'assumeTrue("Needs" + """\n      display\n    """, ok);',
+                       'assumeTrue("""\n    No\\\n     display""", ok);', 'assumeTrue("a" + """\n    b " """, "No display");',
+                       'assumeTrue("No display\\1" + "01", ok);', 'assumeTrue("""\n    Needs a dis\u2003""" + "play", ok);'):
             with self.subTest(source=source):
                 self.assertEqual(1, len([call for call in assumptions(source) if is_gate(call)]))
         self.assertFalse(is_gate(next(assumptions('assumeTrue("No \\\\u0064isplay", ok);'))), "an escaped backslash starts no unicode escape")
@@ -297,6 +315,12 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                          "the code after a joined text block is not a message")
         self.assertFalse(is_gate(next(assumptions('assumeTrue("""\n    No data""" + "ba" + "se", tree.display() != null);'))),
                          "nor after a text block joined to two strings")
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("""\n    Nothing is display   """ + "ed", ok);'))),
+                         "the blanks that end a line of a text block are not in the message")
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("""\n    No dis\\\n      play""", ok);'))),
+                         "the indent a line has beyond the shared one is, also after a backslash")
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("No" + """\n    display\n\n    here""", ok);'))),
+                         "a blank line of a text block takes no part in the shared indent")
         self.assertFalse(is_gate(next(assumptions('assumeTrue("No dis" + \'p\' + "lay", ok);'))), "a character literal is not joined")
         self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
         self.assertFalse(is_gate('"Needs a tree", tree.display() != null'), "a name in the code is not a message")
