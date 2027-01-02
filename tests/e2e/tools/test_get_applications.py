@@ -88,6 +88,7 @@ matrix do not apply here (documented, not skipped). The reachable negatives are:
 """
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -314,8 +315,7 @@ def test_dependent_project_inherits_base_applications():
         fixture TestConfiguration.tests == TESTS_PROJECT, base = PROJECT); we pin to it
         so the base it inherits from is KNOWN to be PROJECT and the inheritedFromProject /
         count assertions below stay valid by construction. If it is absent there is
-        nothing to assert here (mirrors how the happy path tolerates count==0) and the
-        case is a no-op pass;
+        nothing to assert here and the case is skipped with that reason;
       - only assert the inherited contract when the BASE project actually has
         applications (otherwise the dependent legitimately also has none and the
         inherited branch never runs).
@@ -341,10 +341,10 @@ def test_dependent_project_inherits_base_applications():
     if TESTS_PROJECT in natures and _is_dependent(natures[TESTS_PROJECT]):
         dependent = TESTS_PROJECT
     if dependent is None:
-        # No dependent fixture whose base is PROJECT in this workspace -> nothing to
-        # exercise (CI-safe no-op, mirrors how the happy path tolerates count==0).
+        # No dependent fixture whose base is PROJECT in this workspace -> nothing to exercise.
         assert_no_diff("a read tool must not touch the project on disk")
-        return
+        raise E2ESkip("no dependent project on this stand: %s is not a dependent project of this workspace"
+                      % TESTS_PROJECT)
 
     # The base must actually own applications for the inherited branch to fire.
     base_r = call("get_applications", {"projectName": PROJECT})
@@ -352,10 +352,9 @@ def test_dependent_project_inherits_base_applications():
     _, base_count = _envelope(base_r, "base project envelope")
     if base_count == 0:
         # Base has no applications -> the dependent legitimately inherits nothing; the
-        # inherited branch is not reachable in this environment. Skip the assertion the
-        # same way the happy path skips the non-empty checks when count==0.
+        # inherited branch is not reachable in this environment.
         assert_no_diff("a read tool must not touch the project on disk")
-        return
+        raise E2ESkip("no infobase on this stand: %s has no applications to inherit" % PROJECT)
 
     # Inherited branch is reachable: the dependent project must surface the base's apps.
     r = call("get_applications", {"projectName": dependent})

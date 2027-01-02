@@ -74,6 +74,7 @@ import json
 import re
 
 from harness import (
+    E2ESkip,
     call,
     assert_ok,
     assert_error,
@@ -524,6 +525,17 @@ def _build_job(args, ctx):
     return json.loads(status.text.split(_JOB_RESULT_MARKER, 1)[1]), True
 
 
+def _cannot_build_here(payload):
+    """The build was refused for what this stand lacks: it has no infobase. The tool adds its infobase hint to any
+    failure that speaks of a connection, and its sentence for a missing dumper names an infobase too, so the text
+    alone is no proof; get_applications is."""
+    if not _precondition_absent(payload):
+        return False
+    listed = call("get_applications", {"projectName": PROJECT})
+    assert_ok(listed, "get_applications tells whether this stand has an infobase")
+    return (listed.structured or {}).get("defaultApplication") == "none"
+
+
 def _precondition_absent(payload):
     """The stand has no usable dumper/infobase: a pre-commit sentinel or per-object infobase errors."""
     if payload.get("success") is not False:
@@ -553,13 +565,13 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
             print("build round-trip attempt=%d/3 observed=%s" % (
                 attempt, "pending -> get_job_status -> done" if pending else "inline"))
             artifacts = _epf_erf_artifacts(out_dir)
-            if _precondition_absent(payload):
+            if _cannot_build_here(payload):
                 err = payload.get("error") or ""
                 _assert_absent_sentinel_quality(err)
                 assert not [r for r in payload.get("results") or [] if r.get("success")], payload
                 assert_no_diff_rel(EXT_OBJECTS_REL, "recordBuildTime=false must not touch the fixture")
                 # The refusal can complete inline on every attempt by scheduling alone: no round trip to demand.
-                return
+                raise E2ESkip("no 1C platform or infobase on this stand: the refusal was checked, nothing was built")
             else:
                 assert payload.get("success") is True, "fixture build must succeed: %r" % (payload,)
                 assert payload.get("built") == len(_FIXTURE_OBJECTS) and payload.get("failed") == 0, payload
@@ -605,7 +617,7 @@ def test_zero_wait_single_object_job_records_build_time():
             assert os.path.getsize(os.path.join(out_dir, results[0]["path"][len(prefix):])) > 0, results
             assert len(_epf_erf_artifacts(out_dir)) == 1, _epf_erf_artifacts(out_dir)
         else:
-            assert _precondition_absent(payload), "unexpected build failure: %r" % (payload,)
+            assert _cannot_build_here(payload), "unexpected build failure: %r" % (payload,)
             assert bool(payload.get("mutationCommitted")) == stamped, payload
         if stamped:
             # A committed stamp is followed by a bounded wait for its .mdo export, reported as a fact.
@@ -614,6 +626,8 @@ def test_zero_wait_single_object_job_records_build_time():
                                    ctx="a committed build stamp must reach the .mdo")
         else:
             assert_no_diff_rel(EXT_OBJECTS_REL, "no committed stamp, no fixture change")
+        if payload.get("success") is not True:
+            raise E2ESkip("no 1C platform or infobase on this stand: the refusal was checked, nothing was built")
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
 
