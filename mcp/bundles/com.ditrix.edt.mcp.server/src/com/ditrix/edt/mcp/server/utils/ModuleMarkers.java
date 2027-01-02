@@ -66,8 +66,11 @@ public final class ModuleMarkers
     public static final String KEY_SKIPPED = "markersSkipped"; //$NON-NLS-1$
 
     /**
-     * The most {@link Observation#takeBaseline} waits for a build or validation still ahead of the baseline: half
-     * of the marker budget, so the closing wait after the write keeps its own full budget.
+     * The window of the whole baseline: the wait for a build or validation still ahead of it AND the marker read
+     * that follows. Half of the marker budget, so the closing wait after the write keeps its own full budget.
+     * What the wait does not spend goes to the read, which still never gets less than {@link #MIN_READ_MS}: a
+     * baseline read that loses a race with a busy workbench costs the caller the whole
+     * {@code rejectOnNewMarkers} check, so it must not be the one part held to a fixed floor.
      */
     private static final long BASELINE_SETTLE_MS = WrittenObjectMarkers.VALIDATION_BUDGET_MS / 2;
 
@@ -640,9 +643,11 @@ public final class ModuleMarkers
 
         /**
          * Takes the baseline, once the call's refusals have passed: lets a build or validation an earlier save
-         * left behind finish (at most half of the marker budget), then reads the module's markers (one bounded
-         * read). Call it BEFORE the write's modify rule is taken: a build needs the workspace lock, and the read
-         * joins a job. A module that does not exist yet has no markers and needs none of it. Never throws.
+         * left behind finish, then reads the module's markers (one bounded read). The two share ONE window
+         * ({@link #BASELINE_SETTLE_MS}), so a settle that finished early leaves the rest to the read; the read
+         * never gets less than {@link #MIN_READ_MS}. Call it BEFORE the write's modify rule is taken: a build
+         * needs the workspace lock, and the read joins a job. A module that does not exist yet has no markers
+         * and needs none of it. Never throws.
          * <p>
          * The baseline of an existing module stays unknown until {@link #confirmBaseline} passes.
          *
@@ -677,6 +682,9 @@ public final class ModuleMarkers
         /** The baseline's settle, proof and read; {@code null} when one of them was not established. */
         private List<Entry> settleAndRead()
         {
+            // One window for the settle AND the read that follows it: a settle that finished early leaves its
+            // unused time to the read, which is the only part that can still be slow on a loaded workbench.
+            long settleDeadlineAtMs = nowMs() + BASELINE_SETTLE_MS;
             if (!env.autoBuilding())
             {
                 return unknownBecause("Eclipse automatic build is off, so earlier saves were not validated"); //$NON-NLS-1$
@@ -693,7 +701,7 @@ public final class ModuleMarkers
             BuildUtils.Validation state = probe();
             if (state == BuildUtils.Validation.PENDING)
             {
-                Pass stopped = awaitBuildAndDerivedData(nowMs() + BASELINE_SETTLE_MS);
+                Pass stopped = awaitBuildAndDerivedData(settleDeadlineAtMs);
                 if (stopped != null)
                 {
                     // Not probed again: a build that failed has left the queue, and the derived data it never fed
@@ -727,7 +735,7 @@ public final class ModuleMarkers
             {
                 return unknownBecause("the module file is out of sync with the disk"); //$NON-NLS-1$
             }
-            return env.read(projectName, modulePath, MIN_READ_MS);
+            return env.read(projectName, modulePath, Math.max(MIN_READ_MS, settleDeadlineAtMs - nowMs()));
         }
 
         /**
@@ -1056,7 +1064,7 @@ public final class ModuleMarkers
 
         private static long nowMs()
         {
-            return System.nanoTime() / 1_000_000L;
+            return WrittenObjectMarkers.nowMs();
         }
 
         private static boolean safeStillWritten(BooleanSupplier stillWritten)
