@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A test that cannot run its scenario without an infobase or a 1C platform is a skip with a reason, not a pass."""
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -131,9 +132,10 @@ HINT = (" The build needs an associated infobase + a resolvable 1C runtime; set 
 
 class Stand:
     """Answers as the plugin does, field by field, on a stand without a 1C platform and without an infobase. With
-    `application` a platform is installed and an infobase of the fixture project is registered, in step with it:
-    a file infobase, or with "server" that of a standalone server with one client session. The stand keeps what a
-    stand keeps, launch configurations and build jobs, and tells in `story` which steps of a scenario it has seen.
+    `application` a platform is installed and an infobase of the fixture project is registered, in step with it.
+    The infobase a stand lists is a file infobase, or with `server` that of a standalone server with one client
+    session, which EDT lists under the id "ServerApplication.<name>". The stand keeps what a stand keeps, launch
+    configurations and build jobs, and tells in `story` which steps of a scenario it has seen.
 
     `broken` is a stand where something else is wrong. Five are states the plugin has these very answers for:
     "unknown" - an infobase is registered, and EDT's lookup of the default application runs out of time;
@@ -145,13 +147,14 @@ class Stand:
     is a bare "Failed."; "vague" - the build fails object by object with the infobase hint, but its own error is
     a bare "Build failed." and it says mutationCommitted although no object was stamped."""
 
-    def __init__(self, application, broken=None, tool=None):
+    def __init__(self, application, broken=None, tool=None, server=False):
         self.application = application
         self.broken = broken
         self.tool = tool
-        self.infobase = {"id": "ServerApplication." + PROJECT if application == "server" else str(uuid.uuid4()),
+        self.server = server
+        self.infobase = {"id": "ServerApplication." + PROJECT if server else str(uuid.uuid4()),
                          "name": PROJECT, "type": "com.e1c.g5.dt.applications.type."
-                         + ("wst-server" if application == "server" else "infobase"),
+                         + ("wst-server" if server else "infobase"),
                          "updateState": "UPDATED", "updateStateDescription": "Up to date"}
         self.configurations = {}
         self.jobs = {}
@@ -252,7 +255,7 @@ class Stand:
         application = arguments.get("applicationId") or self.infobase["id"]
         answer = {"success": True, "action": "list", "project": project, "applicationId": application}
         self.story.append("sessions listed")
-        if self.application == "server":
+        if self.server:
             return said(dict(answer, reachable=True, sessions=[dict(SESSION)], count=1,
                              message="Read 1 infobase session(s)."))
         # ibcmd lists the sessions of a standalone server, not of a file infobase
@@ -385,15 +388,16 @@ def tells(stand, step, check=None):
 
 class NoPassWithoutTheScenarioTest(unittest.TestCase):
     def run_all(self, application, expected, broken=None, only=None, fixture=None):
-        """Run each test, or those in `only`, against the stand and expect `expected` to be raised. A test that
-        ends, and has told the stand its whole story by then, has run its scenario."""
+        """Run each test, or those in `only`, against the stand and expect `expected` to be raised: once where
+        the infobase a stand lists is a file infobase, and once where it is that of a standalone server. A test
+        that ends, and has told the stand its whole story by then, has run its scenario."""
         roots = {HARNESS.ALLOWED_ROOTS_ENV: "tmp=" + tempfile.gettempdir()}
         for tool, names in SCENARIOS.items():
             module = MODULES[tool]
-            for name in names:
+            for name, server in itertools.product(names, (False, True)):
                 if only is not None and name not in only:
                     continue
-                stand = Stand(application, broken, tool)
+                stand = Stand(application, broken, tool, server)
                 patches = {"assert_no_diff": fixture or tells(stand, CHECKED),
                            "assert_no_diff_rel": fixture or tells(stand, CHECKED),
                            "poll_diff_contains_rel": fixture or tells(stand, STAMPED),
@@ -401,7 +405,7 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
                 patches.update({helper: tells(stand, step, getattr(module, helper))
                                 for helper, step in CHECKS.items() if hasattr(module, helper)})
                 with mock.patch.multiple(module, create=True, **patches), mock.patch.dict(os.environ, roots):
-                    with self.subTest(tool=tool, test=name, broken=broken):
+                    with self.subTest(tool=tool, test=name, broken=broken, server=server):
                         with self.assertRaises(expected) as raised:
                             getattr(module, name)()
                             if stand.story == STORY[name]:
@@ -415,7 +419,6 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
 
     def test_with_an_infobase_each_of_them_goes_on_to_its_scenario(self):
         self.run_all(True, ScenarioReached)
-        self.run_all("server", ScenarioReached, only=SCENARIOS["infobase_sessions"])
         # A build that never went to the background is no round trip.
         self.run_all(True, FAILED, "inline", SCENARIOS["build_external_objects"][:1])
         # A failure the fixture shows is not swallowed on the way out of a test.
