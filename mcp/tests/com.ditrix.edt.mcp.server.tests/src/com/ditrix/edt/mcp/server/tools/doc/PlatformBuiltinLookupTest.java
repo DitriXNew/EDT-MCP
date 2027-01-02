@@ -12,6 +12,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.eclipse.xtext.naming.QualifiedName;
@@ -56,13 +57,65 @@ public class PlatformBuiltinLookupTest
         assertNull(lookup("NoSuchName", true)); //$NON-NLS-1$
     }
 
+    /** BeginPutFileToServer exists since 8.3.15, so the version searched has to be the named project's (#1693). */
+    @Test
+    public void testABuiltinIsSearchedInTheVersionOfTheNamedProject()
+    {
+        for (String name : List.of("BeginPutFileToServer", "НачатьПомещениеФайлаНаСервер")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String found = builtin(name, "New"); //$NON-NLS-1$
+            assertTrue(found, found.startsWith("# BeginPutFileToServer / НачатьПомещениеФайлаНаСервер")); //$NON-NLS-1$
+
+            for (String project : Arrays.asList("Old", null)) //$NON-NLS-1$
+            {
+                String missed = builtin(name, project);
+                assertTrue(missed, PlatformDocumentationService.isNotFoundBanner(missed));
+                assertTrue(missed, missed.contains("Searched platform version 8.3.14")); //$NON-NLS-1$
+                assertTrue(missed, missed.contains("Pass projectName")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    @Test
+    public void testABuiltinOfAProjectWithoutAVersionIsSearchedInTheLatestOne()
+    {
+        String found = builtin("BeginPutFileToServer", "NoVersion"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(found, found.startsWith("# BeginPutFileToServer")); //$NON-NLS-1$
+    }
+
+    /** "Old" (8.3.14) is also the first project of the workspace, the one a call without a project gets. */
+    private static String builtin(String name, String projectName)
+    {
+        IEObjectProvider old = provider("StrFind", "СтрНайти"); //$NON-NLS-1$ //$NON-NLS-2$
+        IEObjectProvider current = provider("BeginPutFileToServer", "НачатьПомещениеФайлаНаСервер"); //$NON-NLS-1$ //$NON-NLS-2$
+        return PlatformBuiltinLookup.getBuiltinFunctionDocumentationInternal(name, projectName, false, false,
+            PlatformBuiltinLookupTest::versionOf,
+            version -> Version.V8_3_14.equals(version) ? old : current);
+    }
+
+    private static Version versionOf(String projectName)
+    {
+        if ("NoVersion".equals(projectName)) //$NON-NLS-1$
+        {
+            return null;
+        }
+        return "New".equals(projectName) ? Version.V8_3_27 : Version.V8_3_14; //$NON-NLS-1$
+    }
+
     private static String lookup(String name, boolean members)
     {
+        return PlatformBuiltinLookup.documentationInsteadOfType(provider("StrFind", "СтрНайти"), null, name, //$NON-NLS-1$ //$NON-NLS-2$
+            Version.LATEST, members, false, false);
+    }
+
+    /** A provider that publishes the function under both its names, after another one. */
+    private static IEObjectProvider provider(String english, String russian)
+    {
         Method function = McoreFactory.eINSTANCE.createMethod();
-        function.setName("StrFind"); //$NON-NLS-1$
-        function.setNameRu("СтрНайти"); //$NON-NLS-1$
+        function.setName(english);
+        function.setNameRu(russian);
         List<IEObjectDescription> descriptions = new ArrayList<>();
-        for (String key : List.of("Message", "StrFind", "СтрНайти")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String key : List.of("Message", english, russian)) //$NON-NLS-1$
         {
             IEObjectDescription description = Mockito.mock(IEObjectDescription.class);
             Mockito.doReturn(QualifiedName.create(key)).when(description).getName();
@@ -71,7 +124,6 @@ public class PlatformBuiltinLookupTest
         }
         IEObjectProvider provider = Mockito.mock(IEObjectProvider.class);
         Mockito.doReturn(descriptions).when(provider).getEObjectDescriptions(Mockito.any());
-        return PlatformBuiltinLookup.documentationInsteadOfType(provider, null, name, Version.LATEST, members, false,
-            false);
+        return provider;
     }
 }

@@ -174,7 +174,7 @@ public class PlatformDocumentationService
      * Gets documentation for built-in functions (Message, Format, FindFiles, etc.).
      * Uses McorePackage.Literals.METHOD provider to get global context methods.
      */
-    public String getBuiltinFunctionDocumentation(String functionName, boolean useRussian,
+    public String getBuiltinFunctionDocumentation(String functionName, String projectName, boolean useRussian,
         boolean detailed)
     {
         AtomicReference<String> resultRef = new AtomicReference<>();
@@ -182,7 +182,8 @@ public class PlatformDocumentationService
         ReadToolExecution.dispatch(() -> {
             try
             {
-                String result = PlatformBuiltinLookup.getBuiltinFunctionDocumentationInternal(functionName, useRussian, detailed);
+                String result = PlatformBuiltinLookup.getBuiltinFunctionDocumentationInternal(functionName, projectName,
+                    useRussian, detailed);
                 resultRef.set(result);
             }
             catch (Exception e)

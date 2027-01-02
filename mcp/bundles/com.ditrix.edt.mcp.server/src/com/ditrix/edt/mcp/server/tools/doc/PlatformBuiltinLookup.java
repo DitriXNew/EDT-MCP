@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.doc;
 
+import java.util.function.Function;
+
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
@@ -26,19 +28,29 @@ final class PlatformBuiltinLookup
 
     /**
      * Internal implementation that runs on UI thread.
+     *
+     * @param projectName the project whose platform version is searched, or {@code null} for the first one
      */
-    static String getBuiltinFunctionDocumentationInternal(String functionName, boolean useRussian,
-        boolean detailed)
+    static String getBuiltinFunctionDocumentationInternal(String functionName, String projectName,
+        boolean useRussian, boolean detailed)
     {
-        Version version = PlatformProjectContext.getProjectVersion(null);
+        return getBuiltinFunctionDocumentationInternal(functionName, projectName, useRussian, detailed,
+            PlatformProjectContext::getProjectVersion,
+            version -> IEObjectProvider.Registry.INSTANCE.get(McorePackage.Literals.METHOD, version));
+    }
+
+    static String getBuiltinFunctionDocumentationInternal(String functionName, String projectName, // NOSONAR the lookup inputs of the overload above plus its two platform reads
+        boolean useRussian, boolean detailed, Function<String, Version> versions,
+        Function<Version, IEObjectProvider> methodProviders)
+    {
+        Version version = versions.apply(projectName);
         if (version == null)
         {
             version = Version.LATEST;
         }
 
         // Get METHOD provider - this gives us global context methods (built-in functions)
-        IEObjectProvider.Registry registry = IEObjectProvider.Registry.INSTANCE;
-        IEObjectProvider methodProvider = registry.get(McorePackage.Literals.METHOD, version);
+        IEObjectProvider methodProvider = methodProviders.apply(version);
 
         if (methodProvider == null)
         {
@@ -60,7 +72,9 @@ final class PlatformBuiltinLookup
         {
             return index.buildNotFoundBanner("Built-in function not found: ", functionName, //$NON-NLS-1$
                 "global methods", //$NON-NLS-1$
-                "Names are matched exactly (case-insensitive), in English or Russian. A method of a " //$NON-NLS-1$
+                "Searched platform version " + version + ": a function a later version added is not in it. " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "Pass projectName to search the version of another project. " //$NON-NLS-1$
+                    + "Names are matched exactly (case-insensitive), in English or Russian. A method of a " //$NON-NLS-1$
                     + "platform TYPE is not a global function - pass category='type' with the type's " //$NON-NLS-1$
                     + "name and memberName instead."); //$NON-NLS-1$
         }
