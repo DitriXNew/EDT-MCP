@@ -74,7 +74,7 @@ def joined(first, second):
     """Two string literals joined by + as one literal, as Java builds the message: a text block if either is one, and
     then without the line that opens it and the indent of its first line."""
     quote = '"""' if '"""' in (first[:3], second[:3]) else '"'
-    return quote + "".join(re.sub(r'^"""[ \t]*\n[ \t]*', "", literal)[:-3] if literal.startswith('"""') else literal[1:-1]
+    return quote + "".join(re.sub(r'^"""(?:[ \t]*\n[ \t]*)?', "", literal)[:-3] if literal.startswith('"""') else literal[1:-1]
                            for literal in (first, second)) + quote
 
 
@@ -287,6 +287,7 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
                        'throw new AssumptionViolated\\u0045xception("No display");',
                        'assumeTrue("No dis" + """\n    play""", ok);', 'assumeTrue("""\n    No dis""" + "play", ok);',
                        'assumeTrue("""\n    No dis""" + """\n    play""", ok);', 'assumeTrue("No " + "dis" + """\n    play""", ok);',
+                       'assumeTrue("""\n    No dis""" + "pl" + "ay", ok);', 'assumeTrue("No " + """\n    dis""" + "play", ok);',
                        'assumeTrue("""\n    a""" + "b", """\n    No display""");'):
             with self.subTest(source=source):
                 self.assertEqual(1, len([call for call in assumptions(source) if is_gate(call)]))
@@ -294,6 +295,8 @@ class UiUnitTestsHaveADisplayTest(unittest.TestCase):
         self.assertEqual([], list(assumptions("assertThrows(org.junit.AssumptionViolatedException.class, this::run);")))
         self.assertFalse(is_gate(next(assumptions('assumeTrue("""\n    No data""" + "base", tree.display() != null);'))),
                          "the code after a joined text block is not a message")
+        self.assertFalse(is_gate(next(assumptions('assumeTrue("""\n    No data""" + "ba" + "se", tree.display() != null);'))),
+                         "nor after a text block joined to two strings")
         self.assertFalse(is_gate(next(assumptions('assumeTrue("No dis" + \'p\' + "lay", ok);'))), "a character literal is not joined")
         self.assertFalse(is_gate('"The display name is localized in English only", Locale.getDefault() != null'))
         self.assertFalse(is_gate('"Needs a tree", tree.display() != null'), "a name in the code is not a message")
