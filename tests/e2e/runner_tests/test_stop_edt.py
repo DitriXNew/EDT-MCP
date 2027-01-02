@@ -566,6 +566,15 @@ class HeldTest(unittest.TestCase):
         taken, _ = self.held({200: ("xvfb-run", "me"), 300: ("java", 200), 400: ("sleep", 999)}, {200: me, 300: 200, 400: 999})
         self.assertEqual({200: "xvfb-run", 300: "java"}, taken)
 
+    def test_a_process_is_taken_after_its_parent_whatever_the_order_of_the_table(self):
+        # to_term() counts on it: it tells what runs below a java by the processes that came before.
+        me = os.getpid()
+        for table in ({200: ("xvfb-run", "me"), 300: ("java", 200), 400: ("helper", 300)},
+                      {400: ("helper", 300), 300: ("java", 200), 200: ("xvfb-run", "me")}):
+            with self.subTest(first=next(iter(table))):
+                taken, _ = self.held(table, {200: me, 300: 200, 400: 300})
+                self.assertEqual([200, 300, 400], list(taken))
+
     def test_a_parent_reaped_while_its_child_was_read_takes_nothing_below_it(self):
         # 300's parent pid read 200, but 200 was reaped right after: that pid may have been another process's when
         # it was read, so 300 may be a process outside the scope, and it is not signalled.
@@ -635,16 +644,22 @@ class Kernel:
     asked: (second, signal): the scope itself gets that signal then, in its sleep, and Python runs what the scope has set
     for it.
 
-    signals: every signal that reached a process, in the order the scope sent them, as (seconds since the start, pid,
-    "TERM" or "KILL"). The table is read from the highest pid down, so one poll signals a process before what it started
-    and, of what one process started, the highest pid first. A test compares the whole of it: a signal too many, one to
-    another process or one at another poll fails it."""
+    signals: every signal that reached a process, as (seconds since the start, pid, "TERM" or "KILL"): poll after poll, and
+    those of one poll from the lowest pid up, in whatever order the scope sent them. Of that order only one half is the
+    scope's: held() takes a process after its parent, and HeldTest states that, for to_term() counts on it. Which of the
+    processes one parent has started comes first is the table's order: that of /proc on a runner, from the highest pid
+    down here. A test compares the whole of it: a signal too many or too few, one to another process or one at another
+    poll fails it."""
 
     def __init__(self, processes, events, stall, torn, exits, asked):
         self.now, self.processes, self.events, self.stall = 1000.0, processes, sorted(events.items()), stall
         self.torn, self.exits, self.unreaped = dict(torn), dict(exits), []
-        self.ending, self.handles, self.signals, self.most, self.count = {}, {}, [], 0, 1000
+        self.ending, self.handles, self.sent, self.most, self.count = {}, {}, [], 0, 1000
         self.asked, self.handlers = asked, {}
+
+    @property
+    def signals(self):
+        return sorted(self.sent, key=lambda one: (one[0], one[1], str(one[2])))
 
     def sleep(self, seconds):
         self.most = max(self.most, len(self.handles))
@@ -706,7 +721,7 @@ class Kernel:
             self.end(pid)
             raise ProcessLookupError(pid)
         when = round(self.now - 1000, 1)  # a whole second is an int: a trace that differs then prints as the test wrote it
-        self.signals.append((int(when) if when == int(when) else when, pid, {signal.SIGTERM: "TERM", signal.SIGKILL: "KILL"}.get(sig, sig)))
+        self.sent.append((int(when) if when == int(when) else when, pid, {signal.SIGTERM: "TERM", signal.SIGKILL: "KILL"}.get(sig, sig)))
         if sig == signal.SIGKILL:
             self.end(pid)
         elif process[2] is not None:
@@ -732,7 +747,8 @@ class RunTest(unittest.TestCase):
 
     def ran(self, processes, events=(), seconds=None, stall=None, torn=(), exits=(), asked=None):
         """The exit code, the kernel and the report. The first process is what run() starts; it is asked to stop at once if
-        `seconds` are given. With `asked`, (second, signal), nobody leaves a request: the scope itself gets that signal."""
+        `seconds` are given. With `asked`, (second, signal), nobody leaves a request: the scope itself gets that signal.
+        What the report names as killed is told from the lowest pid up, as by_pid() puts it."""
         for process in (*processes.values(), *(one for new in dict(events).values() for one in new.values())):
             process[1] = process[1] or os.getpid()
         module, kernel = scope_module(), Kernel(processes, dict(events), stall, torn, exits, asked)
@@ -747,13 +763,27 @@ class RunTest(unittest.TestCase):
                                         time=types.SimpleNamespace(monotonic=lambda: kernel.now, sleep=kernel.sleep), ended=kernel.gone,
                                         processes=kernel.table, parent_of=kernel.parent_of):
                 code = module.run(folder, ["xvfb-run"])
-            return code, kernel, (Path(folder) / "report").read_text()
+            return code, kernel, self.by_pid((Path(folder) / "report").read_text())
+
+    @staticmethod
+    def by_pid(report):
+        """The report with what was killed named from the lowest pid up. The scope names it in the order of its signals,
+        and the order of those of one poll is not the scope's to keep: see Kernel."""
+        head, killed, rest = report.partition("; killed: ")
+        names, end, tail = rest.partition("\n")
+        return head + killed + " ".join(sorted(names.split(" "), key=lambda name: [*map(int, re.findall(r"\d+", name)[-1:])])) + end + tail
 
     @staticmethod
     def hanging_edt():
         """EDT as a job starts it, with a JVM that does not end: the wrapper, its display, the launcher and the JVM below it.
         No TERM ends any of the four. The scope asks the JVM and leaves the other three alone until it kills what is left."""
         return {200: ["xvfb-run", 0, None], 205: ["Xvfb", 200, None], 210: ["launcher", 200, None], 300: ["java", 210, None]}
+
+    @staticmethod
+    def deaf_edt():
+        """The same with a JVM that ends a second after it is asked. No TERM ends the other three: the scope asks each of
+        them once, two seconds after it finds the JVM gone, and sends them nothing more until it kills what is left."""
+        return {**RunTest.hanging_edt(), 300: ["java", 210, 1]}
 
     def test_a_jvm_whose_launcher_ends_while_the_table_is_read_is_asked_first(self):
         # The table holds the JVM and its parent's pid, but not the parent.
@@ -768,18 +798,20 @@ class RunTest(unittest.TestCase):
     def test_a_jvm_that_hangs_is_no_reason_to_ask_its_display_when_its_launcher_ends(self):
         # The launcher ends at 6 of the 9 seconds: at two thirds of the wait, when what a JVM that hangs has started is asked.
         kernel, report = self.stopped(self.hanging_edt(), seconds=9, torn={210: 6})
-        self.assertEqual([(0, 300, "TERM"), (9, 300, "KILL"), (9, 200, "KILL"), (9, 205, "KILL")], kernel.signals,
+        self.assertEqual([(0, 300, "TERM"), (9, 200, "KILL"), (9, 205, "KILL"), (9, 300, "KILL")], kernel.signals,
                          "neither the wrapper nor the display gets a signal before the wait is over")
-        self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: java[300] xvfb-run[200] Xvfb[205]\n"
+        self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] Xvfb[205] java[300]\n"
                          "[edt] stopped, nothing left running\n", report)
 
     def test_an_edt_that_ends_by_itself_ends_what_it_had_started_and_the_scope_has_its_code(self):
         for status, code in ((13 << 8, 13), (0, 0), (signal.SIGKILL, 128 + 9)):
             with self.subTest(code=code):
-                got, kernel, report = self.ran({200: ["xvfb-run", 0, None], 300: ["java", 200, 1], 400: ["helper", 200, 0.1]}, exits={200: (5, status)})
+                got, kernel, report = self.ran({200: ["xvfb-run", 0, None], 205: ["Xvfb", 200, 0.1], 210: ["launcher", 200, 0.1], 300: ["java", 210, 1],
+                                                400: ["helper", 200, 0.1]}, exits={200: (5, status)})
                 self.assertEqual((code, "[edt] nothing to stop: EDT has already exited\n"), (got, report))
-                self.assertEqual([(5, 300, "TERM"), (8, 400, "TERM")], kernel.signals,
-                                 "nobody while EDT ran; then a JVM that is left first, as when EDT is stopped, and the helper two seconds after it is gone")
+                self.assertEqual([(5, 300, "TERM"), (8, 205, "TERM"), (8, 210, "TERM"), (8, 400, "TERM")], kernel.signals,
+                                 "nobody while EDT ran; then a JVM that is left first, as when EDT is stopped, and the display, the launcher and the helper "
+                                 "two seconds after it is gone, none of them before")
 
     def test_the_scope_of_an_edt_that_ended_by_itself_ends_within_three_polls(self):
         # The wait for the server looks at the scope, not at EDT: it can see EDT's exit once the scope has ended.
@@ -813,8 +845,18 @@ class RunTest(unittest.TestCase):
         # at once, what it has started at two thirds of the wait, and the display and the launcher only with the kill.
         code, kernel, report = self.ran({**self.hanging_edt(), 400: ["helper", 300, 0.1]}, exits={200: (5, 13 << 8)})
         self.assertEqual(13, code)
-        self.assertEqual([(5, 300, "TERM"), (25, 400, "TERM"), (35, 210, "KILL"), (35, 205, "KILL"), (35, 300, "KILL")], kernel.signals)
-        self.assertEqual("::warning::what EDT had started did not stop within 30 seconds after EDT had exited; killed: launcher[210] Xvfb[205] java[300]\n"
+        self.assertEqual([(5, 300, "TERM"), (25, 400, "TERM"), (35, 205, "KILL"), (35, 210, "KILL"), (35, 300, "KILL")], kernel.signals)
+        self.assertEqual("::warning::what EDT had started did not stop within 30 seconds after EDT had exited; killed: Xvfb[205] launcher[210] java[300]\n"
+                         "[edt] nothing to stop: EDT has already exited\n", report)
+
+    def test_what_a_failed_edt_left_and_no_term_ends_after_the_jvm_is_left_until_the_kill(self):
+        # The wrapper ends by itself at 5. The JVM is asked then and is gone at 6; the display and the launcher are asked at 8
+        # and get nothing more, TERM or KILL, until the nine seconds after EDT's end are over.
+        with mock.patch.dict(os.environ, EDT_STOP_SECONDS="9"):
+            code, kernel, report = self.ran(self.deaf_edt(), exits={200: (5, 13 << 8)})
+        self.assertEqual(13, code)
+        self.assertEqual([(5, 300, "TERM"), (8, 205, "TERM"), (8, 210, "TERM"), (14, 205, "KILL"), (14, 210, "KILL")], kernel.signals)
+        self.assertEqual("::warning::what EDT had started did not stop within 9 seconds after EDT had exited; killed: Xvfb[205] launcher[210]\n"
                          "[edt] nothing to stop: EDT has already exited\n", report)
 
     def test_what_a_failed_edt_left_has_the_whole_wait(self):
@@ -836,9 +878,19 @@ class RunTest(unittest.TestCase):
         # until the wait is over: the JVM still runs, and it is to end before any of them is touched.
         kernel, report = self.stopped({**self.hanging_edt(), 400: ["helper", 300, 0.1]}, seconds=9)
         self.assertEqual([(0, 300, "TERM"), (6, 400, "TERM"),
-                          (9, 200, "KILL"), (9, 210, "KILL"), (9, 205, "KILL"), (9, 300, "KILL")], kernel.signals)
-        self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] launcher[210] Xvfb[205] java[300]\n"
+                          (9, 200, "KILL"), (9, 205, "KILL"), (9, 210, "KILL"), (9, 300, "KILL")], kernel.signals)
+        self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210] java[300]\n"
                          "[edt] stopped, nothing left running\n", report, "the helper was asked, and gone before the kill")
+
+    def test_what_no_term_ends_after_the_jvm_is_asked_once_and_left_until_the_kill(self):
+        # The JVM is gone at 1, and the wrapper, the display and the launcher are asked at 3. None of them ends on that, and
+        # none gets another signal, TERM or KILL, in the six seconds until the wait is over: not some time after its TERM,
+        # and not at two thirds of the wait.
+        kernel, report = self.stopped(self.deaf_edt(), seconds=9)
+        self.assertEqual([(0, 300, "TERM"), (3, 200, "TERM"), (3, 205, "TERM"), (3, 210, "TERM"),
+                          (9, 200, "KILL"), (9, 205, "KILL"), (9, 210, "KILL")], kernel.signals)
+        self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210]\n"
+                         "[edt] stopped, nothing left running\n", report)
 
     def test_a_scope_that_gets_a_signal_stops_edt_as_a_request_does(self):
         # The scope gets the signal at 1, while EDT runs, and nobody has left a request. The JVM is asked at that poll and
@@ -847,7 +899,7 @@ class RunTest(unittest.TestCase):
             with self.subTest(sig.name):
                 code, kernel, report = self.ran({200: ["xvfb-run", 0, 0.1], 205: ["Xvfb", 200, 0.1], 210: ["launcher", 200, 0.1],
                                                  300: ["java", 210, 1]}, asked=(1, sig))
-                self.assertEqual([(1, 300, "TERM"), (4, 200, "TERM"), (4, 210, "TERM"), (4, 205, "TERM")], kernel.signals)
+                self.assertEqual([(1, 300, "TERM"), (4, 200, "TERM"), (4, 205, "TERM"), (4, 210, "TERM")], kernel.signals)
                 self.assertEqual((0, "[edt] stopped, nothing left running\n"), (code, report))
 
     def test_a_scope_that_gets_a_signal_leaves_what_a_hanging_jvm_keeps_until_the_kill(self):
@@ -857,8 +909,18 @@ class RunTest(unittest.TestCase):
             with self.subTest(sig.name), mock.patch.dict(os.environ, EDT_STOP_SECONDS="9"):
                 code, kernel, report = self.ran({**self.hanging_edt(), 400: ["helper", 300, 0.1]}, asked=(1, sig))
                 self.assertEqual([(1, 300, "TERM"), (7, 400, "TERM"),
-                                  (10, 200, "KILL"), (10, 210, "KILL"), (10, 205, "KILL"), (10, 300, "KILL")], kernel.signals)
-                self.assertEqual((0, "::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] launcher[210] Xvfb[205] java[300]\n"
+                                  (10, 200, "KILL"), (10, 205, "KILL"), (10, 210, "KILL"), (10, 300, "KILL")], kernel.signals)
+                self.assertEqual((0, "::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210] java[300]\n"
+                                     "[edt] stopped, nothing left running\n"), (code, report))
+
+    def test_a_scope_that_gets_a_signal_leaves_what_no_term_ends_after_the_jvm_until_the_kill(self):
+        # As test_what_no_term_ends_after_the_jvm_is_asked_once_and_left_until_the_kill, a second later.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig.name), mock.patch.dict(os.environ, EDT_STOP_SECONDS="9"):
+                code, kernel, report = self.ran(self.deaf_edt(), asked=(1, sig))
+                self.assertEqual([(1, 300, "TERM"), (4, 200, "TERM"), (4, 205, "TERM"), (4, 210, "TERM"),
+                                  (10, 200, "KILL"), (10, 205, "KILL"), (10, 210, "KILL")], kernel.signals)
+                self.assertEqual((0, "::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210]\n"
                                      "[edt] stopped, nothing left running\n"), (code, report))
 
     def test_an_edt_that_was_asked_to_stop_was_stopped_whatever_its_code(self):
@@ -879,7 +941,7 @@ class RunTest(unittest.TestCase):
         kernel, report = self.stopped({200: ["xvfb-run", 0, 0.1], 205: ["Xvfb", 200, 0.1], 210: ["launcher", 200, 0.1], 300: ["java", 210, 5],
                                        310: ["java", 300, 1], 400: ["helper", 300, 7], 500: ["deaf", 300, None]})
         self.assertEqual([(0, 300, "TERM"), (5, 310, "TERM"),
-                          (8, 500, "TERM"), (8, 400, "TERM"), (8, 200, "TERM"), (8, 210, "TERM"), (8, 205, "TERM"), (30, 500, "KILL")], kernel.signals)
+                          (8, 200, "TERM"), (8, 205, "TERM"), (8, 210, "TERM"), (8, 400, "TERM"), (8, 500, "TERM"), (30, 500, "KILL")], kernel.signals)
         self.assertEqual("::warning::EDT did not stop by itself within 30 seconds; killed: deaf[500]\n[edt] stopped, nothing left running\n", report)
 
     def test_what_is_left_is_asked_before_the_time_is_over(self):
@@ -899,7 +961,7 @@ class RunTest(unittest.TestCase):
             with self.subTest(ends=ends):
                 kernel, report = self.stopped({200: ["xvfb-run", 0, None], 300: ["java", 200, 0.5], 400: ["helper", 0, 0.1]},
                                               exits={200: (ends, 0)})
-                self.assertEqual([(0, 300, "TERM"), (2.5, 400, "TERM"), *asked], kernel.signals)
+                self.assertEqual([(0, 300, "TERM"), *asked, (2.5, 400, "TERM")], kernel.signals)
                 self.assertEqual("[edt] stopped, nothing left running\n", report, "and nobody is killed")
 
     def test_the_time_to_clean_up_after_the_jvm_counts_from_the_poll_that_finds_it_gone(self):
@@ -921,9 +983,9 @@ class RunTest(unittest.TestCase):
 
     def test_edt_is_asked_even_when_there_is_no_time(self):
         kernel, report = self.stopped(self.hanging_edt(), seconds=0)
-        self.assertEqual([(0, 300, "TERM"), (0.1, 200, "KILL"), (0.1, 210, "KILL"), (0.1, 205, "KILL"), (0.1, 300, "KILL")], kernel.signals,
+        self.assertEqual([(0, 300, "TERM"), (0.1, 200, "KILL"), (0.1, 205, "KILL"), (0.1, 210, "KILL"), (0.1, 300, "KILL")], kernel.signals,
                          "the JVM is asked, and it alone, at the one poll before the kill")
-        self.assertEqual("::warning::EDT did not stop by itself within 0 seconds; killed: xvfb-run[200] launcher[210] Xvfb[205] java[300]\n"
+        self.assertEqual("::warning::EDT did not stop by itself within 0 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210] java[300]\n"
                          "[edt] stopped, nothing left running\n", report)
 
     def test_without_a_subreaper_nothing_is_started(self):
@@ -937,18 +999,21 @@ class RunTest(unittest.TestCase):
         kernel, report = self.stopped({300: ["java", 0, "before"]})
         self.assertEqual(([], "[edt] stopped, nothing left running\n"), (kernel.signals, report))
         kernel, report = self.stopped({**self.hanging_edt(), 400: ["helper", 300, "before"]}, seconds=0)
-        self.assertEqual([(0, 300, "TERM"), (0.1, 200, "KILL"), (0.1, 210, "KILL"), (0.1, 205, "KILL"), (0.1, 300, "KILL")], kernel.signals)
-        self.assertEqual("::warning::EDT did not stop by itself within 0 seconds; killed: xvfb-run[200] launcher[210] Xvfb[205] java[300]\n"
+        self.assertEqual([(0, 300, "TERM"), (0.1, 200, "KILL"), (0.1, 205, "KILL"), (0.1, 210, "KILL"), (0.1, 300, "KILL")], kernel.signals)
+        self.assertEqual("::warning::EDT did not stop by itself within 0 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210] java[300]\n"
                          "[edt] stopped, nothing left running\n", report, "all that the kill reached, and not the helper")
 
     def test_no_poll_leaves_a_pidfd_open_but_of_those_asked(self):
-        helpers = range(309, 300, -1)
-        kernel, _ = self.stopped({**self.hanging_edt(), **{pid: ["helper", 300, None] for pid in helpers}}, seconds=9)
-        self.assertEqual([(0, 300, "TERM"), *((6, pid, "TERM") for pid in helpers), *((9, pid, "KILL") for pid in (200, 210, 205, 300, *helpers))],
+        helpers = range(301, 310)
+        kernel, report = self.stopped({**self.hanging_edt(), **{pid: ["helper", 300, None] for pid in helpers}}, seconds=9)
+        self.assertEqual([(0, 300, "TERM"), *((6, pid, "TERM") for pid in helpers), *((9, pid, "KILL") for pid in (200, 205, 210, 300, *helpers))],
                          kernel.signals)
+        self.assertEqual("::warning::EDT did not stop by itself within 9 seconds; killed: xvfb-run[200] Xvfb[205] launcher[210] java[300] %s\n"
+                         "[edt] stopped, nothing left running\n" % " ".join("helper[%d]" % pid for pid in helpers), report)
         self.assertLessEqual(kernel.most, 10, "of the JVM and the nine it had started, over ninety polls, and of none that was not asked")
-        kernel, _ = self.stopped({300: ["java", 0, 6]}, {when: {pid: ["java", 0, 0]} for when, pid in enumerate(range(301, 306))}, seconds=9)
+        kernel, report = self.stopped({300: ["java", 0, 6]}, {when: {pid: ["java", 0, 0]} for when, pid in enumerate(range(301, 306))}, seconds=9)
         self.assertEqual([(0, 300, "TERM"), (0.1, 301, "TERM"), (1, 302, "TERM"), (2, 303, "TERM"), (3, 304, "TERM"), (4, 305, "TERM")], kernel.signals)
+        self.assertEqual("[edt] stopped, nothing left running\n", report)
         self.assertLessEqual(kernel.most, 2, "nor of those that have ended")
 
 
