@@ -596,6 +596,8 @@ jobs:
             > "$LOG" 2>&1 &
           edt_pid=$!
           echo "edt_pid=$edt_pid" >> "$GITHUB_ENV"
+          # The load of the runner over the whole job, for the "Upload EDT log" step (#1675).
+          python3 .github/scripts/edt_health.py trace "$edt_pid" "$RUNNER_TEMP/edt-load.log" > /dev/null 2>&1 &
           source "$GITHUB_WORKSPACE/.github/scripts/wait-edt.sh"
           wait_for_edt "$edt_pid" "$MCP_PORT" "$LOG" "$WS"
       # ── end EDT setup ────────────────────────────────────────────────────────────
@@ -713,7 +715,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-edt-log-${{ inputs.edt }}-${{ matrix.shard }}
-          path: ${{ env.edt_log }}
+          path: |
+            ${{ env.edt_log }}
+            ${{ runner.temp }}/edt-load.log
           if-no-files-found: ignore
 
       - name: Upload stdio headless host logs
@@ -730,6 +734,11 @@ jobs:
             ${{ runner.temp }}/stdio-headless/command-stop-workspace/.metadata/.log
           include-hidden-files: true
           if-no-files-found: ignore
+
+      # Every test can be green while EDT burns the runner's processors, as it did for months before #1667.
+      - name: EDT is idle after the tests
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/edt_health.py idle "${edt_pid:-}"
 
       - name: Stop EDT
         if: always()
