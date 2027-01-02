@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -23,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -170,13 +172,13 @@ public class CancelJobTool implements IMcpTool
         String destructivePreview = capabilityWarning == null ? "" //$NON-NLS-1$
             : "\n\n**Destructive committed-run cancellation:** " //$NON-NLS-1$
                 + capabilityWarning;
-        return "# Background job cancellation: preview\n\n" //$NON-NLS-1$
+        return scrubbed("# Background job cancellation: preview\n\n" //$NON-NLS-1$
             + "No change was made. This would request cancellation of job `" + jobId //$NON-NLS-1$
             + "`, owned by `" + snapshot.getOwningTool() + "`, while its current state is `" //$NON-NLS-1$ //$NON-NLS-2$
             + snapshot.getStatus().value() + "`." + destructivePreview //$NON-NLS-1$
             + "\n\nRe-call cancel_job with the same jobId and " //$NON-NLS-1$
             + "confirm=true to act.\n\n" //$NON-NLS-1$
-            + BackgroundJobRenderer.render(snapshot);
+            + BackgroundJobRenderer.render(snapshot), snapshot);
     }
 
     /** The job's snapshot from the general, query-validation and dedicated registries, in that order. */
@@ -276,8 +278,23 @@ public class CancelJobTool implements IMcpTool
                 + snapshot.getOwningTool() + "` only if the work must run again."; //$NON-NLS-1$
         }
 
-        return "# Background job cancellation: " + outcome.value() + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
-            + message + "\n\n" + BackgroundJobRenderer.render(snapshot); //$NON-NLS-1$
+        return scrubbed("# Background job cancellation: " + outcome.value() + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + message + "\n\n" + BackgroundJobRenderer.render(snapshot), snapshot); //$NON-NLS-1$
+    }
+
+    /**
+     * The answer without this host's private locations, the way get_job_status hides them: a location the
+     * cancelling call or the call that started the job passed in is kept as it was written.
+     *
+     * @param answer the rendered answer
+     * @param snapshot the job the answer reports on
+     * @return the answer without private locations
+     */
+    private static String scrubbed(String answer, JobSnapshot snapshot)
+    {
+        List<String> keep = new ArrayList<>(LocationScrubber.callerValues());
+        keep.addAll(snapshot.getCallerValues());
+        return LocationScrubber.scrubCurrent(answer, keep);
     }
 
     private static String unknownJobError(String jobId)
