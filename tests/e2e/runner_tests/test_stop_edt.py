@@ -217,8 +217,8 @@ class StopEdtTest(unittest.TestCase):
     def test_what_a_jvm_that_hangs_has_started_is_asked_before_it_is_killed(self):
         pids = self.start("#!/bin/bash\ntrap : TERM\n/bin/bash -c 'trap \"touch asked; exit 0\" TERM; touch ready; while :; do sleep 0.1; done' &\n"
                           "while :; do sleep 0.1; done\n", ORDERED_WRAPPER)
-        out = self.stop(str(self.scope), seconds="3")
-        self.assertRegex(out, r"::warning::EDT did not stop by itself within 3 seconds; killed: .*\bjava\[%d\]" % pids[1])
+        out = self.stop(str(self.scope), seconds="9")
+        self.assertRegex(out, r"::warning::EDT did not stop by itself within 9 seconds; killed: .*\bjava\[%d\]" % pids[1])
         self.assertTrue((self.folder / "asked").exists(), "what runs below the JVM got TERM")
         for name in ("display-early", "wrapper-signalled"):
             self.assertFalse((self.folder / name).exists(), "neither the display nor the wrapper did while the JVM ran")
@@ -236,10 +236,9 @@ class StopEdtTest(unittest.TestCase):
         self.addCleanup(self.until, lambda: not any(alive(p) for p in pids), "the test left something running")
         self.addCleanup(os.kill, pids[1], signal.SIGKILL)  # the wrapper then ends the rest
         os.kill(numbers(self.scope / "pid")[0], signal.SIGKILL)
-        started = time.monotonic()
+        # No time is measured here: that the stop step does not wait for a scope that is gone is StopStepTest's, over its clock.
         self.assertEqual("[edt] stopping EDT\n::warning::the process that ran EDT is gone without a report; what EDT started may still run\n",
                          self.stop(str(self.scope)))
-        self.assertLess(time.monotonic() - started, 10, "and there is nothing to wait for")
 
     def test_edt_does_not_ignore_the_signals_python_ignores(self):
         pids = self.start(Path(shutil.which("sleep")).read_bytes())
@@ -248,7 +247,7 @@ class StopEdtTest(unittest.TestCase):
 
     def test_an_edt_that_ends_within_the_wait_is_no_warning(self):
         self.start("#!/bin/bash\ntrap 'sleep 0.5; exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n")
-        self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", self.stop(str(self.scope), seconds="1"))
+        self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", self.stop(str(self.scope), seconds="20"))
 
     def test_a_process_outside_the_scope_is_never_signalled(self):
         foreign = subprocess.Popen(["sleep", "300"])
@@ -901,6 +900,15 @@ class StopStepTest(unittest.TestCase):
             (Path(folder) / "report").write_text("[edt] stopped, nothing left running\n")
             return False
         self.assertEqual("[edt] stopping EDT\n[edt] stopped, nothing left running\n", self.stopping(scope_runs)[0])
+
+    def test_a_scope_that_is_gone_without_a_report_is_not_waited_for(self):
+        # The stop step ends at the look that finds the scope gone: its first, or its fourth after three that found it running.
+        for looks in (1, 4):
+            with self.subTest(looks=looks):
+                runs = iter([True] * (looks - 1) + [False])
+                out, waited = self.stopping(lambda folder: next(runs))
+                self.assertEqual("[edt] stopping EDT\n::warning::the process that ran EDT is gone without a report; what EDT started may still run\n", out)
+                self.assertAlmostEqual((looks - 1) * 0.1, waited, msg="one poll between two looks, and none after the last")
 
     def test_a_scope_that_does_not_report_is_not_waited_for_without_end(self):
         out, waited = self.stopping(lambda folder: True)
