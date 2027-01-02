@@ -149,7 +149,8 @@ class Stand:
         self.application = application
         self.broken = broken
         self.tool = tool
-        self.infobase = {"id": str(uuid.uuid4()), "name": PROJECT, "type": "com.e1c.g5.dt.applications.type."
+        self.infobase = {"id": "ServerApplication." + PROJECT if application == "server" else str(uuid.uuid4()),
+                         "name": PROJECT, "type": "com.e1c.g5.dt.applications.type."
                          + ("wst-server" if application == "server" else "infobase"),
                          "updateState": "UPDATED", "updateStateDescription": "Up to date"}
         self.configurations = {}
