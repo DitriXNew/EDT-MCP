@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A test that cannot run its scenario without an infobase or a 1C platform is a skip with a reason, not a pass."""
 import importlib.util
+import json
 import os
+import re
+import tempfile
+import time
 import unittest
+import uuid
 from unittest import mock
 
 E2E_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +21,7 @@ def load(name, path):
 
 
 HARNESS = load("edt_mcp_e2e_harness_for_scenarios", ("harness.py",))
+PROJECT, EXTENSION = HARNESS.PROJECT, HARNESS.TESTS_PROJECT
 SCENARIOS = {
     "create_launch_config": ("test_create_thin_client_config_happy_path", "test_duplicate_name_errors_with_hint"),
     "delete_launch_config": ("test_preview_then_delete_roundtrip",),
@@ -26,126 +32,338 @@ SCENARIOS = {
     "export_configuration_to_file": ("test_configuration_dump_lands_as_a_non_empty_cf",
                                      "test_extension_project_dumps_its_extension_as_cfe"),
 }
-# Those that make a call the stand without an infobase refuses, and those of them that check what the refusal says.
-ONLY_REFUSED = tuple(name for names in SCENARIOS.values() for name in names
-                     if name != "test_dependent_project_inherits_base_applications")
-CHECK_WHAT_IS_SAID = tuple(name for name in ONLY_REFUSED
-                           if name not in ("test_duplicate_name_errors_with_hint", "test_preview_then_delete_roundtrip"))
+CHECKED, STAMPED = "fixture checked", "stamp seen in the fixture"
+# The checks of what a tool produced that a test makes with no call: a dump's report and file, the built files.
+CHECKS = {"_assert_published": "dump checked", "_epf_erf_artifacts": "output listed"}
+# What each of them does when it runs its scenario, from the first step that only the scenario takes to the last.
+# A test that returns or skips anywhere before the end leaves another story.
+STORY = {
+    "test_create_thin_client_config_happy_path": ["created", "listed", CHECKED, "deleted"],
+    "test_duplicate_name_errors_with_hint": ["created", "duplicate refused", CHECKED, "deleted"],
+    "test_preview_then_delete_roundtrip": ["created", "previewed", "listed", CHECKED, "deleted", "listed", CHECKED],
+    "test_dependent_project_inherits_base_applications": ["inherited", CHECKED],
+    "test_real_application_list_preserves_reachability_shape": ["sessions listed", CHECKED],
+    "test_zero_wait_job_round_trip_builds_every_fixture_object": [
+        "built ExtProc, ExtReport", "job polled", "output listed", CHECKED],
+    "test_zero_wait_single_object_job_records_build_time": [
+        "built and stamped ExtProc", "job polled", "output listed", STAMPED],
+    "test_configuration_dump_lands_as_a_non_empty_cf": ["dumped the configuration", "dump checked", CHECKED],
+    "test_extension_project_dumps_its_extension_as_cfe": ["dumped the extension", "dump checked", CHECKED],
+}
+LAUNCH = SCENARIOS["create_launch_config"] + SCENARIOS["delete_launch_config"]
+WORK = SCENARIOS["build_external_objects"] + SCENARIOS["export_configuration_to_file"]
+# Those that check what the refusal of a stand without an infobase says.
+CHECK_WHAT_IS_SAID = ("test_create_thin_client_config_happy_path",) + SCENARIOS["infobase_sessions"] + WORK
 with mock.patch.dict("sys.modules", {"harness": HARNESS}):
     MODULES = {tool: load("edt_mcp_e2e_scenario_" + tool, ("tools", "test_%s.py" % tool)) for tool in SCENARIOS}
 
 
 class ScenarioReached(Exception):
-    """The test went on to a step that only its scenario takes."""
+    """The test ran its scenario to the end."""
 
 
-def answer(text="", error=None, **structured):
-    result = {"content": [{"type": "text", "text": error or text}], "isError": error is not None}
-    if structured or error:
-        result["structuredContent"] = dict(structured, success=False, error=error) if error else structured
-    return HARNESS.Result({"result": result})
+# How the server delivers what a tool returns (ToolResponses, ToolCallResult).
+SKILL = {"get_applications": "edt-run-and-debug", "infobase_sessions": "edt-run-and-debug",
+         "list_configurations": "edt-run-and-debug", "list_projects": "edt-work-through-tools",
+         "get_job_status": "edt-long-operations"}
 
 
-LOOKUP = "the default application lookup did not conclude"
-FAILURES = {  # what the plugin answers when something fails on a stand that may have an infobase
-    "create_launch_config": "Cannot resolve default application for '%s': the application storage is closed. "
-                            "Use get_applications to list available applications.",
-    "build_external_objects": "External object build failed: Connection reset during dump. The build needs an associated "
-                              "infobase + a resolvable 1C runtime; set one up with create_infobase and, if the infobase "
-                              "requires user authentication, set_infobase_credentials (user/password), then retry.",
-    "export_configuration_to_file": "The 1C Designer export failed: NullPointerException. Check that an extension named "
-                                    "'tests' is installed in this infobase (apply the extension project with "
-                                    "update_database first).",
-}
+def said(payload):
+    """A JSON tool's answer: the payload, and a digest of it as the text. A success carries no isError."""
+    count = next((" - %s: %d" % (key, len(value)) for key, value in payload.items() if isinstance(value, list)), "")
+    text = "OK%s - keys: %s" % (count, ", ".join(payload))
+    return HARNESS.Result({"result": {"content": [{"type": "text", "text": text}], "structuredContent": payload}})
+
+
+def refused(tool, error, **facts):
+    """Any tool's error: the payload, and the message with the pointers to the tool's guide and skill as the text."""
+    text = '%s For full parameters and examples, call get_tool_guide("%s").' % (error, tool)
+    if tool in SKILL:
+        text += " Skill: skill://%s/SKILL.md." % SKILL[tool]
+    return HARNESS.Result({"result": {"content": [{"type": "text", "text": text}], "isError": True,
+                                      "structuredContent": dict({"success": False, "error": error}, **facts)}})
+
+
+def page(tool, text):
+    """A Markdown tool's answer: the page as an embedded resource, and no payload."""
+    return HARNESS.Result({"result": {"content": [{"type": "resource", "resource": {
+        "uri": "embedded://%s.md" % tool, "mimeType": "text/markdown", "text": text}}]}})
+
+
+def instant(seconds):
+    """A moment as the plugin prints it, to the millisecond."""
+    millis = int(seconds * 1000)
+    return "%s%sZ" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(millis // 1000)),
+                      ".%03d" % (millis % 1000) if millis % 1000 else "")
+
+
+def escaped(text):
+    """Text as the plugin writes it into Markdown."""
+    return re.sub(r"([\\*_`\[\]<>])", r"\\\1", text)
+
+
+def late(read, project):
+    """How the plugin names a read of EDT's application registry that ran out of its 30 s."""
+    return ("the EDT %s for project '%s' did not finish within 30s and may still be running, so it may yet change "
+            "EDT's stored state; an immediate retry queues behind the same wedge, and if it keeps expiring EDT has "
+            "to be restarted" % (read, project))
+
+
+def configuration(project):
+    """(uuid, name) of the configuration the fixture project holds."""
+    folder = HARNESS.PROJECT_DIR if project == PROJECT else os.path.join(
+        HARNESS.REPO_ROOT, *HARNESS.TESTS_PROJECT_REL.split("/"))
+    with open(os.path.join(folder, "src", "Configuration", "Configuration.mdo"), encoding="utf-8") as source:
+        return re.search(r'uuid="([0-9a-fA-F-]{36})".*?<name>([^<]+)</name>', source.read(), re.DOTALL).groups()
+
+
+CLIENT = "com._1c.g5.v8.dt.launching.core.RuntimeClient"
+OBJECTS = {"ExtProc": "ExtProc.epf", "ExtReport": "ExtReport.erf"}  # the ExternalObjects fixture, and what each builds
+ACCEPTED = ("Accepted external object build. Poll get_job_status until terminal; per-call wait expiry does not cancel "
+            "the build. Before commit, cancel_job can prevent the build; after commit cancel_job returns "
+            "alreadyCommitted and the job reports only after the native build has ended.")
+SESSION = {"sessionId": "22222222-2222-2222-2222-222222222222", "sessionNumber": 42, "applicationKind": "1CV8C",
+           "userName": "User", "host": "desk", "startedAt": "2026-01-01T10:02:00",
+           "lastActiveAt": "2026-01-01T10:03:00", "applicationKindIsDesigner": False}  # a thin client, as ibcmd has it
+HINT = (" The build needs an associated infobase + a resolvable 1C runtime; set one up with create_infobase and, if "
+        "the infobase requires user authentication, set_infobase_credentials (user/password), then retry.")
 
 
 class Stand:
-    """Answers as the plugin does on a stand without a 1C platform. With `application` an infobase is registered
-    and every call succeeds, so a test that takes the refusal branch there fails on the refusal it expects.
+    """Answers as the plugin does, field by field, on a stand without a 1C platform and without an infobase. With
+    `application` a platform is installed and an infobase of the fixture project is registered, in step with it:
+    a file infobase, or with "server" that of a standalone server with one client session. The stand keeps what a
+    stand keeps, launch configurations and build jobs, and tells in `story` which steps of a scenario it has seen.
 
-    `broken` answers otherwise: "unknown" - the lookup of the default application did not conclude; "lookup" - that
-    lookup fails; "fails" - an infobase is registered, and the tools fail with texts that read like refusals;
-    "succeeds" - no infobase, and the call of `tool`, the one the test is about, succeeds where it should be
-    refused; "mute" - no infobase, and the refusals name nothing and suggest nothing; "vague" - no infobase, and
-    the build fails object by object with the infobase hint, but its own error names nothing and it reports a
-    committed stamp that no object has; "alone" - the workspace has no dependent project."""
+    `broken` is a stand where something else is wrong. Five are states the plugin has these very answers for:
+    "unknown" - an infobase is registered, and EDT's lookup of the default application runs out of time;
+    "lookup" - so does the read of the applications; "fails" - each tool fails with a text that reads like a
+    refusal: the lookups of the launch and build tools run out of time, the Designer fails the dump; "inline" -
+    the build ends before the first look at its job does; "alone" - the workspace has no extension project. Three
+    are answers the plugin does not give: "succeeds" - no infobase is listed, yet `tool`, the one the test is
+    about, works as with one, and a delete finds a launch configuration that nobody created; "mute" - every refusal
+    is a bare "Failed."; "vague" - the build fails object by object with the infobase hint, but its own error is
+    a bare "Build failed." and it says mutationCommitted although no object was stamped."""
 
     def __init__(self, application, broken=None, tool=None):
         self.application = application
         self.broken = broken
         self.tool = tool
-        self.last = None
+        self.infobase = {"id": str(uuid.uuid4()), "name": PROJECT, "type": "com.e1c.g5.dt.applications.type."
+                         + ("wst-server" if application == "server" else "infobase"),
+                         "updateState": "UPDATED", "updateStateDescription": "Up to date"}
+        self.configurations = {}
+        self.jobs = {}
+        self.story = []
 
     def call(self, tool, arguments):
-        self.last = tool
-        project = arguments.get("projectName")
-        if tool == "get_applications" and self.broken == "lookup":
-            return answer(error="get_applications failed: the workspace is not ready")
-        if tool == "get_applications" and self.broken == "unknown":
-            return answer(success=True, project=project, applications=[{"id": "app", "name": "base", "type": "infobase"}],
-                          count=1, defaultApplication="unknown", message=LOOKUP)
-        if self.broken == "fails" and tool in FAILURES:
-            return answer(error=FAILURES[tool] % project if "%s" in FAILURES[tool] else FAILURES[tool])
-        if self.broken == "succeeds" and tool == self.tool:
-            return answer("done", success=True)
         if self.broken == "mute" and tool not in ("list_projects", "get_applications"):
-            return answer(error="Failed.")
-        if self.broken == "vague" and tool == "build_external_objects":
-            return answer(error="Build failed.", mutationCommitted=True, results=[
-                {"name": arguments.get("objectName") or "ExtProc", "success": False, "error": FAILURES[tool]}])
-        if tool == "list_projects":
-            rows = "| Name | Natures |\n|---|---|\n| %s | V8ConfigurationNature |\n" % HARNESS.PROJECT
-            if self.broken != "alone":
-                rows += "| %s | V8ExtensionNature |\n" % HARNESS.TESTS_PROJECT
-            return answer(rows)
-        if tool == "get_applications":
-            if self.application and project != HARNESS.PROJECT:
-                raise ScenarioReached
-            rows = [{"id": "app", "name": "base", "type": "infobase"}] if self.application else []
-            return answer(success=True, project=project, applications=rows, count=len(rows),
-                          **({"defaultApplication": "resolved", "defaultApplicationId": "app"} if rows else
-                             {"defaultApplication": "none", "message": "No applications found for project"}))
-        if self.application:
-            if tool == "infobase_sessions" and arguments.get("applicationId"):
-                raise ScenarioReached
-            if tool == "build_external_objects" and arguments.get("objectName"):
-                name = arguments["objectName"]
-                with open(os.path.join(arguments["outputDir"], name + ".epf"), "wb") as built:
-                    built.write(b"epf")
-                return answer(success=True, built=1, failed=0, stampExportState="DRAINED", mutationCommitted=True,
-                              results=[{"name": name, "path": arguments["outputDir"] + "/" + name + ".epf",
-                                        "success": True, "buildTimeRecorded": True}])
-            return answer("done", success=True)
-        if tool == "delete_launch_config":
-            return answer(error="Launch configuration not found: '%s'" % arguments["name"])
-        if tool == "build_external_objects":
-            return answer(error="External object dumper is not available: the EDT platform-services plugin or a 1C "
-                                "runtime is not registered. Ensure a 1C runtime is installed and an infobase is "
-                                "associated (create_infobase), then retry.")
-        if tool == "export_configuration_to_file":
-            return answer(error="Project '%s' has no default application. Check it with get_applications." % project)
-        return answer(error="Project '%s' has no applications (infobases). Create an infobase first and check it "
-                            "with get_applications." % project)
+            return refused(tool, "Failed.")
+        return getattr(self, tool)(arguments)
 
+    def works(self, tool):
+        return self.application or (self.broken == "succeeds" and tool == self.tool)
 
-def reached(*_args, **_kwargs):
-    raise ScenarioReached
+    def list_projects(self, arguments):
+        rows = [("ExternalObjects", "No", "V8ExternalObjectsNature"), (PROJECT, "Yes", "V8ConfigurationNature")]
+        if self.broken != "alone":
+            rows.append((EXTENSION, "Yes", "V8ExtensionNature"))
+        return page("list_projects", "## Workspace Projects\n\n**Total:** %d projects\n\n"
+                                     "| Name | State | Open | EDT Project | Natures | Reason |\n"
+                                     "|------|-------|------|-------------|--------|--------|\n%s"
+                    % (len(rows), "".join("| %s | ready | Yes | %s | xtextNature, %s |  |\n" % row for row in rows)))
 
+    def get_applications(self, arguments):
+        project = arguments["projectName"]
+        if self.broken == "lookup":
+            return refused("get_applications", "Error getting applications: %s. This says nothing about whether "
+                                               "project '%s' has applications \u2014 retry once EDT is responsive."
+                           % (late("application list", project), project))
+        if not (self.application or self.broken == "unknown"):
+            return said({"success": True, "project": project, "applications": [], "count": 0,
+                         "defaultApplication": "none", "message": "No applications found for project"})
+        answer = {"success": True, "project": project, "applications": [dict(self.infobase)], "count": 1}
+        if self.broken == "unknown":
+            answer.update(defaultApplication="unknown",
+                          message="The default application is UNKNOWN: %s. The applications above were read "
+                                  "successfully." % late("default-application lookup", PROJECT))
+        else:
+            answer.update(defaultApplication="resolved", defaultApplicationId=self.infobase["id"])
+        if project != PROJECT:  # a dependent project has none of its own and shows those of its base, as theirs
+            answer["inheritedFromProject"] = PROJECT
+            self.story.append("inherited")
+        return said(answer)
 
-def marks(module, name, stand):
-    """What shows that `name` went on to its scenario on a stand with an infobase."""
-    if name == "test_zero_wait_job_round_trip_builds_every_fixture_object":
-        cannot = module._cannot_build_here
-        return {"_cannot_build_here": lambda payload: cannot(payload) or reached()}
-    if name == "test_zero_wait_single_object_job_records_build_time":
-        return {"_epf_erf_artifacts": reached}  # only a build that succeeded lists what it built
-    if name.startswith("test_") and module.__name__.endswith("export_configuration_to_file"):
-        return {"_assert_published": reached}
-    tool = module.__name__[len("edt_mcp_e2e_scenario_"):]
-    if tool == "get_applications":
-        return {}  # the stand marks the call for the dependent project, which only the scenario makes
-    real = module.assert_ok
-    return {"assert_ok": lambda result, *args, **kwargs: reached() if stand.last == tool else real(result, *args, **kwargs)}
+    def create_launch_config(self, arguments):
+        project, name = arguments["projectName"], arguments["name"]
+        if self.broken in ("unknown", "lookup", "fails"):
+            return refused("create_launch_config", "Cannot resolve default application for '%s': %s. This does not "
+                                                   "mean the project has no applications \u2014 use get_applications "
+                                                   "to list them, or pass applicationId explicitly."
+                           % (project, late("default-application lookup", project)))
+        if not self.works("create_launch_config"):
+            return refused("create_launch_config", "Project '%s' has no applications (infobases). Create an infobase "
+                                                   "first (Window -> Preferences -> EDT -> Applications or the 1C "
+                                                   "Administrator console), then retry. Use get_applications to "
+                                                   "check available applications." % project)
+        if name in self.configurations:
+            self.story.append("duplicate refused")
+            return refused("create_launch_config", "A launch configuration named '%s' already exists. Use "
+                                                   "list_configurations to see existing configs, or omit 'name' to "
+                                                   "auto-generate a unique name." % name)
+        self.configurations[name] = project
+        self.story.append("created")
+        return said({"success": True, "action": "created", "name": name, "project": project, "clientType": "thin",
+                     "applicationId": self.infobase["id"], "type": CLIENT,
+                     "message": "Created '%s' (Thin Client) for project '%s'. Use launch or run_yaxunit_tests with "
+                                "launchConfigurationName='%s' to launch it." % (name, project, name)})
+
+    def delete_launch_config(self, arguments):
+        name = arguments["name"]
+        found = self.broken == "succeeds" and self.tool == "delete_launch_config"
+        if name not in self.configurations and not found:
+            return refused("delete_launch_config", "Launch configuration not found: '%s'. Use list_configurations to "
+                                                   "see available configurations." % name)
+        project = self.configurations.get(name, PROJECT)
+        if not arguments.get("confirm"):
+            self.story.append("previewed")
+            return said({"success": True, "action": "preview", "confirmationRequired": True, "name": name,
+                         "project": project, "type": CLIENT,
+                         "message": "PREVIEW: this would delete launch configuration '%s' (project: %s). Re-call "
+                                    "with confirm=true to apply it." % (name, project)})
+        self.configurations.pop(name, None)
+        self.story.append("deleted")
+        return said({"success": True, "action": "deleted", "name": name, "project": project, "type": CLIENT,
+                     "message": "Launch configuration '%s' deleted." % name})
+
+    def list_configurations(self, arguments):
+        rows = [{"name": name, "type": CLIENT, "attach": False, "applicationId": self.infobase["id"],
+                 "project": project, "running": False}
+                for name, project in self.configurations.items() if arguments.get("projectName") in (None, project)]
+        self.story.append("listed")
+        return said({"success": True, "configurations": rows, "count": len(rows)})
+
+    def infobase_sessions(self, arguments):
+        project = arguments["projectName"]
+        if not (arguments.get("applicationId") or self.works("infobase_sessions")):
+            return refused("infobase_sessions", "Project '%s' has no default application. Use get_applications to "
+                                                "choose a standalone-server application." % project)
+        application = arguments.get("applicationId") or self.infobase["id"]
+        answer = {"success": True, "action": "list", "project": project, "applicationId": application}
+        self.story.append("sessions listed")
+        if self.application == "server":
+            return said(dict(answer, reachable=True, sessions=[dict(SESSION)], count=1,
+                             message="Read 1 infobase session(s)."))
+        # ibcmd lists the sessions of a standalone server, not of a file infobase
+        return said(dict(answer, reachable=False,
+                         unreachableReason="Application '%s' is not a standalone-server (wst-server) application; "
+                                           "ibcmd sessions cannot be inspected for this application type."
+                                           % application,
+                         message="Sessions could not be inspected; this is not proof that the infobase has no "
+                                 "sessions."))
+
+    def build_external_objects(self, arguments):
+        shown = arguments["outputDir"]  # the folder in root form, which is how every answer prints it
+        names = [arguments["objectName"]] if arguments.get("objectName") else sorted(OBJECTS)
+        facts = {"project": arguments["projectName"], "outputDir": shown, "built": 0, "failed": 0, "results": []}
+        if self.broken == "fails":
+            error = ("External object build failed: The default application of project '%s' could not be determined "
+                     "(%s), so its infobase lock and a standalone_server stop hold could not be checked. Nothing was "
+                     "built. Retry once EDT is responsive, or check the project's applications with "
+                     "get_applications.%s Not attempted after the failure: [%s]."
+                     % (PROJECT, late("default-application lookup", PROJECT), HINT, ", ".join(names)))
+            return self.job(names, shown, dict({"success": False, "error": error}, **facts, notBuilt=names,
+                                               outsideWorkspace=True))
+        if self.broken == "vague":
+            failed = [{"name": name, "success": False, "error": "no developing infobase" + HINT, "durationMs": 0}
+                      for name in names]
+            return self.job(names, shown, dict({"success": False, "error": "Build failed.", "mutationCommitted": True},
+                                               **dict(facts, failed=len(failed), results=failed),
+                                               outsideWorkspace=True))
+        if not self.works("build_external_objects"):
+            return refused("build_external_objects",
+                           "External object dumper is not available: the EDT platform-services plugin or a 1C "
+                           "runtime is not registered. Ensure a 1C runtime is installed and an infobase is "
+                           "associated (create_infobase), then retry.")
+        stamp = arguments.get("recordBuildTime") is not False
+        started, built = time.time(), []
+        for name in names:
+            began = time.time()
+            with open(os.path.join(HARNESS.unrooted(shown), OBJECTS[name]), "wb") as output:
+                output.write(name.encode("utf-16-le"))
+            built.append(dict({"name": name}, **({"buildTimeRecorded": True} if stamp else {}), success=True,
+                              path="%s/%s" % (shown, OBJECTS[name]), durationMs=int((time.time() - began) * 1000)))
+        self.story.append(("built and stamped " if stamp else "built ") + ", ".join(names))
+        # A committed stamp is the only thing that adds stampExportState, and only a failure says mutationCommitted.
+        return self.job(names, shown, dict({"success": True}, **dict(facts, built=len(built), results=built),
+                                           outsideWorkspace=True, **({"stampExportState": "DRAINED"} if stamp else {}),
+                                           message="Built %d external object(s) to %s in %d ms (built at %s)."
+                                                   % (len(built), shown, int((time.time() - started) * 1000),
+                                                      instant(time.time()))))
+
+    def job(self, names, shown, result):
+        """The build went to the native job: a zero wait finds it running, and get_job_status gives its end."""
+        if self.broken == "inline":
+            return said(result)
+        job = {"jobId": str(uuid.uuid4()), "started": time.time(), "result": json.dumps(result), "journal": [
+            escaped(ACCEPTED), "Resolving the external-object project, the dumper and the objects to build.",
+            # The page escapes a journal line for Markdown before it replaces the folder by its root form, and
+            # that replacement reads the "\" of an escape as a separator.
+            "Building %d external object(s) to %s." % (len(names), escaped(shown).replace("\\", "/"))]}
+        self.jobs[job["jobId"]] = job
+        return said({"success": True, "jobId": job["jobId"], "status": "running",
+                     "message": ACCEPTED + "\n\n" + self.status(job, None)})
+
+    def status(self, job, ended):
+        """The page of a job: what it is, its journal and, once it has ended, its result."""
+        state, elapsed = "done" if ended else "running", int(((ended or job["started"]) - job["started"]) * 1000)
+        rows = [("jobId", job["jobId"]), ("owningTool", "build_external_objects"), ("status", state),
+                ("elapsed", "%d ms" % elapsed if elapsed < 1000 else "%d.%03d s" % divmod(elapsed, 1000)),
+                ("startedAt", instant(job["started"]))] + ([("completedAt", instant(ended))] if ended else [])
+        return ("# Background job: %s\n\n| Field | Value |\n| --- | --- |\n%s\n## Progress\n\n%s%s"
+                % (state, "".join("| %s | %s |\n" % row for row in rows),
+                   "".join("- `%s` \u2014 %s\n" % (instant(job["started"]), line)
+                           for line in (job["journal"] if ended else job["journal"][:1])),
+                   "\n## Result\n\n" + job["result"] if ended else ""))
+
+    def get_job_status(self, arguments):
+        job = self.jobs[arguments["jobId"]]
+        self.story.append("job polled")
+        return page("get_job_status", self.status(job, time.time()))
+
+    def export_configuration_to_file(self, arguments):
+        tool, shown = "export_configuration_to_file", arguments["outputFile"]
+        identity, name = configuration(arguments["projectName"])
+        extension = name if arguments["projectName"] == EXTENSION else None
+        if self.broken == "fails":
+            advice = (" Check that an extension named '%s' is installed in this infobase (apply the extension project "
+                      "with update_database first)." % extension) if extension else ""
+            return refused(tool, "The 1C Designer export failed: Designer agent interaction error.%s Nothing was "
+                                 "written to %s." % (advice, shown))
+        if not self.works(tool):
+            return refused(tool, "Project '%s' has no default application. Pass applicationId (get_applications "
+                                 "lists them), or create an infobase with create_infobase. Nothing was exported."
+                           % PROJECT)  # the application is that of the configuration project, for an extension too
+        path = HARNESS.unrooted(shown)
+        with open(path, "wb") as dump:  # all the tests read of a dump is the UUID of its configuration
+            dump.write(identity.encode("utf-16-le"))
+        size = os.path.getsize(path)
+        # The front matter quotes a value that YAML could misread, and it is written from the absolute file.
+        front = [("tool", tool), ("status", "success"), ("source", "extension" if extension else "configuration"),
+                 ("project", PROJECT)] + ([("extensionName", extension)] if extension else []) + [
+            ("applicationId", self.infobase["id"]), ("application", self.infobase["name"]),
+            ("infobase", self.infobase["name"]),
+            ("outputFile", '"%s"' % shown if re.search(r"""[:#\[\]{},&*?|>@`!%'"\\]""", path) else shown),
+            ("sizeBytes", size), ("infobaseSync", "inSync")]
+        self.story.append("dumped the extension" if extension else "dumped the configuration")
+        return page(tool, "---\n%s---\n# %s\n\n- File: `%s` - %d bytes, written %s\n- Source: the infobase `%s` of "
+                          "application `%s` (project `%s`)\n- Infobase vs project: inSync - EDT reports the infobase "
+                          "equal to project '%s'\n"
+                    % ("".join("%s: %s\n" % row for row in front),
+                       "Extension `%s` exported to a .cfe file" % extension if extension
+                       else "Configuration exported to a .cf file",
+                       shown, size, instant(os.path.getmtime(path)), self.infobase["name"], self.infobase["id"],
+                       PROJECT, arguments["projectName"]))
 
 
 FAILED = (AssertionError, HARNESS.E2EAssertion)  # how a test fails, by its own assert or by those of the harness
@@ -155,23 +373,38 @@ def touched(*_args, **_kwargs):
     raise AssertionError("the fixture changed")
 
 
+def tells(stand, step, check=None):
+    """A stand-in for a check of a test: it makes the check, if there is one to make, and adds `step` to the story."""
+    def stand_in(*args, **kwargs):
+        result = check(*args, **kwargs) if check else None
+        stand.story.append(step)
+        return result
+    return stand_in
+
+
 class NoPassWithoutTheScenarioTest(unittest.TestCase):
     def run_all(self, application, expected, broken=None, only=None, fixture=None):
-        """Run each test, or those in `only`, against the stand and expect `expected` to be raised."""
+        """Run each test, or those in `only`, against the stand and expect `expected` to be raised. A test that
+        ends, and has told the stand its whole story by then, has run its scenario."""
+        roots = {HARNESS.ALLOWED_ROOTS_ENV: "tmp=" + tempfile.gettempdir()}
         for tool, names in SCENARIOS.items():
             module = MODULES[tool]
             for name in names:
                 if only is not None and name not in only:
                     continue
                 stand = Stand(application, broken, tool)
-                quiet = {attr: fixture or (lambda *args, **kwargs: None)
-                         for attr in ("assert_no_diff", "assert_no_diff_rel", "poll_diff_contains_rel")}
-                patches = dict(quiet, print=lambda *args, **kwargs: None,
-                               **(marks(module, name, stand) if application and not broken else {}))
-                with mock.patch.multiple(module, create=True, call=stand.call, rooted=str, **patches):
+                patches = {"assert_no_diff": fixture or tells(stand, CHECKED),
+                           "assert_no_diff_rel": fixture or tells(stand, CHECKED),
+                           "poll_diff_contains_rel": fixture or tells(stand, STAMPED),
+                           "call": stand.call, "print": lambda *args, **kwargs: None}
+                patches.update({helper: tells(stand, step, getattr(module, helper))
+                                for helper, step in CHECKS.items() if hasattr(module, helper)})
+                with mock.patch.multiple(module, create=True, **patches), mock.patch.dict(os.environ, roots):
                     with self.subTest(tool=tool, test=name, broken=broken):
                         with self.assertRaises(expected) as raised:
                             getattr(module, name)()
+                            if stand.story == STORY[name]:
+                                raise ScenarioReached
                         if expected is HARNESS.E2ESkip:
                             self.assertIn("on this stand", str(raised.exception))
 
@@ -181,18 +414,19 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
 
     def test_with_an_infobase_each_of_them_goes_on_to_its_scenario(self):
         self.run_all(True, ScenarioReached)
+        self.run_all("server", ScenarioReached, only=SCENARIOS["infobase_sessions"])
+        # A build that never went to the background is no round trip.
+        self.run_all(True, FAILED, "inline", SCENARIOS["build_external_objects"][:1])
 
     def test_a_failure_where_an_infobase_may_be_is_no_skip(self):
-        launch = ("test_create_thin_client_config_happy_path", "test_duplicate_name_errors_with_hint",
-                  "test_preview_then_delete_roundtrip")
         for broken in ("unknown", "lookup"):
-            self.run_all(False, FAILED, broken, launch + SCENARIOS["build_external_objects"])
-        self.run_all(True, FAILED, "fails", launch + SCENARIOS["build_external_objects"]
-                     + SCENARIOS["export_configuration_to_file"])
+            self.run_all(False, FAILED, broken, LAUNCH + SCENARIOS["build_external_objects"])
+        self.run_all(True, FAILED, "fails", LAUNCH + WORK)
 
     def test_the_refusal_is_checked_before_the_skip(self):
         self.run_all(False, FAILED, fixture=touched)
-        self.run_all(False, FAILED, "succeeds", ONLY_REFUSED)
+        self.run_all(False, FAILED, "alone", SCENARIOS["get_applications"], fixture=touched)
+        self.run_all(False, FAILED, "succeeds", LAUNCH + SCENARIOS["infobase_sessions"])
         self.run_all(False, FAILED, "mute", CHECK_WHAT_IS_SAID)
         self.run_all(False, FAILED, "vague", SCENARIOS["build_external_objects"])
 
