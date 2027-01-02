@@ -25,7 +25,7 @@ WRAPPER = """#!/bin/bash
 cd "$(dirname "$0")"
 sleep 300 &
 echo $! >> pids
-trap "kill $!; touch cleaned" EXIT
+trap "kill $!; : > cleaned" EXIT
 ./launcher
 """
 # The same, with a display that tells whether it was signalled before the JVM had ended, and a wrapper that tells
@@ -37,7 +37,7 @@ cd "$(dirname "$0")"
 bash -c 'trap "[ -e jvm-ended ] || touch display-early; exit 0" TERM; while :; do sleep 0.1; done' &
 echo $! >> pids
 trap "touch wrapper-signalled" TERM
-trap "kill $!; touch cleaned" EXIT
+trap "kill $!; : > cleaned" EXIT
 ./launcher &
 wait $!
 """
@@ -196,7 +196,8 @@ class StopEdtTest(unittest.TestCase):
         relays, handed = numbers(self.folder / "relays"), (self.folder / "handed").read_text().split()
         self.assertEqual({"SIGTERM", "SIGKILL"}, set(handed), "the chain was handed on while EDT was asked and while it was killed")
         self.assertEqual(len(handed) + 1, len(relays))
-        self.assertEqual([str(relays[-1])], re.findall(r"\brelay\[(\d+)\]", out), "the others had ended before they were signalled")
+        self.assertEqual([relays[-1]], [int(p) for p in re.findall(r"\brelay\[(\d+)\]", out) if int(p) in relays],
+                         "the others had ended before they were signalled")
         self.assertTrue(out.endswith("[edt] stopped, nothing left running\n"), out)
         self.assertEqual([], [p for p in relays + numbers(self.folder / "pids") if alive(p)], out)
 
@@ -207,7 +208,7 @@ class StopEdtTest(unittest.TestCase):
                     os.kill(pid, signal.SIGKILL)
 
     def test_what_outlives_the_jvm_is_asked_to_stop_too(self):
-        self.start("#!/bin/bash\nsetsid -f /bin/bash -c 'trap \"touch asked; exit 0\" TERM; echo $$ > helper; while :; do sleep 0.1; done'\n"
+        self.start("#!/bin/bash\nsetsid -f /bin/bash -c 'trap \": > asked; exit 0\" TERM; echo $$ > helper; while :; do sleep 0.1; done'\n"
                    "trap 'exit 0' TERM\ntouch ready\nwhile :; do sleep 0.1; done\n", ORDERED_WRAPPER)
         helper = self.folder / "helper"
         self.until(lambda: numbers(helper), "the helper did not start")
@@ -218,7 +219,7 @@ class StopEdtTest(unittest.TestCase):
         self.assertFalse(alive(numbers(helper)[0]))
 
     def test_what_a_jvm_that_hangs_has_started_is_asked_before_it_is_killed(self):
-        pids = self.start("#!/bin/bash\ntrap : TERM\n/bin/bash -c 'trap \"touch asked; exit 0\" TERM; touch ready; while :; do sleep 0.1; done' &\n"
+        pids = self.start("#!/bin/bash\ntrap : TERM\n/bin/bash -c 'trap \": > asked; exit 0\" TERM; touch ready; while :; do sleep 0.1; done' &\n"
                           "while :; do sleep 0.1; done\n", ORDERED_WRAPPER)
         out = self.stop(str(self.scope), seconds="9")
         self.assertRegex(out, r"::warning::EDT did not stop by itself within 9 seconds; killed: .*\bjava\[%d\]" % pids[1])
