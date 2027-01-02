@@ -103,6 +103,20 @@ def escaped(text):
     return re.sub(r"([\\*_`\[\]<>])", r"\\\1", text)
 
 
+def elapsed(millis):
+    """A duration as a job's page prints it."""
+    return "%d ms" % millis if millis < 1000 else "%d.%03d s" % divmod(millis, 1000)
+
+
+def journal(line, *paths):
+    """A line of a job's journal as its page shows it. The page escapes the line for Markdown before it replaces a
+    path by its root form, and that replacement reads the "\\" of an escape as a separator."""
+    line = escaped(line)
+    for path in paths:
+        line = line.replace(escaped(path), escaped(path).replace("\\", "/"))
+    return line
+
+
 def late(read, project):
     """How the plugin names a read of EDT's application registry that ran out of its 30 s."""
     return ("the EDT %s for project '%s' did not finish within 30s and may still be running, so it may yet change "
@@ -126,6 +140,14 @@ ACCEPTED = ("Accepted external object build. Poll get_job_status until terminal;
 SESSION = {"sessionId": "22222222-2222-2222-2222-222222222222", "sessionNumber": 42, "applicationKind": "1CV8C",
            "userName": "User", "host": "desk", "startedAt": "2026-01-01T10:02:00",
            "lastActiveAt": "2026-01-01T10:03:00", "applicationKindIsDesigner": False}  # a thin client, as ibcmd has it
+PENDING = ("**Pending:** the export continues in background job `%s`. Poll it with `get_job_status` using "
+           '`jobId="%s"`; do not call export_configuration_to_file again for this file.\n\n')
+BUSY = ("Project '%s' or outputDir '%s' is owned by an active project job. Poll get_job_status with this jobId; no "
+        "second build was started.")
+NOT_STARTED = ("EDT did not start build_external_objects: the build owner budget of 1800000 ms (including queue and "
+               "project resolution) expired before the build. Nothing ran. Retrying is safe, even for a tool that "
+               "writes.")
+NOT_HANDED_OVER = "The job was cancelled before its owning tool handed the work over."
 HINT = (" The build needs an associated infobase + a resolvable 1C runtime; set one up with create_infobase and, if "
         "the infobase requires user authentication, set_infobase_credentials (user/password), then retry.")
 
@@ -137,12 +159,18 @@ class Stand:
     session, which EDT lists under the id "ServerApplication.<name>". The stand keeps what a stand keeps, launch
     configurations and build jobs, and tells in `story` which steps of a scenario it has seen.
 
-    `broken` is a stand where something else is wrong. Five are states the plugin has these very answers for:
+    `broken` is a stand where something else is wrong. Ten are states the plugin has these very answers for:
     "unknown" - an infobase is registered, and EDT's lookup of the default application runs out of time;
     "lookup" - so does the read of the applications; "fails" - each tool fails with a text that reads like a
     refusal: the lookups of the launch and build tools run out of time, the Designer fails the dump; "inline" -
-    the build ends before the first look at its job does; "alone" - the workspace has no extension project. Three
-    are answers the plugin does not give: "succeeds" - no infobase is listed, yet `tool`, the one the test is
+    the build ends before the first look at its job does; "alone" - the workspace has no extension project;
+    "slow" - a dump outlasts the wait of its call, and a job is still running at the first look at it; "stale" -
+    the infobase is behind the project, and a dump is refused until it is allowed out of date; "busy" - another
+    job owns the project when the build is asked for, and has been cancelled by the first look at it; "failed"
+    and "cancelled" - the job a build or a dump went to ends so: the build is not started within its budget, the
+    Designer fails the dump, or the job is cancelled before it hands the work over.
+
+    Three are answers the plugin does not give: "succeeds" - no infobase is listed, yet `tool`, the one the test is
     about, works as with one, and a delete finds a launch configuration that nobody created; "mute" - every refusal
     is a bare "Failed."; "vague" - the build fails object by object with the infobase hint, but its own error is
     a bare "Build failed." and it says mutationCommitted although no object was stamped."""
@@ -156,6 +184,9 @@ class Stand:
                          "name": PROJECT, "type": "com.e1c.g5.dt.applications.type."
                          + ("wst-server" if server else "infobase"),
                          "updateState": "UPDATED", "updateStateDescription": "Up to date"}
+        if broken == "stale":
+            self.infobase.update(updateState="INCREMENTAL_UPDATE_REQUIRED",
+                                 updateStateDescription="Incremental update required")
         self.configurations = {}
         self.jobs = {}
         self.story = []
@@ -289,6 +320,12 @@ class Stand:
                            "External object dumper is not available: the EDT platform-services plugin or a 1C "
                            "runtime is not registered. Ensure a 1C runtime is installed and an infobase is "
                            "associated (create_infobase), then retry.")
+        if self.broken == "busy" and not self.jobs:
+            other = self.start("build_external_objects", [ACCEPTED], lambda: ("cancelled", None, []))
+            return refused("build_external_objects", BUSY % (arguments["projectName"], shown), jobId=other["jobId"])
+        if self.broken in ("failed", "cancelled"):
+            end = ("failed", NOT_STARTED, []) if self.broken == "failed" else ("cancelled", None, [])
+            return self.accepted(self.start("build_external_objects", [ACCEPTED], lambda: end))
         stamp = arguments.get("recordBuildTime") is not False
         started, built = time.time(), []
         for name in names:
@@ -309,65 +346,115 @@ class Stand:
         """The build went to the native job: a zero wait finds it running, and get_job_status gives its end."""
         if self.broken == "inline":
             return said(result)
-        job = {"jobId": str(uuid.uuid4()), "started": time.time(), "result": json.dumps(result), "journal": [
-            escaped(ACCEPTED), "Resolving the external-object project, the dumper and the objects to build.",
-            # The page escapes a journal line for Markdown before it replaces the folder by its root form, and
-            # that replacement reads the "\" of an escape as a separator.
-            "Building %d external object(s) to %s." % (len(names), escaped(shown).replace("\\", "/"))]}
-        self.jobs[job["jobId"]] = job
-        return said({"success": True, "jobId": job["jobId"], "status": "running",
-                     "message": ACCEPTED + "\n\n" + self.status(job, None)})
+        done = ("done", json.dumps(result), ["Resolving the external-object project, the dumper and the objects to "
+                                             "build.", "Building %d external object(s) to %s." % (len(names), shown)])
+        return self.accepted(self.start("build_external_objects", [ACCEPTED], lambda: done, "job polled", shown))
 
-    def status(self, job, ended):
-        """The page of a job: what it is, its journal and, once it has ended, its result."""
-        state, elapsed = "done" if ended else "running", int(((ended or job["started"]) - job["started"]) * 1000)
-        rows = [("jobId", job["jobId"]), ("owningTool", "build_external_objects"), ("status", state),
-                ("elapsed", "%d ms" % elapsed if elapsed < 1000 else "%d.%03d s" % divmod(elapsed, 1000)),
+    def accepted(self, job):
+        """What a zero wait finds of a build that went to a job."""
+        return said({"success": True, "jobId": job["jobId"], "status": "running",
+                     "message": ACCEPTED + "\n\n" + self.status(job)})
+
+    def start(self, tool, lines, end, step=None, *paths):
+        """A background job of `tool` with the lines its journal has by the first look at it. `end` gives how it
+        ends, with what, and the lines that adds; the look that finds it ended tells `step`. The lines name
+        `paths`."""
+        job = {"jobId": str(uuid.uuid4()), "tool": tool, "started": time.time(), "state": "running", "lines": lines,
+               "end": end, "step": step, "paths": paths, "looks": 0}
+        self.jobs[job["jobId"]] = job
+        return job
+
+    def status(self, job):
+        """The page of a job: what it is, its journal and, once it has ended, how."""
+        state, ended = job["state"], job.get("ended")
+        rows = [("jobId", job["jobId"]), ("owningTool", job["tool"]), ("status", state),
+                ("elapsed", elapsed(int(((ended or job["started"]) - job["started"]) * 1000))),
                 ("startedAt", instant(job["started"]))] + ([("completedAt", instant(ended))] if ended else [])
+        end = {"done": "\n## Result\n\n%s" % job.get("result"),
+               "cancelled": "\n## Cancellation\n\n" + NOT_HANDED_OVER}.get(state, "")
         return ("# Background job: %s\n\n| Field | Value |\n| --- | --- |\n%s\n## Progress\n\n%s%s"
                 % (state, "".join("| %s | %s |\n" % row for row in rows),
-                   "".join("- `%s` \u2014 %s\n" % (instant(job["started"]), line)
-                           for line in (job["journal"] if ended else job["journal"][:1])),
-                   "\n## Result\n\n" + job["result"] if ended else ""))
+                   "".join("- `%s` \u2014 %s\n" % (instant(job["started"]), journal(line, *job["paths"]))
+                           for line in job["lines"]), end))
 
     def get_job_status(self, arguments):
         job = self.jobs[arguments["jobId"]]
-        self.story.append("job polled")
-        return page("get_job_status", self.status(job, time.time()))
+        job["looks"] += 1
+        if job["state"] == "running" and not (self.broken == "slow" and job["looks"] == 1):
+            job["state"], job["result"], more = job["end"]()
+            job["lines"], job["ended"] = job["lines"] + more, time.time()
+            if job["step"]:
+                self.story.append(job["step"])
+        if job["state"] == "failed":  # a failed job is answered as an error, with what the page would tell
+            return refused("get_job_status", job["result"], jobId=job["jobId"], job={
+                "owningTool": job["tool"], "status": "failed",
+                "elapsed": elapsed(int((job["ended"] - job["started"]) * 1000)),
+                "progress": [{"at": instant(job["started"]), "message": line} for line in job["lines"]]})
+        return page("get_job_status", self.status(job))
 
     def export_configuration_to_file(self, arguments):
         tool, shown = "export_configuration_to_file", arguments["outputFile"]
         identity, name = configuration(arguments["projectName"])
         extension = name if arguments["projectName"] == EXTENSION else None
+        advice = (" Check that an extension named '%s' is installed in this infobase (apply the extension project "
+                  "with update_database first)." % extension) if extension else ""
+        failure = ("The 1C Designer export failed: Designer agent interaction error.%s Nothing was written to %s."
+                   % (advice, shown))
         if self.broken == "fails":
-            advice = (" Check that an extension named '%s' is installed in this infobase (apply the extension project "
-                      "with update_database first)." % extension) if extension else ""
-            return refused(tool, "The 1C Designer export failed: Designer agent interaction error.%s Nothing was "
-                                 "written to %s." % (advice, shown))
+            return refused(tool, failure)
         if not self.works(tool):
             return refused(tool, "Project '%s' has no default application. Pass applicationId (get_applications "
                                  "lists them), or create an infobase with create_infobase. Nothing was exported."
                            % PROJECT)  # the application is that of the configuration project, for an extension too
+        what = "extension '%s'" % extension if extension else "configuration"
+        sync, detail = ("outOfDate", "different from") if self.broken == "stale" else ("inSync", "equal to")
+        detail = "EDT reports the infobase %s project '%s'" % (detail, arguments["projectName"])
+        if self.broken == "stale" and arguments.get("allowOutOfDate") is not True:
+            return refused(tool, "The infobase of application '%s' is out of date (%s), so the %s dump would hold the "
+                                 "infobase's content, not the project's. Nothing was exported. Which side is newer "
+                                 "is unknown: if the infobase was changed in the Designer, update_database would "
+                                 "overwrite that change. To export the project, apply it first with update_database "
+                                 "(projectName='%s', applicationId='%s'), then call %s again - or pass "
+                                 "allowOutOfDate=true to export what the infobase holds now."
+                           % (self.infobase["id"], detail, what, PROJECT, self.infobase["id"], tool))
         path = HARNESS.unrooted(shown)
-        with open(path, "wb") as dump:  # all the tests read of a dump is the UUID of its configuration
-            dump.write(identity.encode("utf-16-le"))
-        size = os.path.getsize(path)
-        # The front matter quotes a value that YAML could misread, and it is written from the absolute file.
-        front = [("tool", tool), ("status", "success"), ("source", "extension" if extension else "configuration"),
-                 ("project", PROJECT)] + ([("extensionName", extension)] if extension else []) + [
-            ("applicationId", self.infobase["id"]), ("application", self.infobase["name"]),
-            ("infobase", self.infobase["name"]),
-            ("outputFile", '"%s"' % shown if re.search(r"""[:#\[\]{},&*?|>@`!%'"\\]""", path) else shown),
-            ("sizeBytes", size), ("infobaseSync", "inSync")]
-        self.story.append("dumped the extension" if extension else "dumped the configuration")
-        return page(tool, "---\n%s---\n# %s\n\n- File: `%s` - %d bytes, written %s\n- Source: the infobase `%s` of "
-                          "application `%s` (project `%s`)\n- Infobase vs project: inSync - EDT reports the infobase "
-                          "equal to project '%s'\n"
+        partial = (".partial-%s." % uuid.uuid4().hex[:8]).join(shown.rsplit(".", 1))  # where the Designer writes
+        lines = ["Accepted the export request for %s." % shown, "Resolving the application of project '%s'." % PROJECT]
+        work = ["Preparing application '%s' (starting its server if needed, connecting the project)."
+                % self.infobase["id"], "Infobase vs project: %s - %s." % (sync, detail),
+                "Dumping the %s with the 1C Designer into %s." % (what, partial)]
+
+        def dump():
+            with open(path, "wb") as file:  # all the tests read of a dump is the UUID of its configuration
+                file.write(identity.encode("utf-16-le"))
+            size = os.path.getsize(path)
+            # The front matter quotes a value that YAML could misread, and it is written from the absolute file.
+            front = [("tool", tool), ("status", "success"), ("source", "extension" if extension else "configuration"),
+                     ("project", PROJECT)] + ([("extensionName", extension)] if extension else []) + [
+                ("applicationId", self.infobase["id"]), ("application", self.infobase["name"]),
+                ("infobase", self.infobase["name"]),
+                ("outputFile", '"%s"' % shown if re.search(r"""[:#\[\]{},&*?|>@`!%'"\\]""", path) else shown),
+                ("sizeBytes", size), ("infobaseSync", sync)]
+            self.story.append("dumped the extension" if extension else "dumped the configuration")
+            note = ("\n> The infobase does NOT match the project (allowOutOfDate=true): this file holds the infobase's "
+                    "content, not the project's current state.\n") if sync == "outOfDate" else ""
+            return ("done", "---\n%s---\n# %s\n\n- File: `%s` - %d bytes, written %s\n- Source: the infobase `%s` of "
+                            "application `%s` (project `%s`)\n- Infobase vs project: %s - %s\n%s"
                     % ("".join("%s: %s\n" % row for row in front),
                        "Extension `%s` exported to a .cfe file" % extension if extension
                        else "Configuration exported to a .cf file",
                        shown, size, instant(os.path.getmtime(path)), self.infobase["name"], self.infobase["id"],
-                       PROJECT, arguments["projectName"]))
+                       PROJECT, sync, escaped(detail), note), ["Wrote %d bytes to %s." % (size, shown)])
+
+        if self.broken not in ("slow", "failed", "cancelled"):
+            return page(tool, dump()[1])
+        # The dump outlasts the wait of the call: the call names the job, and a look at the job gives its end.
+        if self.broken == "cancelled":
+            job = self.start(tool, lines, lambda: ("cancelled", None, []), None, shown)
+        else:
+            job = self.start(tool, lines + work, dump if self.broken == "slow" else lambda: ("failed", failure, []),
+                             None, shown, partial)
+        return page(tool, PENDING % (job["jobId"], job["jobId"]) + self.status(job))
 
 
 FAILED = (AssertionError, HARNESS.E2EAssertion)  # how a test fails, by its own assert or by those of the harness
@@ -418,16 +505,21 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
         self.run_all(False, HARNESS.E2ESkip, "alone", SCENARIOS["get_applications"])
 
     def test_with_an_infobase_each_of_them_goes_on_to_its_scenario(self):
-        self.run_all(True, ScenarioReached)
+        # Also where a dump outlasts the wait of its call and a job is still running at the first look, where the
+        # infobase is behind the project, and where another job owns the project when the build is asked for.
+        for broken in (None, "slow", "stale", "busy"):
+            self.run_all(True, ScenarioReached, broken)
+            # A failure the fixture shows is not swallowed on the way out of a test.
+            self.run_all(True, FAILED, broken, fixture=touched)
         # A build that never went to the background is no round trip.
         self.run_all(True, FAILED, "inline", SCENARIOS["build_external_objects"][:1])
-        # A failure the fixture shows is not swallowed on the way out of a test.
-        self.run_all(True, FAILED, fixture=touched)
 
     def test_a_failure_where_an_infobase_may_be_is_no_skip(self):
         for broken in ("unknown", "lookup"):
             self.run_all(False, FAILED, broken, LAUNCH + SCENARIOS["build_external_objects"])
         self.run_all(True, FAILED, "fails", LAUNCH + WORK)
+        for broken in ("failed", "cancelled"):  # how the job of a build or a dump ends
+            self.run_all(True, FAILED, broken, WORK)
 
     def test_the_refusal_is_checked_before_the_skip(self):
         self.run_all(False, FAILED, fixture=touched)
