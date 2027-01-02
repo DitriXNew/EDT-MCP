@@ -363,7 +363,13 @@ public final class WrittenObjectMarkers
     /** The clock of the shared budget, in milliseconds: monotonic, so a wall-clock change neither grants nor takes time. */
     private static final AtomicReference<LongSupplier> CLOCK = new AtomicReference<>(() -> System.nanoTime() / 1_000_000L);
 
-    private static long nowMs()
+    /**
+     * The one budget clock of the marker code: {@link ModuleMarkers} reads it too, so a test that replaces it
+     * with {@link #useClock} moves both.
+     *
+     * @return the monotonic reading, in milliseconds
+     */
+    static long nowMs()
     {
         return CLOCK.get().getAsLong();
     }
