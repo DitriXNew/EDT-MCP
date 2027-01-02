@@ -482,34 +482,39 @@ public class CancelJobToolTest
         }
     }
 
+    /** A budget no scheduling delay can burn: the fixtures are not timing tests. */
+    private static final long NO_DEADLINE_MS = 600_000L;
+
     /**
      * Both answers of cancel_job hide this host's locations, the way get_job_status does: a job that logged an
-     * absolute path under the temporary folder must not print it back in the preview or in the confirmed answer.
+     * absolute path under the temporary folder must not print the host's folder back in the preview or in the
+     * confirmed answer.
      */
     @Test
-    public void testBothAnswersHideTheHostLocationsOfTheJobPage() throws Exception
+    public void testBothAnswersHideTheHostLocationsOfTheJobPage()
     {
-        String exported = Path.of(System.getProperty("java.io.tmpdir"), "cancel-job-export.xml").toString(); //$NON-NLS-1$ //$NON-NLS-2$
-        JobSnapshot started = jobs.start("export_configuration_to_file", 5_000L, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+        String file = "cancel-job-export.xml"; //$NON-NLS-1$
+        String exported = Path.of(System.getProperty("java.io.tmpdir"), file).toString(); //$NON-NLS-1$
+        JobSnapshot started = jobs.start("export_configuration_to_file", NO_DEADLINE_MS, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
             progress.add("exported to " + exported); //$NON-NLS-1$
             return "saved to " + exported; //$NON-NLS-1$
         });
         assertEquals(Status.DONE, jobs.await(started.getId(), 10_000L).getStatus());
 
-        assertHidesTheTemporaryFolder(tool.execute(Map.of("jobId", started.getId()))); //$NON-NLS-1$
+        assertHidesTheTemporaryFolder(tool.execute(Map.of("jobId", started.getId())), file); //$NON-NLS-1$
         assertHidesTheTemporaryFolder(
-            tool.execute(Map.of("jobId", started.getId(), "confirm", "true"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            tool.execute(Map.of("jobId", started.getId(), "confirm", "true")), file); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** A location the call that started the job passed in is the caller's own: both answers keep it as written. */
     @Test
-    public void testBothAnswersKeepTheLocationTheStartingCallSupplied() throws Exception
+    public void testBothAnswersKeepTheLocationTheStartingCallSupplied()
     {
         String supplied = Path.of(System.getProperty("java.io.tmpdir"), "cancel-job-caller-root").toString(); //$NON-NLS-1$ //$NON-NLS-2$
         JobSnapshot started;
         try (var caller = LocationScrubber.asCaller(java.util.List.of(supplied)))
         {
-            started = jobs.start("export_configuration_to_file", 5_000L, "Accepted", //$NON-NLS-1$ //$NON-NLS-2$
+            started = jobs.start("export_configuration_to_file", NO_DEADLINE_MS, "Accepted", //$NON-NLS-1$ //$NON-NLS-2$
                 progress -> "saved to " + supplied); //$NON-NLS-1$
         }
         assertEquals(Status.DONE, jobs.await(started.getId(), 10_000L).getStatus());
@@ -517,20 +522,26 @@ public class CancelJobToolTest
         for (Map<String, String> call : java.util.List.of(Map.of("jobId", started.getId()), //$NON-NLS-1$
             Map.of("jobId", started.getId(), "confirm", "true"))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
+            // The result is appended as written, so the kept location must come back character for character.
             String answer = tool.execute(call);
-            assertFalse(answer, answer.contains(LocationScrubber.TEMP));
+            assertTrue(answer, answer.contains("saved to " + supplied)); //$NON-NLS-1$
         }
     }
 
-    /** The answer names the temporary folder only as its token, in no spelling a Markdown answer may carry. */
-    private static void assertHidesTheTemporaryFolder(String answer)
+    /**
+     * The answer still names {@code file}, so the job page is there, but no longer behind this host's temporary
+     * folder. Which token replaces that folder depends on how the host is configured - an Allowed root covering
+     * it is replaced by its own name - so only its disappearance is asserted, in every spelling a Markdown
+     * answer may carry: as written, and with the backslashes doubled by MarkdownUtils.escapeMarkdown.
+     */
+    private static void assertHidesTheTemporaryFolder(String answer, String file)
     {
         String temp = System.getProperty("java.io.tmpdir"); //$NON-NLS-1$
         while (temp.length() > 1 && (temp.endsWith("/") || temp.endsWith("\\"))) //$NON-NLS-1$ //$NON-NLS-2$
         {
             temp = temp.substring(0, temp.length() - 1);
         }
-        assertTrue(answer, answer.contains(LocationScrubber.TEMP));
+        assertTrue(answer, answer.contains(file));
         assertFalse(answer, answer.contains(temp));
         assertFalse(answer, answer.contains(temp.replace("\\", "\\\\"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
