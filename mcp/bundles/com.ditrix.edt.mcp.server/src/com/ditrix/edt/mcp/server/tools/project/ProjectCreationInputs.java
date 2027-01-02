@@ -15,6 +15,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.ConfigurationExtensionPurpose;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 
 /**
  * The read-only resolutions {@code create_project} makes before it creates anything: the platform version, an
@@ -51,6 +52,27 @@ public final class ProjectCreationInputs
                 + "'. Use a dot-separated version like '8.3.27'. " //$NON-NLS-1$
                 + "Original error: " + e.getMessage()).toJson(), null); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * {@link #parseVersion} for the version a new project is created with: an explicit version this EDT has no
+     * platform support for is refused here, because EDT fails inside its own create on one and hides the cause. An
+     * omitted version is not checked.
+     *
+     * @return a {@link VersionResolution} carrying the parsed {@link Version}, or a ready-to-return JSON error for a
+     *     malformed or unsupported value
+     */
+    public static VersionResolution resolveNewProjectVersion(String versionStr)
+    {
+        VersionResolution parsed = parseVersion(versionStr);
+        if (versionStr == null || parsed.error != null)
+        {
+            return parsed;
+        }
+        // The parsed form always has three parts, so the shared check judges support and not the spelling.
+        String refusal = ProjectImportValidation.validateRuntimeVersion(parsed.version.toString(), "version", //$NON-NLS-1$
+            "Pass a supported version, or install support for this one in EDT."); //$NON-NLS-1$
+        return refusal == null ? parsed : new VersionResolution(ToolResult.error(refusal).toJson(), null);
     }
 
     /**
@@ -192,8 +214,8 @@ public final class ProjectCreationInputs
     }
 
     /**
-     * Outcome of {@link #parseVersion}: either a ready-to-return JSON {@code error}, or the
-     * parsed {@link Version}. Exactly one field is non-null.
+     * Outcome of {@link #parseVersion} and {@link #resolveNewProjectVersion}: either a ready-to-return
+     * JSON {@code error}, or the parsed {@link Version}. Exactly one field is non-null.
      */
     public static final class VersionResolution
     {

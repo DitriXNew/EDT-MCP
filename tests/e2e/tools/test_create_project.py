@@ -14,7 +14,7 @@ HAPPY PATH:
 
 NEGATIVE: missing projectKind, invalid projectKind, missing baseProjectName for
 extension, baseProjectName rejected for configuration, invalid externalObject shapes,
-duplicate name guard.
+duplicate name guard, a platform version this EDT has no support for.
 
 THE EXTENSION ROOT (issue #706): an extension's root is the base root ADOPTED the way EDT's own
 new-extension wizard builds it - the ConfigurationExtension block with the adopter's property
@@ -67,6 +67,7 @@ NEW_EXT_OBJ = "CreateProjTest_ExtObj_e2e"
 NEW_EXT_OBJ_SEEDED = "CreateProjTest_ExtObjSeeded_e2e"
 NEW_EXT_OBJ_BOUND = "CreateProjTest_ExtObjBound_e2e"
 NEW_JOB = "CreateProjTest_Job_e2e"
+NEW_UNSUPPORTED = "CreateProjTest_Unsupported_e2e"
 SEEDED_ROOT = "ExternalDataProcessor.CreateProjSeededRoot_e2e"
 
 
@@ -855,6 +856,46 @@ def test_create_configuration_in_an_external_folder():
                                                       "deleteContent": os.path.isdir(default_folder)}),
                               "clean up the throwaway project")
     assert_no_diff("external creation must leave the fixture unchanged")
+
+
+@e2e_test(tool="create_project", kind="action")
+def test_unsupported_version_is_refused_and_a_supported_one_creates():
+    """An explicit version EDT has no support for is refused before EDT's create, which hides the cause.
+
+    Which versions are supported differs per machine, so the refused one is 8.2.1, older than any EDT
+    supports, and the accepted one is taken from the refusal's own list. The EDT-log ratchet covers the
+    ERROR entry a failed create used to log.
+    """
+    _ensure_absent(NEW_UNSUPPORTED)
+    try:
+        for kind in ("configuration", "externalObjects"):
+            r = call("create_project", {"projectKind": kind, "name": NEW_UNSUPPORTED, "version": "8.2.1"})
+            err = assert_error(r, "unsupported version, " + kind)
+            match = re.fullmatch(r"version '8\.2\.1' is not supported by this EDT; supported: "
+                                 r"(\d+\.\d+\.\d+(?:, \d+\.\d+\.\d+)*)\. "
+                                 r"Pass a supported version, or install support for this one in EDT\.", err)
+            assert match, err
+            lp = call("list_projects", {})
+            assert_ok(lp, "list the projects after the refusal")
+            assert NEW_UNSUPPORTED not in lp.text, "a refused create must leave no project:\n" + lp.text
+            assert not os.path.exists(default_project_dir(NEW_UNSUPPORTED)), "a refused create must leave no folder"
+        supported = max(match.group(1).split(", "), key=lambda v: [int(part) for part in v.split(".")])
+
+        r = call("create_project", {"projectKind": "configuration", "name": NEW_UNSUPPORTED, "version": supported})
+        r = follow_pending(r)
+        assert_ok(r, "create with a version the refusal lists")
+        assert r.structured.get("version") == supported, r.structured
+        # The answer only echoes the version: read the project back from the workspace and its manifest.
+        projects = call("list_projects", {"format": "json"})
+        assert_ok(projects, "look up the created project independently")
+        assert [row["name"] for row in projects.structured["projects"]].count(NEW_UNSUPPORTED) == 1, projects.structured
+        manifest = os.path.join(_project_dir(NEW_UNSUPPORTED), "DT-INF", "PROJECT.PMF")
+        with open(manifest, encoding="utf-8-sig") as stream:
+            assert "Runtime-Version: " + supported in stream.read().splitlines(), \
+                "the project must be created on the requested runtime " + supported
+    finally:
+        _ensure_absent(NEW_UNSUPPORTED)
+    assert_no_diff("neither a refusal nor the round-trip may touch the fixture")
 
 
 # ── HAPPY PATH (externalObjects) ──────────────────────────────────────────────

@@ -43,6 +43,7 @@ import com.ditrix.edt.mcp.server.utils.LocationLeakAssert;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProjectManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
@@ -54,6 +55,8 @@ import com._1c.g5.v8.dt.lifecycle.IServicesOrchestrator;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.platform.IRuntime;
+import com._1c.g5.v8.dt.platform.IRuntimeRegistry;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.Activator;
@@ -1115,6 +1118,82 @@ public class CreateProjectToolTest
         params.put("version", "bogus");
         assertBaseError(executeExternal(params), "bogus", "8.3.27");
         verifyZeroInteractions(externalManager);
+    }
+
+    /** Makes the installed platform support exactly one runtime. */
+    private static IRuntimeRegistry supportOnly(String version)
+    {
+        IRuntimeRegistry registry = mock(IRuntimeRegistry.class);
+        IRuntime runtime = mock(IRuntime.class);
+        when(runtime.getVersion()).thenReturn(new Version(version));
+        when(registry.getRuntimes()).thenReturn(List.of(runtime));
+        when(registry.getRuntime(new Version(version))).thenReturn(runtime);
+        when(Activator.getDefault().getRuntimeRegistry()).thenReturn(registry);
+        return registry;
+    }
+
+    private static Map<String, String> configurationParams(String version)
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectKind", "configuration");
+        params.put("name", uniqueName());
+        if (version != null)
+        {
+            params.put("version", version);
+        }
+        return params;
+    }
+
+    @Test
+    public void testConfigurationRefusesUnsupportedVersionBeforeCreating() throws Exception
+    {
+        installExternalPlatform();
+        supportOnly("8.5.1");
+        IModelObjectFactory factory = mock(IModelObjectFactory.class);
+        IConfigurationProjectManager manager = mock(IConfigurationProjectManager.class);
+        when(Activator.getDefault().getModelObjectFactory()).thenReturn(factory);
+        when(Activator.getDefault().getConfigurationProjectManager()).thenReturn(manager);
+        assertEquals("version '8.3.27' is not supported by this EDT; supported: 8.5.1. "
+            + "Pass a supported version, or install support for this one in EDT.",
+            errorOf(new CreateProjectTool().execute(configurationParams("8.3.27"))));
+        verifyZeroInteractions(factory);
+        verifyZeroInteractions(manager);
+    }
+
+    @Test
+    public void testConfigurationVersionCheckPassesSupportedOmittedAndUncheckable() throws Exception
+    {
+        installExternalPlatform();
+        // The step after the version check: no model factory in this platform.
+        String next = "IModelObjectFactory (MD) not available. MdPlugin may not be ready.";
+        IRuntimeRegistry registry = supportOnly("8.3.27");
+        // '+8.3.27' is a spelling EDT's Version accepts; the shared three-part check alone would refuse it.
+        for (String version : List.of("8.3.27", "+8.3.27"))
+        {
+            assertEquals(version, next, errorOf(new CreateProjectTool().execute(configurationParams(version))));
+        }
+        org.mockito.Mockito.clearInvocations(registry);
+        // The omitted version stays LATEST and is not judged, although this EDT does not support it.
+        assertEquals(next, errorOf(new CreateProjectTool().execute(configurationParams(null))));
+        verifyZeroInteractions(registry);
+        when(Activator.getDefault().getRuntimeRegistry()).thenReturn(null);
+        assertEquals(next, errorOf(new CreateProjectTool().execute(configurationParams("8.3.24"))));
+    }
+
+    @Test
+    public void testExternalWithoutBaseChecksExplicitVersionSupport() throws Exception
+    {
+        installExternalPlatform();
+        supportOnly("8.3.27");
+        Map<String, String> params = externalParams(null);
+        params.put("version", "8.3.24");
+        assertBaseError(executeExternal(params), "version '8.3.24' is not supported by this EDT", "supported: 8.3.27");
+        verifyZeroInteractions(externalManager);
+
+        params.put("version", "8.3.27");
+        JsonObject result = executeExternal(params);
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals(new Version("8.3.27"), externalCreates.get(0).get(1));
     }
 
     @Test
