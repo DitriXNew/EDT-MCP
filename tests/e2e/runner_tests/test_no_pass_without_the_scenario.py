@@ -144,10 +144,15 @@ PENDING = ("**Pending:** the export continues in background job `%s`. Poll it wi
            '`jobId="%s"`; do not call export_configuration_to_file again for this file.\n\n')
 BUSY = ("Project '%s' or outputDir '%s' is owned by an active project job. Poll get_job_status with this jobId; no "
         "second build was started.")
-NOT_STARTED = ("EDT did not start build_external_objects: the build owner budget of 1800000 ms (including queue and "
+LASTS, BUDGET = 100, 1800  # seconds: a job that outlasts the longest wait of a call, 45; the budget of a build
+NOT_STARTED = ("EDT did not start build_external_objects: the build owner budget of %d ms (including queue and "
                "project resolution) expired before the build. Nothing ran. Retrying is safe, even for a tool that "
-               "writes.")
+               "writes." % (BUDGET * 1000))
+CANCEL_REQUESTED = "Cancellation requested before the owning tool handed the work over."
 NOT_HANDED_OVER = "The job was cancelled before its owning tool handed the work over."
+PREVIEW = ("# Background job cancellation: preview\n\nNo change was made. This would request cancellation of job "
+           "`%s`, owned by `%s`, while its current state is `%s`.\n\nRe-call cancel_job with the same jobId and "
+           "confirm=true to act.\n\n")
 HINT = (" The build needs an associated infobase + a resolvable 1C runtime; set one up with create_infobase and, if "
         "the infobase requires user authentication, set_infobase_credentials (user/password), then retry.")
 
@@ -157,18 +162,21 @@ class Stand:
     `application` a platform is installed and an infobase of the fixture project is registered, in step with it.
     The infobase a stand lists is a file infobase, or with `server` that of a standalone server with one client
     session, which EDT lists under the id "ServerApplication.<name>". The stand keeps what a stand keeps, launch
-    configurations and build jobs, and tells in `story` which steps of a scenario it has seen.
+    configurations and jobs, and tells in `story` which steps of a scenario it has seen. Its clock is the real
+    one plus every wait that ran out: a call or a look that waited for a job in vain has taken that long.
 
-    `broken` is a stand where something else is wrong. Ten are states the plugin has these very answers for:
+    `broken` is a stand where something else is wrong. Eleven are states the plugin has these very answers for:
     "unknown" - an infobase is registered, and EDT's lookup of the default application runs out of time;
     "lookup" - so does the read of the applications; "fails" - each tool fails with a text that reads like a
     refusal: the lookups of the launch and build tools run out of time, the Designer fails the dump; "inline" -
     the build ends before the first look at its job does; "alone" - the workspace has no extension project;
     "slow" - a dump outlasts the wait of its call, and a job is still running at the first look at it; "stale" -
     the infobase is behind the project, and a dump is refused until it is allowed out of date; "busy" - another
-    job owns the project when the build is asked for, and has been cancelled by the first look at it; "failed"
+    job owns the project when the build is asked for, and is cancelled while the test waits for it; "failed"
     and "cancelled" - the job a build or a dump went to ends so: the build is not started within its budget, the
-    Designer fails the dump, or the job is cancelled before it hands the work over.
+    Designer fails the dump, or the job is cancelled before it hands the work over; "hung" - that job outlasts
+    the patience of a test: the dump is still in the Designer, which has 30 minutes for it, and the build has not
+    had its turn.
 
     Three are answers the plugin does not give: "succeeds" - no infobase is listed, yet `tool`, the one the test is
     about, works as with one, and a delete finds a launch configuration that nobody created; "mute" - every refusal
@@ -189,12 +197,16 @@ class Stand:
                                  updateStateDescription="Incremental update required")
         self.configurations = {}
         self.jobs = {}
+        self.waited = 0
         self.story = []
 
     def call(self, tool, arguments):
         if self.broken == "mute" and tool not in ("list_projects", "get_applications"):
             return refused(tool, "Failed.")
         return getattr(self, tool)(arguments)
+
+    def now(self):
+        return time.time() + self.waited
 
     def works(self, tool):
         return self.application or (self.broken == "succeeds" and tool == self.tool)
@@ -321,11 +333,12 @@ class Stand:
                            "runtime is not registered. Ensure a 1C runtime is installed and an infobase is "
                            "associated (create_infobase), then retry.")
         if self.broken == "busy" and not self.jobs:
-            other = self.start("build_external_objects", [ACCEPTED], lambda: ("cancelled", None, []))
+            other = self.start("build_external_objects", [ACCEPTED], lambda: ("cancelled", None, []), LASTS)
             return refused("build_external_objects", BUSY % (arguments["projectName"], shown), jobId=other["jobId"])
-        if self.broken in ("failed", "cancelled"):
-            end = ("failed", NOT_STARTED, []) if self.broken == "failed" else ("cancelled", None, [])
-            return self.accepted(self.start("build_external_objects", [ACCEPTED], lambda: end))
+        if self.broken in ("failed", "cancelled", "hung"):  # the build waits for its turn, and does not get it
+            end = ("cancelled", None, []) if self.broken == "cancelled" else ("failed", NOT_STARTED, [])
+            return self.accepted(self.start("build_external_objects", [ACCEPTED], lambda: end,
+                                            LASTS if self.broken == "cancelled" else BUDGET))
         stamp = arguments.get("recordBuildTime") is not False
         started, built = time.time(), []
         for name in names:
@@ -346,51 +359,72 @@ class Stand:
         """The build went to the native job: a zero wait finds it running, and get_job_status gives its end."""
         if self.broken == "inline":
             return said(result)
-        done = ("done", json.dumps(result), ["Resolving the external-object project, the dumper and the objects to "
-                                             "build.", "Building %d external object(s) to %s." % (len(names), shown)])
-        return self.accepted(self.start("build_external_objects", [ACCEPTED], lambda: done, "job polled", shown))
+        lines = [ACCEPTED, "Resolving the external-object project, the dumper and the objects to build.",
+                 "Building %d external object(s) to %s." % (len(names), shown)]
+        return self.accepted(self.start("build_external_objects", lines, lambda: ("done", json.dumps(result), []),
+                                        LASTS if self.broken == "slow" else 0, "job polled", shown))
 
     def accepted(self, job):
-        """What a zero wait finds of a build that went to a job."""
+        """What a zero wait finds of a build that went to a job: the job has only been accepted."""
         return said({"success": True, "jobId": job["jobId"], "status": "running",
-                     "message": ACCEPTED + "\n\n" + self.status(job)})
+                     "message": ACCEPTED + "\n\n" + self.status(job, 1)})
 
-    def start(self, tool, lines, end, step=None, *paths):
-        """A background job of `tool` with the lines its journal has by the first look at it. `end` gives how it
-        ends, with what, and the lines that adds; the look that finds it ended tells `step`. The lines name
-        `paths`."""
-        job = {"jobId": str(uuid.uuid4()), "tool": tool, "started": time.time(), "state": "running", "lines": lines,
-               "end": end, "step": step, "paths": paths, "looks": 0}
+    def start(self, tool, lines, end, lasts=0, step=None, *paths):
+        """A background job of `tool` with the lines its journal has from its start. It ends `lasts` seconds
+        later, or never: `end` gives how, with what, and the lines that adds; the look that finds it ended tells
+        `step`. The lines name `paths`."""
+        job = {"jobId": str(uuid.uuid4()), "tool": tool, "started": self.now(), "state": "running", "end": end,
+               "lasts": lasts, "step": step, "paths": paths}
+        job["lines"] = [(job["started"], line) for line in lines]
         self.jobs[job["jobId"]] = job
         return job
 
-    def status(self, job):
-        """The page of a job: what it is, its journal and, once it has ended, how."""
+    def look(self, job, wait):
+        """A look at a job that waits up to `wait` seconds for its end."""
+        if job["state"] != "running":
+            return
+        left = None if job["lasts"] is None else job["started"] + job["lasts"] - self.now()
+        if left is None or left > wait:
+            self.waited += wait
+            return
+        self.waited += max(left, 0)
+        job["state"], job["result"], more = job["end"]()
+        job["ended"] = self.now()
+        # The journal also tells why a job failed, and that its cancellation was asked for.
+        more = more + {"failed": ["Failed: %s" % job["result"]], "cancelled": [CANCEL_REQUESTED]}.get(job["state"], [])
+        job["lines"] += [(job["ended"], line) for line in more]
+        if job["step"]:
+            self.story.append(job["step"])
+
+    def status(self, job, lines=None):
+        """The page of a job: what it is, its journal, or the first `lines` of it, and, once it has ended, how."""
         state, ended = job["state"], job.get("ended")
         rows = [("jobId", job["jobId"]), ("owningTool", job["tool"]), ("status", state),
-                ("elapsed", elapsed(int(((ended or job["started"]) - job["started"]) * 1000))),
+                ("elapsed", elapsed(int(((ended or self.now()) - job["started"]) * 1000))),
                 ("startedAt", instant(job["started"]))] + ([("completedAt", instant(ended))] if ended else [])
         end = {"done": "\n## Result\n\n%s" % job.get("result"),
                "cancelled": "\n## Cancellation\n\n" + NOT_HANDED_OVER}.get(state, "")
         return ("# Background job: %s\n\n| Field | Value |\n| --- | --- |\n%s\n## Progress\n\n%s%s"
                 % (state, "".join("| %s | %s |\n" % row for row in rows),
-                   "".join("- `%s` \u2014 %s\n" % (instant(job["started"]), journal(line, *job["paths"]))
-                           for line in job["lines"]), end))
+                   "".join("- `%s` \u2014 %s\n" % (instant(at), journal(line, *job["paths"]))
+                           for at, line in job["lines"][:lines]), end))
 
     def get_job_status(self, arguments):
         job = self.jobs[arguments["jobId"]]
-        job["looks"] += 1
-        if job["state"] == "running" and not (self.broken == "slow" and job["looks"] == 1):
-            job["state"], job["result"], more = job["end"]()
-            job["lines"], job["ended"] = job["lines"] + more, time.time()
-            if job["step"]:
-                self.story.append(job["step"])
+        self.look(job, arguments.get("waitSeconds", 5))
         if job["state"] == "failed":  # a failed job is answered as an error, with what the page would tell
             return refused("get_job_status", job["result"], jobId=job["jobId"], job={
                 "owningTool": job["tool"], "status": "failed",
                 "elapsed": elapsed(int((job["ended"] - job["started"]) * 1000)),
-                "progress": [{"at": instant(job["started"]), "message": line} for line in job["lines"]]})
+                "progress": [{"at": instant(at), "message": line} for at, line in job["lines"]]})
         return page("get_job_status", self.status(job))
+
+    def cancel_job(self, arguments):
+        """A cancel that is not confirmed changes nothing and shows the job; no test confirms one."""
+        if arguments.get("confirm"):
+            raise NotImplementedError("the stand has no answer for a confirmed cancel")
+        job = self.jobs[arguments["jobId"]]
+        return page("cancel_job", PREVIEW % (job["jobId"], job["tool"], job["state"]) + self.status(job))
 
     def export_configuration_to_file(self, arguments):
         tool, shown = "export_configuration_to_file", arguments["outputFile"]
@@ -427,6 +461,7 @@ class Stand:
         def dump():
             with open(path, "wb") as file:  # all the tests read of a dump is the UUID of its configuration
                 file.write(identity.encode("utf-16-le"))
+            os.utime(path, (self.now(), self.now()))  # written when the job wrote it, by the stand's clock
             size = os.path.getsize(path)
             # The front matter quotes a value that YAML could misread, and it is written from the absolute file.
             front = [("tool", tool), ("status", "success"), ("source", "extension" if extension else "configuration"),
@@ -446,18 +481,20 @@ class Stand:
                        shown, size, instant(os.path.getmtime(path)), self.infobase["name"], self.infobase["id"],
                        PROJECT, sync, escaped(detail), note), ["Wrote %d bytes to %s." % (size, shown)])
 
-        if self.broken not in ("slow", "failed", "cancelled"):
+        if self.broken not in ("slow", "failed", "cancelled", "hung"):
             return page(tool, dump()[1])
         # The dump outlasts the wait of the call: the call names the job, and a look at the job gives its end.
-        if self.broken == "cancelled":
-            job = self.start(tool, lines, lambda: ("cancelled", None, []), None, shown)
+        if self.broken == "cancelled":  # while the dump waits for the infobase
+            job = self.start(tool, lines, lambda: ("cancelled", None, []), LASTS, None, shown)
         else:
-            job = self.start(tool, lines + work, dump if self.broken == "slow" else lambda: ("failed", failure, []),
-                             None, shown, partial)
+            end = dump if self.broken == "slow" else lambda: ("failed", failure, [])
+            job = self.start(tool, lines + work, end, None if self.broken == "hung" else LASTS, None, shown, partial)
+        self.look(job, arguments.get("waitSeconds", 20))
         return page(tool, PENDING % (job["jobId"], job["jobId"]) + self.status(job))
 
 
 FAILED = (AssertionError, HARNESS.E2EAssertion)  # how a test fails, by its own assert or by those of the harness
+OUTLASTED = FAILED + (HARNESS.E2ECallTimeout,)  # or by the end of its patience with a job
 
 
 def touched(*_args, **_kwargs):
@@ -491,6 +528,8 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
                            "call": stand.call, "print": lambda *args, **kwargs: None}
                 patches.update({helper: tells(stand, step, getattr(module, helper))
                                 for helper, step in CHECKS.items() if hasattr(module, helper)})
+                if broken == "hung":  # a test polls a build for CALL_TIMEOUT by its own clock, not by the stand's
+                    patches["CALL_TIMEOUT"] = 0
                 with mock.patch.multiple(module, create=True, **patches), mock.patch.dict(os.environ, roots):
                     with self.subTest(tool=tool, test=name, broken=broken, server=server):
                         with self.assertRaises(expected) as raised:
@@ -520,6 +559,7 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
         self.run_all(True, FAILED, "fails", LAUNCH + WORK)
         for broken in ("failed", "cancelled"):  # how the job of a build or a dump ends
             self.run_all(True, FAILED, broken, WORK)
+        self.run_all(True, OUTLASTED, "hung", WORK)  # or does not end
 
     def test_the_refusal_is_checked_before_the_skip(self):
         self.run_all(False, FAILED, fixture=touched)
