@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -123,7 +124,7 @@ public class MetadataReferenceService
     {
         private Consumer<String> stages = stage -> { };
         /** Set once the target is resolved. */
-        volatile ReferenceCollector collector;
+        final AtomicReference<ReferenceCollector> collector = new AtomicReference<>();
 
         /** The search calls {@code listener} with each stage as it begins; set before the search starts. */
         public void onStage(Consumer<String> listener)
@@ -138,7 +139,7 @@ public class MetadataReferenceService
          */
         public String report(String objectFqn, String runningNote)
         {
-            ReferenceCollector current = collector;
+            ReferenceCollector current = collector.get();
             List<ReferenceInfo> found = current == null ? List.of() : current.foundSoFar();
             return renderReport(MetadataTypeUtils.normalizeFqn(objectFqn), found,
                 "**References found so far:** " + found.size(), runningNote, //$NON-NLS-1$
@@ -209,7 +210,7 @@ public class MetadataReferenceService
             collector.bslTargetFailure = "EDT names no open base project for extension '" + projectName //$NON-NLS-1$
                 + "', so callers in the base configuration were not searched"; //$NON-NLS-1$
         }
-        progress.collector = collector;
+        progress.collector.set(collector);
         try
         {
             IProject baseProject = scope == Scope.METADATA ? null : resolvedTarget.base();
@@ -479,17 +480,12 @@ public class MetadataReferenceService
                 + " could not be fully resolved (" + collector.bslTargetFailure //$NON-NLS-1$
                 + "). Known references are retained; retry after the project is ready " //$NON-NLS-1$
                 + "and inspect the EDT log."; //$NON-NLS-1$
-            note = note == null ? targetNote : note + "\n\n" + targetNote; //$NON-NLS-1$
+            note = joinNotes(note, targetNote);
         }
-        String checksNote = skippedChecksScanNote(objectFqn, collector.skippedChecks);
-        if (checksNote != null)
-        {
-            note = note == null ? checksNote : note + "\n\n" + checksNote; //$NON-NLS-1$
-        }
+        note = joinNotes(note, skippedChecksScanNote(objectFqn, collector.skippedChecks));
         if (collector.indexPending)
         {
-            String buildNote = pendingBuildScanNote(objectFqn);
-            note = note == null ? buildNote : note + "\n\n" + buildNote; //$NON-NLS-1$
+            note = joinNotes(note, pendingBuildScanNote(objectFqn));
         }
         if (note == null && collector.bslScanIncompleteForReport)
         {
@@ -497,11 +493,7 @@ public class MetadataReferenceService
         }
         String adoption = adoptionNote(objectFqn, collector.sourceProject == null ? null
             : collector.sourceProject.getName(), collector.adoptedFromBase, collector.adopters);
-        if (adoption != null)
-        {
-            note = note == null ? adoption : note + "\n\n" + adoption; //$NON-NLS-1$
-        }
-        return formatReferences(objectFqn, collector, note) + typeSetSubscriptionsSection(
+        return formatReferences(objectFqn, collector, joinNotes(note, adoption)) + typeSetSubscriptionsSection(
             collector.typeSetSubscriptions, collector.sourceProject == null ? null : collector.sourceProject.getName());
     }
 

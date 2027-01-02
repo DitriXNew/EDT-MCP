@@ -958,18 +958,23 @@ final class KeywordIndex
         var live = leaf.reader().getLiveDocs();
         for (int doc = docs.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = docs.nextDoc()) {
             if (Thread.currentThread().isInterrupted()) { throw new java.util.concurrent.CancellationException(); }
-            if (live != null && !live.get(doc) || !values.advanceExact(doc)) { continue; }
-            var bytes = values.binaryValue();
-            if (bytes.length != query.length * 2) { throw new IOException("Vector dimension mismatch"); }
-            float dot = dot(query, bytes);
-            if (best.size() == limit && dot < best.peek().score) { continue; }
-            offer(best, limit, new Near(leaf.docBase + doc, dot,
-                orders.advanceExact(doc) ? BytesRef.deepCopyOf(orders.lookupOrd(orders.ordValue())) : new BytesRef()));
+            if ((live == null || live.get(doc)) && values.advanceExact(doc)) {
+                offerScored(leaf.docBase, doc, dot(query, values.binaryValue()), orders, limit, best);
+            }
         }
     }
 
-    /** The dot product of the query with a stored half-precision vector of the same dimension. */
-    private static float dot(float[] query, BytesRef bytes) {
+    /** Offers a document with its score; its place in the inventory is read only when the score can enter the queue. */
+    private static void offerScored(int docBase, int doc, float score, org.apache.lucene.index.SortedDocValues orders,
+        int limit, java.util.PriorityQueue<Near> best) throws IOException {
+        if (best.size() == limit && score < best.peek().score) { return; }
+        offer(best, limit, new Near(docBase + doc, score,
+            orders.advanceExact(doc) ? BytesRef.deepCopyOf(orders.lookupOrd(orders.ordValue())) : new BytesRef()));
+    }
+
+    /** The dot product of the query with a stored half-precision vector; refuses a vector of another dimension. */
+    private static float dot(float[] query, BytesRef bytes) throws IOException {
+        if (bytes.length != query.length * 2) { throw new IOException("Vector dimension mismatch"); }
         float dot = 0;
         for (int i = 0; i < query.length; i++) {
             dot += query[i] * HalfVector.component(bytes.bytes, bytes.offset + 2*i);

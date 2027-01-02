@@ -71,40 +71,64 @@ final class SpreadsheetMerges
 
         // Unmerges remove cell rectangles only. Keep whole bands open on the other axis,
         // even beyond the current grid extent, just as in a filtered template read.
-        List<Range> occupied = new ArrayList<>();
-        for (Rect range : ranges)
-            occupied.add(SpreadsheetBounds.rectangle(range));
-        for (var merge : document.getRowMerges())
-            occupied.add(SpreadsheetBounds.rows(merge.getBegin(), merge.getEnd()));
-        for (var merge : document.getColumnMerges())
-            occupied.add(SpreadsheetBounds.columns(merge.getBegin(), merge.getEnd()));
+        List<Range> occupied = occupiedRanges(document, ranges);
 
         int existing = occupied.size();
         for (MergePlan merge : plan.merges)
         {
             Rect rect = SpreadsheetGrid.rect(merge.fromRow, merge.fromCol, merge.toRow, merge.toCol);
             Range added = SpreadsheetBounds.rectangle(rect);
-            for (int i = 0; i < occupied.size(); i++)
+            String overlap = overlapError(added, occupied, existing);
+            if (overlap != null)
             {
-                Range other = occupied.get(i);
-                if (other != null && added.intersects(other))
-                {
-                    boolean stored = i < existing;
-                    String source = stored ? "an existing merge" : "another requested merge"; //$NON-NLS-1$ //$NON-NLS-2$
-                    String hint = added.equals(other) ? "Omit the duplicate merge." //$NON-NLS-1$
-                        : "Choose ranges that share no cells."; //$NON-NLS-1$
-                    if (stored && "rectangle".equals(other.type())) //$NON-NLS-1$
-                    {
-                        hint += " To replace the existing merge, include its range in unmerges."; //$NON-NLS-1$
-                    }
-                    return new Layout(List.of(), "The merge at " + describe(added) + " overlaps " + source //$NON-NLS-1$ //$NON-NLS-2$
-                        + " at " + describe(other) + ". " + hint); //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                return new Layout(List.of(), overlap);
             }
             occupied.add(added);
             ranges.add(rect);
         }
         return new Layout(ranges, null);
+    }
+
+    /** The ranges the document's merges take: the given rectangles, then the row and the column bands. */
+    private static List<Range> occupiedRanges(SpreadsheetDocument document, List<Rect> rectangles)
+    {
+        List<Range> occupied = new ArrayList<>();
+        for (Rect range : rectangles)
+        {
+            occupied.add(SpreadsheetBounds.rectangle(range));
+        }
+        for (var merge : document.getRowMerges())
+        {
+            occupied.add(SpreadsheetBounds.rows(merge.getBegin(), merge.getEnd()));
+        }
+        for (var merge : document.getColumnMerges())
+        {
+            occupied.add(SpreadsheetBounds.columns(merge.getBegin(), merge.getEnd()));
+        }
+        return occupied;
+    }
+
+    /** The refusal for the first occupied range that shares cells with {@code added}, or {@code null}. */
+    private static String overlapError(Range added, List<Range> occupied, int existing)
+    {
+        for (int i = 0; i < occupied.size(); i++)
+        {
+            Range other = occupied.get(i);
+            if (other != null && added.intersects(other))
+            {
+                boolean stored = i < existing;
+                String source = stored ? "an existing merge" : "another requested merge"; //$NON-NLS-1$ //$NON-NLS-2$
+                String hint = added.equals(other) ? "Omit the duplicate merge." //$NON-NLS-1$
+                    : "Choose ranges that share no cells."; //$NON-NLS-1$
+                if (stored && "rectangle".equals(other.type())) //$NON-NLS-1$
+                {
+                    hint += " To replace the existing merge, include its range in unmerges."; //$NON-NLS-1$
+                }
+                return "The merge at " + describe(added) + " overlaps " + source //$NON-NLS-1$ //$NON-NLS-2$
+                    + " at " + describe(other) + ". " + hint; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        return null;
     }
 
     private static String describe(Range range)

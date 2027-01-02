@@ -475,7 +475,7 @@ public class MetadataReferenceServiceLikelyModulesTest
             + "No references found yet.\n", progress.report(FQN, "NOTE")); //$NON-NLS-1$ //$NON-NLS-2$
 
         indexUses(USER_1);
-        progress.collector = search(ReferenceSearchBound.of(20, 4_500L, now::get));
+        progress.collector.set(search(ReferenceSearchBound.of(20, 4_500L, now::get)));
 
         String report = progress.report(FQN, "NOTE"); //$NON-NLS-1$
         assertTrue(report, report.startsWith("# References to CommonModule.Calc\n\n**References found so far:** 1\n\nNOTE\n\n")); //$NON-NLS-1$

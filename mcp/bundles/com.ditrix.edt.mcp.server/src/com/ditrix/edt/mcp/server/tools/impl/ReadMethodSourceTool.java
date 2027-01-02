@@ -517,9 +517,9 @@ public class ReadMethodSourceTool implements IMcpTool
     {
         LocatedMethod model = locateFromModel(access, module, method, allLines);
         String notice = "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
-        return new LocatedMethod(model.name, model.function, model.export, model.from, model.declaration,
-            Math.min(allLines.size(), span.endLine + 1), model.region,
-            model.footer == null ? notice : notice + model.footer);
+        return new LocatedMethod(model.name(), model.function(), model.export(), model.from(), model.declaration(),
+            Math.min(allLines.size(), span.endLine + 1), model.region(),
+            model.footer() == null ? notice : notice + model.footer());
     }
 
     private static LocatedMethod locateFromText(BslMethodRecovery.TextScan text, BslModuleUtils.MethodSpan span,
@@ -607,31 +607,12 @@ public class ReadMethodSourceTool implements IMcpTool
     /**
      * One method found in the module, reduced to what the answer prints. Lines are 1-based
      * and inclusive; {@code from} already includes the doc-comment.
+     *
+     * @param declaration the Procedure / Function line, after the doc comment and directives that start at {@code from}
      */
-    static final class LocatedMethod
+    record LocatedMethod(String name, boolean function, boolean export, int from, int declaration, int to,
+        String region, String footer)
     {
-        final String name;
-        final boolean function;
-        final boolean export;
-        final int from;
-        /** The Procedure / Function line, after the doc comment and directives that start at {@link #from}. */
-        final int declaration;
-        final int to;
-        final String region;
-        final String footer;
-
-        LocatedMethod(String name, boolean function, boolean export, int from, int declaration, int to,
-            String region, String footer)
-        {
-            this.name = name;
-            this.function = function;
-            this.export = export;
-            this.from = from;
-            this.declaration = declaration;
-            this.to = to;
-            this.region = region;
-            this.footer = footer;
-        }
     }
 
     /**
@@ -686,23 +667,23 @@ public class ReadMethodSourceTool implements IMcpTool
             {
                 sb.append('\n');
             }
-            sb.append("### ").append(method.name).append('\n'); //$NON-NLS-1$
+            sb.append("### ").append(method.name()).append('\n'); //$NON-NLS-1$
             sb.append(typeOf(method));
-            if (method.export)
+            if (method.export())
             {
                 sb.append(SUMMARY_SEPARATOR).append(KEY_EXPORT);
             }
-            sb.append(SUMMARY_SEPARATOR).append("lines ").append(method.from).append('-').append(method.to); //$NON-NLS-1$
-            if (method.declaration != method.from)
+            sb.append(SUMMARY_SEPARATOR).append("lines ").append(method.from()).append('-').append(method.to()); //$NON-NLS-1$
+            if (method.declaration() != method.from())
             {
-                sb.append(SUMMARY_SEPARATOR).append("declared at ").append(method.declaration); //$NON-NLS-1$
+                sb.append(SUMMARY_SEPARATOR).append("declared at ").append(method.declaration()); //$NON-NLS-1$
             }
-            if (method.region != null)
+            if (method.region() != null)
             {
-                sb.append(SUMMARY_SEPARATOR).append("region ").append(method.region); //$NON-NLS-1$
+                sb.append(SUMMARY_SEPARATOR).append("region ").append(method.region()); //$NON-NLS-1$
             }
             sb.append('\n');
-            BslDuplicateMethods.Group group = BslDuplicateMethods.groupOf(repeated, method.name);
+            BslDuplicateMethods.Group group = BslDuplicateMethods.groupOf(repeated, method.name());
             if (group != null)
             {
                 appendDuplicateNotice(sb, group, method);
@@ -716,18 +697,18 @@ public class ReadMethodSourceTool implements IMcpTool
         StringBuilder sb, List<BslDuplicateMethods.Group> repeated)
     {
         LocatedMethod method = located.get(0);
-        fm.put(KEY_METHOD, method.name)
+        fm.put(KEY_METHOD, method.name())
             .put("type", typeOf(method)) //$NON-NLS-1$
-            .put(KEY_EXPORT, method.export)
-            .put(KEY_START_LINE, method.from)
-            .put(KEY_END_LINE, method.to)
-            .put(KEY_DECLARATION_LINE, method.declaration)
+            .put(KEY_EXPORT, method.export())
+            .put(KEY_START_LINE, method.from())
+            .put(KEY_END_LINE, method.to())
+            .put(KEY_DECLARATION_LINE, method.declaration())
             .put(KEY_TOTAL_LINES, allLines.size());
-        if (method.region != null)
+        if (method.region() != null)
         {
-            fm.put(KEY_REGION, method.region);
+            fm.put(KEY_REGION, method.region());
         }
-        BslDuplicateMethods.Group group = BslDuplicateMethods.groupOf(repeated, method.name);
+        BslDuplicateMethods.Group group = BslDuplicateMethods.groupOf(repeated, method.name());
         if (group != null)
         {
             List<String> ranges = new ArrayList<>();
@@ -757,7 +738,7 @@ public class ReadMethodSourceTool implements IMcpTool
                 ranges.append(", "); //$NON-NLS-1$
             }
             ranges.append(declaration.range());
-            if (shown == null && declaration.line >= method.from && declaration.line <= method.to)
+            if (shown == null && declaration.line >= method.from() && declaration.line <= method.to())
             {
                 shown = declaration.range();
             }
@@ -776,20 +757,20 @@ public class ReadMethodSourceTool implements IMcpTool
     private static void appendBody(StringBuilder sb, List<String> allLines, LocatedMethod method)
     {
         sb.append(BSL_FENCE_OPEN);
-        for (int i = method.from - 1; i < method.to; i++)
+        for (int i = method.from() - 1; i < method.to(); i++)
         {
             sb.append(allLines.get(i)).append('\n');
         }
         sb.append(FENCE_CLOSE);
-        if (method.footer != null)
+        if (method.footer() != null)
         {
-            sb.append(method.footer);
+            sb.append(method.footer());
         }
     }
 
     private static String typeOf(LocatedMethod method)
     {
-        return method.function ? TYPE_FUNCTION : TYPE_PROCEDURE;
+        return method.function() ? TYPE_FUNCTION : TYPE_PROCEDURE;
     }
 
     // ========== Helper methods ==========

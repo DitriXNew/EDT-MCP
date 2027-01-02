@@ -81,7 +81,7 @@ final class FailuresTable
     /** The start of a reason whose table cell takes no more than {@code chars}. */
     private static String cut(String reason, int chars)
     {
-        if (cell(reason).length() <= chars)
+        if (reason == null || cell(reason).length() <= chars)
         {
             return reason;
         }

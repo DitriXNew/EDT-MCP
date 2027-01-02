@@ -372,10 +372,10 @@ public class WriteLifecycleGateTest
     {
         String flat = source("tools/rename/RenameOperation.java"); //$NON-NLS-1$
         assertTrue(flat.contains("hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm " //$NON-NLS-1$
-            + "? rename : HostedRename.recheckedWork(() -> uiLifecycle.apply(projectName, " //$NON-NLS-1$
+            + "? rename : HostedRename.recheckedWork(() -> lifecycle.uiRefusal().apply(projectName, " //$NON-NLS-1$
             + "registeredAtLateCheck.get()), rename))")); //$NON-NLS-1$
         assertTrue(flat.contains("registeredAtLateCheck.set(Boolean.TRUE.equals(" //$NON-NLS-1$
-            + "registered.apply(projectName))); String late = this.lifecycle.apply(projectName);")); //$NON-NLS-1$
+            + "lifecycle.registered().apply(projectName))); String late = lifecycle.refusal().apply(projectName);")); //$NON-NLS-1$
     }
 
     /** The shared writers read the registration off the UI thread before their late full re-check, too. */
