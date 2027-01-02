@@ -48,7 +48,8 @@ def answer(text="", error=None, **structured):
 
 LOOKUP = "the default application lookup did not conclude"
 FAILURES = {  # what the plugin answers when something fails on a stand that may have an infobase
-    "create_launch_config": "Cannot resolve default application for project '%s'.",
+    "create_launch_config": "Cannot resolve default application for '%s': the application storage is closed. "
+                            "Use get_applications to list available applications.",
     "build_external_objects": "External object build failed: Connection reset during dump. The build needs an associated "
                               "infobase + a resolvable 1C runtime; set one up with create_infobase and, if the infobase "
                               "requires user authentication, set_infobase_credentials (user/password), then retry.",
@@ -65,7 +66,9 @@ class Stand:
     `broken` answers otherwise: "unknown" - the lookup of the default application did not conclude; "lookup" - that
     lookup fails; "fails" - an infobase is registered, and the tools fail with texts that read like refusals;
     "succeeds" - no infobase, and the call of `tool`, the one the test is about, succeeds where it should be
-    refused; "mute" - no infobase, and the refusals name nothing and suggest nothing."""
+    refused; "mute" - no infobase, and the refusals name nothing and suggest nothing; "vague" - no infobase, and
+    the build fails object by object with the infobase hint, but its own error names nothing and it reports a
+    committed stamp that no object has; "alone" - the workspace has no dependent project."""
 
     def __init__(self, application, broken=None, tool=None):
         self.application = application
@@ -87,15 +90,21 @@ class Stand:
             return answer("done", success=True)
         if self.broken == "mute" and tool not in ("list_projects", "get_applications"):
             return answer(error="Failed.")
+        if self.broken == "vague" and tool == "build_external_objects":
+            return answer(error="Build failed.", mutationCommitted=True, results=[
+                {"name": arguments.get("objectName") or "ExtProc", "success": False, "error": FAILURES[tool]}])
         if tool == "list_projects":
-            return answer("| Name | Natures |\n|---|---|\n| %s | V8ConfigurationNature |\n| %s | V8ExtensionNature |\n"
-                          % (HARNESS.PROJECT, HARNESS.TESTS_PROJECT))
+            rows = "| Name | Natures |\n|---|---|\n| %s | V8ConfigurationNature |\n" % HARNESS.PROJECT
+            if self.broken != "alone":
+                rows += "| %s | V8ExtensionNature |\n" % HARNESS.TESTS_PROJECT
+            return answer(rows)
         if tool == "get_applications":
             if self.application and project != HARNESS.PROJECT:
                 raise ScenarioReached
             rows = [{"id": "app", "name": "base", "type": "infobase"}] if self.application else []
             return answer(success=True, project=project, applications=rows, count=len(rows),
-                          **({"defaultApplication": "resolved", "defaultApplicationId": "app"} if rows else {"defaultApplication": "none"}))
+                          **({"defaultApplication": "resolved", "defaultApplicationId": "app"} if rows else
+                             {"defaultApplication": "none", "message": "No applications found for project"}))
         if self.application:
             if tool == "infobase_sessions" and arguments.get("applicationId"):
                 raise ScenarioReached
@@ -110,7 +119,9 @@ class Stand:
         if tool == "delete_launch_config":
             return answer(error="Launch configuration not found: '%s'" % arguments["name"])
         if tool == "build_external_objects":
-            return answer(error="IExternalObjectDumper is not available: the platform services are not installed")
+            return answer(error="External object dumper is not available: the EDT platform-services plugin or a 1C "
+                                "runtime is not registered. Ensure a 1C runtime is installed and an infobase is "
+                                "associated (create_infobase), then retry.")
         if tool == "export_configuration_to_file":
             return answer(error="Project '%s' has no default application. Check it with get_applications." % project)
         return answer(error="Project '%s' has no applications (infobases). Create an infobase first and check it "
@@ -165,6 +176,7 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
 
     def test_without_an_infobase_each_of_them_is_skipped_with_its_reason(self):
         self.run_all(False, HARNESS.E2ESkip)
+        self.run_all(False, HARNESS.E2ESkip, "alone", SCENARIOS["get_applications"])
 
     def test_with_an_infobase_each_of_them_goes_on_to_its_scenario(self):
         self.run_all(True, ScenarioReached)
@@ -173,7 +185,7 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
         launch = ("test_create_thin_client_config_happy_path", "test_duplicate_name_errors_with_hint",
                   "test_preview_then_delete_roundtrip")
         for broken in ("unknown", "lookup"):
-            self.run_all(False, FAILED, broken, launch)
+            self.run_all(False, FAILED, broken, launch + SCENARIOS["build_external_objects"])
         self.run_all(True, FAILED, "fails", launch + SCENARIOS["build_external_objects"]
                      + SCENARIOS["export_configuration_to_file"])
 
@@ -181,6 +193,7 @@ class NoPassWithoutTheScenarioTest(unittest.TestCase):
         self.run_all(False, FAILED, fixture=touched)
         self.run_all(False, FAILED, "succeeds", ONLY_REFUSED)
         self.run_all(False, FAILED, "mute", CHECK_WHAT_IS_SAID)
+        self.run_all(False, FAILED, "vague", SCENARIOS["build_external_objects"])
 
 
 if __name__ == "__main__":

@@ -526,14 +526,11 @@ def _build_job(args, ctx):
 
 
 def _cannot_build_here(payload):
-    """The build was refused for what this stand lacks: the dumper is not installed, or no project here has an
-    infobase. The tool adds its infobase hint to any failure that speaks of a connection, so the hint alone is no
-    proof; get_applications is."""
+    """The build was refused for what this stand lacks: it has no infobase. The tool adds its infobase hint to any
+    failure that speaks of a connection, and its sentence for a missing dumper names an infobase too, so the text
+    alone is no proof; get_applications is."""
     if not _precondition_absent(payload):
         return False
-    errors = [payload.get("error") or ""] + [r.get("error") or "" for r in payload.get("results") or []]
-    if any(_DUMPER_ABSENT_MARKER.lower() in error.lower() for error in errors):
-        return True
     listed = call("get_applications", {"projectName": PROJECT})
     assert_ok(listed, "get_applications tells whether this stand has an infobase")
     return (listed.structured or {}).get("defaultApplication") == "none"

@@ -315,8 +315,7 @@ def test_dependent_project_inherits_base_applications():
         fixture TestConfiguration.tests == TESTS_PROJECT, base = PROJECT); we pin to it
         so the base it inherits from is KNOWN to be PROJECT and the inheritedFromProject /
         count assertions below stay valid by construction. If it is absent there is
-        nothing to assert here (mirrors how the happy path tolerates count==0) and the
-        case is a no-op pass;
+        nothing to assert here and the case is skipped with that reason;
       - only assert the inherited contract when the BASE project actually has
         applications (otherwise the dependent legitimately also has none and the
         inherited branch never runs).
@@ -342,10 +341,10 @@ def test_dependent_project_inherits_base_applications():
     if TESTS_PROJECT in natures and _is_dependent(natures[TESTS_PROJECT]):
         dependent = TESTS_PROJECT
     if dependent is None:
-        # No dependent fixture whose base is PROJECT in this workspace -> nothing to
-        # exercise (CI-safe no-op, mirrors how the happy path tolerates count==0).
+        # No dependent fixture whose base is PROJECT in this workspace -> nothing to exercise.
         assert_no_diff("a read tool must not touch the project on disk")
-        return
+        raise E2ESkip("no dependent project on this stand: %s is not a dependent project of this workspace"
+                      % TESTS_PROJECT)
 
     # The base must actually own applications for the inherited branch to fire.
     base_r = call("get_applications", {"projectName": PROJECT})
