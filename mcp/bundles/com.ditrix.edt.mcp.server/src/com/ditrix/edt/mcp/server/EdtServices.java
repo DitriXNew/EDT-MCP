@@ -49,6 +49,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationCon
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager;
 import com._1c.g5.v8.dt.rights.IRightInfosService;
 import com._1c.g5.v8.dt.rights.RightsPlugin;
+import com._1c.g5.v8.dt.search.core.text.ITextSearchIndexProvider;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.wiring.ServiceProperties;
 import com.e1c.g5.dt.applications.IApplicationManager;
@@ -90,6 +91,7 @@ public class EdtServices
     private ServiceTracker<IFixRepository, IFixRepository> fixRepositoryTracker;
     private ServiceTracker<IBmModelManager, IBmModelManager> bmModelManagerTracker;
     private ServiceTracker<IDerivedDataManagerProvider, IDerivedDataManagerProvider> derivedDataManagerProviderTracker;
+    private ServiceTracker<ITextSearchIndexProvider, ITextSearchIndexProvider> textSearchIndexProviderTracker;
     private ServiceTracker<IServicesOrchestrator, IServicesOrchestrator> servicesOrchestratorTracker;
     private ServiceTracker<BmAwareResourceSetProvider, BmAwareResourceSetProvider> resourceSetProviderTracker;
     private ServiceTracker<IApplicationManager, IApplicationManager> applicationManagerTracker;
@@ -224,6 +226,9 @@ public class EdtServices
 
         derivedDataManagerProviderTracker = new ServiceTracker<>(context, IDerivedDataManagerProvider.class, null);
         derivedDataManagerProviderTracker.open();
+
+        textSearchIndexProviderTracker = new ServiceTracker<>(context, ITextSearchIndexProvider.class, null);
+        textSearchIndexProviderTracker.open();
 
         servicesOrchestratorTracker = new ServiceTracker<>(context, IServicesOrchestrator.class, null);
         servicesOrchestratorTracker.open();
@@ -360,6 +365,7 @@ public class EdtServices
         fixRepositoryTracker = closeTracker(fixRepositoryTracker);
         bmModelManagerTracker = closeTracker(bmModelManagerTracker);
         derivedDataManagerProviderTracker = closeTracker(derivedDataManagerProviderTracker);
+        textSearchIndexProviderTracker = closeTracker(textSearchIndexProviderTracker);
         servicesOrchestratorTracker = closeTracker(servicesOrchestratorTracker);
         resourceSetProviderTracker = closeTracker(resourceSetProviderTracker);
         applicationManagerTracker = closeTracker(applicationManagerTracker);
@@ -615,6 +621,20 @@ public class EdtServices
             return null;
         }
         return derivedDataManagerProviderTracker.getService();
+    }
+
+    /**
+     * Returns the provider of the text index EDT keeps for each project.
+     *
+     * @return the provider or null if not available
+     */
+    public ITextSearchIndexProvider getTextSearchIndexProvider()
+    {
+        if (textSearchIndexProviderTracker == null)
+        {
+            return null;
+        }
+        return textSearchIndexProviderTracker.getService();
     }
 
     /**

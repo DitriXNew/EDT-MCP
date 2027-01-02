@@ -31,7 +31,7 @@ with `python docs/generate_tool_docs.py`.
 | [`list_projects`](tools/list_projects.md) | List workspace projects with paths, open state and readiness/reason. `format=md` is the default; `format=json` returns structured `projects` rows for polling readiness. |
 | [`list_toolsets`](tools/list_toolsets.md) | Return the progressive-disclosure toolset IDs, membership and visibility as JSON, including names not currently exposed by `tools/list`. Takes no parameters; use the IDs with `enable_toolset`. |
 | [`read_module_source`](tools/read_module_source.md) | Read the saved text of the module `fqn` + `moduleType`, optionally using inclusive 1-based `startLine`/`endLine`; the preferences-only line cap defaults to 500. The fenced BSL response carries a whole-module `contentHash`, even for a range, for guarded writes. |
-| [`search_in_code`](tools/search_in_code.md) | Search BSL with required `query`, literal and case-insensitive by default; opt into `isRegex` or `caseSensitive`. `outputMode` is full/lines/count/files (default full); page files with `limit` and `offset`. Matching is textual, not bilingual symbol resolution. |
+| [`search_in_code`](tools/search_in_code.md) | Search BSL with required `query`, literal and case-insensitive by default; opt into `caseSensitive`, or into `isRegex` with `fullScan`. `outputMode` is full/lines/count/files (default full); page files with `limit` and `offset`. Matching is textual, not bilingual symbol resolution. |
 
 ## Metadata
 

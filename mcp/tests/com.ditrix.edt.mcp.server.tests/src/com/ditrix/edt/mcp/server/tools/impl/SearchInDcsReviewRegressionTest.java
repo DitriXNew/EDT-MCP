@@ -53,6 +53,14 @@ public class SearchInDcsReviewRegressionTest
         return params;
     }
 
+    /** Every module is read: the project of the fixture has no text index. */
+    private String code(String query, String... more)
+    {
+        Map<String, String> params = params(query, more);
+        params.put("fullScan", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        return new SearchInCodeTool().execute(params);
+    }
+
     private String search(String query, String... more)
     {
         return new SearchInDcsTool().execute(params(query, more));
@@ -157,22 +165,21 @@ public class SearchInDcsReviewRegressionTest
     {
         fixture.file("src/" + BSL_PATH, "// &amp;Period\n"); //$NON-NLS-1$ //$NON-NLS-2$
         schema("<query>&amp;Period</query>\n"); //$NON-NLS-1$
-        SearchInCodeTool code = new SearchInCodeTool();
         assertEquals("## Search Results for \"&amp;Period\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$
             + "### CommonModule.Alpha Module\n\n**Line 1 [module body]:**\n```bsl\n1: // &amp;Period\n```\n\n", //$NON-NLS-1$
-            code.execute(params("&amp;Period"))); //$NON-NLS-1$
+            code("&amp;Period")); //$NON-NLS-1$
         assertEquals("## Search Count for \"&amp;Period\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
-            code.execute(params("&amp;Period", "outputMode", "count"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            code("&amp;Period", "outputMode", "count")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("## Search Files for \"&amp;Period\"\n\n**Total matching lines:** 1 in **1** files\n\n" //$NON-NLS-1$
             + MarkdownUtils.tableHeader("fqn", "moduleType", "Matching lines", "Methods") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + MarkdownUtils.tableRow("CommonModule.Alpha", "Module", "1", "module body"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            code.execute(params("&amp;Period", "outputMode", "files"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            code("&amp;Period", "outputMode", "files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("## Search Results for \"&Period\"\n\n**Total:** 0 matching lines in 0 files\n\nNo matches found.\n", //$NON-NLS-1$
-            code.execute(params("&Period"))); //$NON-NLS-1$
+            code("&Period")); //$NON-NLS-1$
         assertEquals("## Search Count for \"&Period\"\n\n**Total matching lines:** 0 in **0** files\n", //$NON-NLS-1$
-            code.execute(params("&Period", "outputMode", "count"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            code("&Period", "outputMode", "count")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("## Search Files for \"&Period\"\n\n**Total matching lines:** 0 in **0** files\n\nNo matches found.\n", //$NON-NLS-1$
-            code.execute(params("&Period", "outputMode", "files"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            code("&Period", "outputMode", "files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test

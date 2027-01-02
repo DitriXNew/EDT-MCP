@@ -3,8 +3,8 @@ e2e tests for search_in_code (kind: read).
 
 Read tool: literal/regex full-text search across all .bsl modules of a project.
 getResponseType() == MARKDOWN, so the payload is in r.text (NOT r.structured).
-It walks the project's src/ tree, matches each line against a compiled Pattern,
-and renders markdown. outputMode selects the shape:
+It asks EDT's text index which modules can hold the text (fullScan=true: takes every module),
+matches their lines against a compiled Pattern, and renders markdown. outputMode selects the shape:
   - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matching lines in M files"
             + per-file "### <fqn> <moduleType>" sections with "**Line K [<method>]:**" + ```bsl``` context blocks.
   - "count":           "## Search Count for \"<q>\"" + "**Total matching lines:** N in **M** files".
@@ -37,10 +37,13 @@ Real execute() error paths targeted by the negative matrix (SearchInCodeTool.jav
   - non-existent project         -> "Project not found: <name>".
   - invalid outputMode enum      -> "outputMode must be 'full', 'lines', 'count', or 'files'".
   - unknown metadataType         -> "Unknown metadataType '<t>'. Supported: ...".
+  - isRegex=true without fullScan -> "isRegex=true requires fullScan=true: ...".
   - invalid regex + isRegex=true -> "Invalid regex pattern '<q>': <detail>".
 """
 
+import os
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -58,8 +61,11 @@ from harness import (
     assert_not_contains,
     assert_no_diff,
     e2e_test,
+    EXT_OBJECTS_PROJECT,
     PROJECT,
     PROJECT_DIR,
+    SUPPORTED_PROJECT,
+    TESTS_PROJECT,
     read_disk,
     tree_snapshot,
     assert_tree_unchanged,
@@ -160,7 +166,7 @@ def test_files_mode_lists_matching_file_with_count():
 @e2e_test(tool="search_in_code", kind="read")
 def test_files_mode_limit_and_alias_fetch_the_complete_tail():
     args = {"projectName": PROJECT, "query": r"A \+ B|// TEST DEBUG",
-            "isRegex": True, "outputMode": "files"}
+            "isRegex": True, "fullScan": True, "outputMode": "files"}
     first = call("search_in_code", {**args, "limit": 1})
     alias = call("search_in_code", {**args, "maxResults": 1})
     tail = call("search_in_code", {**args, "limit": 2, "maxResults": 1, "offset": 1})
@@ -232,7 +238,7 @@ def test_regex_mode_matches_pattern():
     which never appear -> the two runs must disagree, proving regex mode is active."""
     as_regex = call("search_in_code",
                     {"projectName": PROJECT, "query": r"End\w+",
-                     "isRegex": True, "outputMode": "count"})
+                     "isRegex": True, "fullScan": True, "outputMode": "count"})
     assert_ok(as_regex, "regex 'End\\w+'")
     # Regex matches both EndProcedure lines.
     assert_contains(as_regex.text, "**Total matching lines:** 2 in **1** files",
@@ -342,7 +348,7 @@ def test_oversized_context_keeps_the_match_and_the_correct_continuation():
     assert_not_contains(tail.text, "PageNeedle first", "no repeated match")
     for mode in ("full", "lines"):
         huge = follow_pending(call("search_in_code", dict(args, query="HugeNeedle|PageNeedle",
-                                                         isRegex=True, outputMode=mode)))
+                                                         isRegex=True, fullScan=True, outputMode=mode)))
         assert_ok(huge, mode)
         assert_contains(huge.text, f"Matching line at {fqn} Module:1 exceeds the output budget.", mode)
         assert_contains(huge.text, "No match was shown at offset=0.", mode)
@@ -364,7 +370,7 @@ def test_matching_line_pages_and_file_intersection():
             assert_contains(r.text, "**Line 11 [Procedure OnStart]:**", mode)
             assert_contains(r.text, "10: \tMessage(Greeting", mode)
 
-    args = {"projectName": PROJECT, "query": "EndProcedure|^Error$", "isRegex": True,
+    args = {"projectName": PROJECT, "query": "EndProcedure|^Error$", "isRegex": True, "fullScan": True,
             "allOf": ["beforestart", "Debug.*OK"], "outputMode": "files"}
     kept = follow_pending(call("search_in_code", args))
     assert_ok(kept, "only the application module has both extra patterns")
@@ -389,6 +395,133 @@ def test_valid_query_with_no_hits_renders_sentinel():
     assert_contains(r.text, "No matches found.",
                     "a zero-hit search must render the explicit sentinel")
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+def _searches_agree(project, query, **more):
+    """The answer of a search through EDT's text index; it must be the answer of a full scan, byte for byte."""
+    args = dict(more, projectName=project, query=query)
+    indexed = follow_pending(call("search_in_code", args))
+    assert_ok(indexed, "search for %r in %s" % (query, project))
+    assert_not_contains(indexed.text, "**Note:**", "the index of %s answers for %r" % (project, query))
+    full = follow_pending(call("search_in_code", dict(args, fullScan=True)))
+    assert_ok(full, "full scan for %r in %s" % (query, project))
+    assert indexed.text == full.text, \
+        "the index and the full scan disagree on %r in %s:\n%s\n---\n%s" % (query, project, indexed.text, full.text)
+    return indexed
+
+
+def _write_module(fqn, source, **mode):
+    assert_ok(follow_pending(call("write_module_source", dict(mode, projectName=PROJECT, fqn=fqn, moduleType="Module",
+                                                              source=source)), "write " + fqn, writes=True),
+              "write " + fqn)
+
+
+# One line per rule the index could get wrong: both languages in any case, wildcard characters of its query
+# language, quotes, letters whose case rules differ from a plain lower case, and an empty module body around them.
+_INDEXED_LINES = (
+    "// Проверка Заполнения Реквизитов ЁЖ",
+    "// Straße İşlem ılık ſign Σίσυφος µ",
+    "// a*b ?(c, d) \\e {f} [g] ~h @i #j &k <l>",
+    "\tMessage(\"He said \"\"hello\"\" | world\");",
+)
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_the_text_index_finds_what_a_full_scan_finds():
+    """#1501: a module the index does not name is never read, so the index must name every module with a match."""
+    fqn = "CommonModule.E2EIndexedText"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed the module")
+    # EDT stores a line longer than 31,768 bytes in blocks; LongNeedleAcrossBlocks is laid over the first border.
+    long_line = "// " + "x" * 31740 + "LongNeedleAcrossBlocks" + "y" * 40000 + "ДлиннаяИглаВКонце"
+    source = "\n".join(("Procedure P() Export", *_INDEXED_LINES, long_line, "EndProcedure", ""))
+    _write_module(fqn, source, mode="create")
+    assert wait_for_project_ready(), "EDT must finish, so that the index and not the list of changes is asked"
+    hits = {"проверка ЗАПОЛНЕНИЯ": 1, "заполнения реквизитов ёж": 1, "straße": 1, "işlem": 1, "ilik": 1, "IŞLEM": 1,
+            "sign": 1, "ΣΊΣΥΦΟΣ": 1, "\u03bc": 1, "a*b": 1, "?(c, d)": 1, "\\e {f} [g]": 1, "~h @i #j &k <l>": 1,
+            "a.b": 0, "a*d": 0, "\"\"hello\"\" |": 1, "\tMessage(": 1, "LongNeedleAcrossBlocks": 1, "NeedleAcr": 1,
+            "ДлиннаяИглаВКонце": 1, "zz_absent_1501": 0}
+    for query, expected in hits.items():
+        found = _searches_agree(PROJECT, query, objects=[fqn], outputMode="count")
+        assert_contains(found.text, "**Total matching lines:** %d in" % expected, repr(query))
+    for query in ("Процедура", "procedure", "=", "e"):
+        for mode in ("full", "lines", "files", "count"):
+            _searches_agree(PROJECT, query, outputMode=mode)
+    _searches_agree(PROJECT, "ЗАПОЛНЕНИЯ", caseSensitive=True, outputMode="count")
+    _searches_agree(PROJECT, "Заполнения", caseSensitive=True, outputMode="count", metadataType="commonModules")
+    _searches_agree(PROJECT, "Message", allOf=["hello"], outputMode="files")
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_the_text_index_covers_every_kind_of_project():
+    """An extension and a configuration on support have an index of their own; so has a project of external objects."""
+    for project, query in ((TESTS_PROJECT, "Процедура"), (SUPPORTED_PROJECT, "Procedure"),
+                           (EXT_OBJECTS_PROJECT, "Procedure")):
+        for text in (query, query.upper(), "Export", "zz_absent_1501"):
+            _searches_agree(project, text, outputMode="lines")
+    assert_no_diff("a read tool must not touch the projects on disk")
+
+
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_a_search_right_after_a_write_sees_the_new_text():
+    """#1501: EDT indexes a module some time after it was saved; until then the module itself is read."""
+    fqn = "CommonModule.E2EFreshText"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed the module")
+    _write_module(fqn, "// E2EFreshMarker_start\n", mode="create")
+    assert wait_for_project_ready(), "start from a complete index"
+    previous = "E2EFreshMarker_start"
+    for round_number in range(12):
+        marker = "E2EFreshMarker_%d_%s" % (round_number, uuid.uuid4().hex[:8])
+        _write_module(fqn, marker, mode="searchReplace", oldSource=previous)
+        for text, expected in ((marker, 1), (previous, 0)):
+            found = follow_pending(call("search_in_code",
+                                        {"projectName": PROJECT, "query": text, "outputMode": "count"}))
+            assert_ok(found, "search right after write %d" % round_number)
+            assert_contains(found.text, "**Total matching lines:** %d in" % expected,
+                            "write %d, %s text" % (round_number, "new" if expected else "old"))
+        if round_number % 3 == 2:
+            assert wait_for_project_ready(), "let EDT index the change, so that the next search asks the index"
+            _searches_agree(PROJECT, marker, outputMode="lines")
+        previous = marker
+
+
+def _replace_keeping_time(path, data, stat):
+    """Puts data in place at once, with the old time stamp: a refresh then sees no change."""
+    fd, staged = tempfile.mkstemp(dir=str(Path(PROJECT_DIR).parent))
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.utime(staged, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    os.replace(staged, str(path))
+
+
+@e2e_test(tool="search_in_code", kind="write")
+def test_a_module_the_index_does_not_name_is_not_read():
+    """#1501: the index, not the scan, picks the modules. A change of the same size with the old time stamp is seen
+    neither by the workspace nor by EDT's index, so only a full scan finds the new text: the index left the module
+    out. Every other check of the index would also pass if both searches read every module."""
+    path = Path(PROJECT_DIR, "src", "Configuration", "ManagedApplicationModule.bsl")
+    original = path.read_bytes()
+    stat = path.stat()
+    changed = original.replace(b"// TEST DEBUG", b"// TEST DEBUX")
+    assert changed != original and len(changed) == len(original), "the fixture holds the marker once"
+    assert wait_for_project_ready(), "EDT must finish, so that the index and not the list of changes is asked"
+    # The second search compares a module the first one met as changed, so the index knows its stamp after it.
+    for _ in range(2):
+        _searches_agree(PROJECT, "TEST DEBUG", outputMode="count")
+    try:
+        _replace_keeping_time(path, changed, stat)
+        indexed = follow_pending(call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX",
+                                                       "outputMode": "count"}))
+        assert_ok(indexed, "search through the index")
+        assert_not_contains(indexed.text, "**Note:**", "the index answers")
+        assert_contains(indexed.text, "**Total matching lines:** 0 in", "the index left the module out")
+        full = follow_pending(call("search_in_code", {"projectName": PROJECT, "query": "TEST DEBUX",
+                                                    "outputMode": "count", "fullScan": True}))
+        assert_ok(full, "full scan")
+        assert_contains(full.text, "**Total matching lines:** 1 in", "a full scan reads the saved file")
+    finally:
+        _replace_keeping_time(path, original, stat)
+    assert path.read_bytes() == original and path.stat().st_mtime_ns == stat.st_mtime_ns
+    assert_no_diff("the module is back as it was")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -763,6 +896,15 @@ def test_unknown_metadata_type_errors_actionably():
 
 
 @e2e_test(tool="search_in_code", kind="read")
+def test_a_regex_without_a_full_scan_is_refused():
+    """The text index finds literals only, so the call names the parameter that lifts the limit and searches nothing."""
+    e = assert_error(call("search_in_code", {"projectName": PROJECT, "query": r"End\w+", "isRegex": True}),
+                     "regex without fullScan")
+    assert_error_quality(e, names=["isRegex=true", "fullScan=true"], suggests=["Add fullScan=true", "isRegex=false"])
+    assert_no_diff("a refused call must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_code", kind="read")
 def test_invalid_regex_pattern_errors_with_detail():
     """isRegex=true with a malformed pattern -> Pattern.compile throws
     PatternSyntaxException -> "Invalid regex pattern '<q>': <detail>". An unclosed
@@ -770,7 +912,7 @@ def test_invalid_regex_pattern_errors_with_detail():
     on this, so this case only fires because isRegex=true is honoured."""
     bad = "(unclosed_e2e"
     r = call("search_in_code",
-             {"projectName": PROJECT, "query": bad, "isRegex": True})
+             {"projectName": PROJECT, "query": bad, "isRegex": True, "fullScan": True})
     e = assert_error(r, "invalid regex pattern")
     # Names the offending pattern.
     # AUDIT: the message includes the underlying java.util.regex detail (e.g. "Unclosed
@@ -858,7 +1000,7 @@ def test_search_in_code_invalid_wait_seconds_errors_actionably():
 
 @e2e_test(tool="search_in_code", kind="read")
 def test_oversized_regex_is_rejected_before_scanning():
-    result = call("search_in_code", {"projectName": PROJECT, "query": "a" * 2001, "isRegex": True})
+    result = call("search_in_code", {"projectName": PROJECT, "query": "a" * 2001, "isRegex": True, "fullScan": True})
     error = assert_error(result, "regex length")
     assert_error_quality(error, names=["2000"], suggests=["isRegex=false"])
     assert_no_diff("oversized regex must not touch the fixture")
@@ -888,7 +1030,7 @@ def test_a_client_cancellation_during_the_inline_wait_cancels_the_search_job():
     def run_call():
         try:
             answer = raw_tool_call(request_id, "search_in_code",
-                                   {"projectName": PROJECT, "query": "(.*a){12}x", "isRegex": True,
+                                   {"projectName": PROJECT, "query": "(.*a){12}x", "isRegex": True, "fullScan": True,
                                     "objects": [module], "waitSeconds": 25}, session=own, timeout=60)
             outcome["status"], outcome["body"] = answer.status, answer.text
         except Exception as e:  # noqa: BLE001 - reported below

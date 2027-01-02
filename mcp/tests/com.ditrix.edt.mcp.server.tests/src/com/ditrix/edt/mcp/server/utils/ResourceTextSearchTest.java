@@ -124,6 +124,96 @@ public class ResourceTextSearchTest
     }
 
     @Test
+    public void testTheFolderPrefixKeepsTheWalkOutOfOtherFamilies() throws CoreException
+    {
+        ResourceTextSearch search = scan(literal("needle", false), ".dcs", null, "CommonTemplates/", 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            null);
+        assertEquals("the report's template is not even met", 1, search.getFilesOfExtension()); //$NON-NLS-1$
+
+        ResourceTextSearch scoped = scan(literal("needle", false), ".dcs", "Stock", "CommonTemplates/", 100, 0, true, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            null);
+        assertEquals("a scope tells which files it rejected, so all of them are met", 2, scoped.getFilesOfExtension()); //$NON-NLS-1$
+        assertFalse(scoped.scopeMatchedNoFile());
+    }
+
+    @Test
+    public void testAModuleKnownNotToMatchIsNotRead() throws CoreException
+    {
+        fixture.file("src/CommonModules/Beta/Module.bsl", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> read = new ArrayList<>();
+        ResourceTextSearch search = new ResourceTextSearch(literal("needle", false), ".bsl", null, null, //$NON-NLS-1$ //$NON-NLS-2$
+            new ResourceTextSearch.Details(100, 0, true), file -> {
+                synchronized (read)
+                {
+                    read.add(ResourceTextSearch.pathOf(file));
+                }
+                return BslModuleText.readFileLines(file);
+            });
+        search.scan(fixture.project().findMember("src"), //$NON-NLS-1$
+            modules -> file -> file.getProjectRelativePath().toString().contains("Beta")); //$NON-NLS-1$
+
+        assertEquals(List.of("src/CommonModules/Beta/Module.bsl"), read); //$NON-NLS-1$
+        assertEquals(1, search.getTotalMatches());
+        assertTrue(search.isComplete());
+    }
+
+    /** What picks the modules is told about those the scope keeps, not about every module of the project. */
+    @Test
+    public void testOnlyTheModulesInScopeAreOfferedForPicking() throws CoreException
+    {
+        fixture.file("src/CommonModules/Beta/Module.bsl", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> offered = new ArrayList<>();
+        ResourceTextSearch search = new ResourceTextSearch(literal("needle", false), ".bsl", scope("Beta"), null, 100, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            0, true);
+        search.scan(fixture.project().findMember("src"), modules -> { //$NON-NLS-1$
+            modules.forEach(module -> offered.add(ResourceTextSearch.pathOf(module)));
+            return file -> true;
+        });
+
+        assertEquals(List.of("src/CommonModules/Beta/Module.bsl"), offered); //$NON-NLS-1$
+        assertEquals(1, search.getTotalMatches());
+    }
+
+    /** A cancel while the walk visits its last file asks nothing about the modules. */
+    @Test
+    public void testACancelDuringTheLastVisitAsksNothing() throws CoreException
+    {
+        fixture.file("src/Reports/Zeta/Templates/Notes/Template.txt", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        ResourceTextSearch search = ResourceTextSearch.withTextTemplates(literal("needle", false), null, null, 100, 0, //$NON-NLS-1$
+            true, path -> {
+                Thread.currentThread().interrupt();
+                return true;
+            });
+        search.scan(fixture.project().findMember("src"), modules -> { //$NON-NLS-1$
+            throw new AssertionError("the modules were picked"); //$NON-NLS-1$
+        });
+
+        assertTrue(search.wasInterrupted());
+    }
+
+    /** A search cancelled while the modules were being picked reads none of them. */
+    @Test
+    public void testACancelWhileTheModulesArePickedReadsNothing() throws CoreException
+    {
+        List<String> read = new ArrayList<>();
+        ResourceTextSearch search = new ResourceTextSearch(literal("needle", false), ".bsl", null, null, //$NON-NLS-1$ //$NON-NLS-2$
+            new ResourceTextSearch.Details(100, 0, true), file -> {
+                synchronized (read)
+                {
+                    read.add(ResourceTextSearch.pathOf(file));
+                }
+                return BslModuleText.readFileLines(file);
+            });
+        search.scan(fixture.project().findMember("src"), modules -> { //$NON-NLS-1$
+            Thread.currentThread().interrupt();
+            return file -> true;
+        });
+
+        assertEquals(List.of(), read);
+        assertTrue(search.wasInterrupted());
+    }
+
+    @Test
     public void testCaseSensitivityDecidesTheMatch() throws CoreException
     {
         assertEquals(1, scan(literal("NEEDLE", true), ".dcs", null, null, 100, 0, true, null).getTotalMatches()); //$NON-NLS-1$ //$NON-NLS-2$

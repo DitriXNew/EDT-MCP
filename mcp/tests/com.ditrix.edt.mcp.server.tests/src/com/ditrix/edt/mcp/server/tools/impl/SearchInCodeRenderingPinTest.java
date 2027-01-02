@@ -121,6 +121,7 @@ public class SearchInCodeRenderingPinTest
         params.put("projectName", context.name()); //$NON-NLS-1$
         params.put("query", query); //$NON-NLS-1$
         params.put("contextLines", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fullScan", "true"); //$NON-NLS-1$ //$NON-NLS-2$
         for (int i = 0; i < more.length; i += 2)
         {
             params.put(more[i], more[i + 1]);

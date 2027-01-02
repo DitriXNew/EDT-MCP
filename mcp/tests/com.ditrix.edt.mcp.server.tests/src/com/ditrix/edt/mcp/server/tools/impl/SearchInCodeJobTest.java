@@ -138,6 +138,7 @@ public class SearchInCodeJobTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", context.name()); //$NON-NLS-1$
         params.put("query", "needle"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fullScan", "true"); //$NON-NLS-1$ //$NON-NLS-2$
         for (int i = 0; i < more.length; i += 2)
         {
             params.put(more[i], more[i + 1]);
@@ -169,6 +170,21 @@ public class SearchInCodeJobTest
         assertFalse(result, result.contains("Pending")); //$NON-NLS-1$
         assertFalse(result, result.contains("Background job")); //$NON-NLS-1$
         assertEquals(result, search(new SearchInCodeTool(jobs))); // default wait: same bytes
+    }
+
+    /** The test's project has no EDT behind it, so its text index cannot be asked. */
+    @Test
+    public void searchInCode_withoutAnIndex_readsTheSavedFilesAndSaysSo()
+    {
+        String full = search(new SearchInCodeTool(jobs));
+        for (String mode : List.of("full", "lines", "count", "files")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            String result = search(new SearchInCodeTool(jobs), "fullScan", "false", "outputMode", mode); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertTrue(result, result.contains("**Note:** EDT's text index was not used (")); //$NON-NLS-1$
+            assertTrue(result, result.endsWith("), so the search went through the saved files.\n")); //$NON-NLS-1$
+            assertTrue(result, result.startsWith(search(new SearchInCodeTool(jobs), "outputMode", mode))); //$NON-NLS-1$
+        }
+        assertFalse(full, full.contains("**Note:**")); //$NON-NLS-1$
     }
 
     @Test

@@ -7022,7 +7022,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Literal/regex full-text search across BSL modules. Matching is textual and NOT ru/en dialect-aware, so a query in one BSL language will not find the other spelling - for a symbol's usages use find_references, for where it is defined use go_to_definition. Parameters and examples: get_tool_guide('search_in_code').",
+    "description": "Full-text search across BSL modules: literal by default, a regex only with isRegex=true and fullScan=true together. Matching is textual and NOT ru/en dialect-aware, so a query in one BSL language will not find the other spelling - for a symbol's usages use find_references, for where it is defined use go_to_definition. Parameters and examples: get_tool_guide('search_in_code').",
     "inputSchema": {
       "properties": {
         "allOf": {
@@ -7038,11 +7038,16 @@
         "contextLines": {
           "type": "integer"
         },
+        "fullScan": {
+          "description": "Read every module instead of asking EDT's text index; slow on a large project. Default: false",
+          "type": "boolean"
+        },
         "includeTextTemplates": {
           "description": "Include saved Template.txt text templates (default: false); requires isRegex=false. Required for metadataType=commonTemplates. Limits: 256 KiB/template, 4 MiB total; skipped templates make results incomplete.",
           "type": "boolean"
         },
         "isRegex": {
+          "description": "Treat query as a regular expression; requires fullScan=true. Default: false",
           "type": "boolean"
         },
         "limit": {

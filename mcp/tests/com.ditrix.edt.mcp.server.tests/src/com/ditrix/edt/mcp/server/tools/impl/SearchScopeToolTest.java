@@ -75,9 +75,12 @@ public class SearchScopeToolTest
         return params;
     }
 
+    /** Every module is read: the project of the fixture has no text index. */
     private String code(String... more)
     {
-        return new SearchInCodeTool().execute(params(more));
+        Map<String, String> params = params(more);
+        params.put("fullScan", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+        return new SearchInCodeTool().execute(params);
     }
 
     private String count(String... more)

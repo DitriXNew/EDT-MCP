@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
@@ -145,6 +146,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     private int threads = InOrderPool.defaultThreads();
     /** The files the walk picked, in walk order; read and matched by {@link #scan(IResource)}. */
     private final List<Candidate> candidates = new ArrayList<>();
+    private Predicate<IFile> canMatch = file -> true;
     private final String extension;
     private final SearchScope scope;
     private final String folderPrefix;
@@ -395,7 +397,29 @@ public final class ResourceTextSearch implements IResourceVisitor
      */
     public void scan(IResource folder) throws CoreException
     {
+        scan(folder, modules -> file -> true);
+    }
+
+    /**
+     * {@link #scan(IResource)} that leaves out the modules known not to match. Text templates are always read.
+     *
+     * @param folder the folder to scan, usually the project's {@code src}
+     * @param picker given the modules the walk picked, says whether one has to be read; {@code false} only when no
+     *     line of it matches. Not asked when the walk was interrupted; the answer is asked on the pool, by several
+     *     threads at once
+     * @throws CoreException when the walk fails
+     */
+    public void scan(IResource folder, Function<List<IFile>, Predicate<IFile>> picker) throws CoreException
+    {
         folder.accept(this);
+        // A cancel during the last visit meets no later one.
+        interrupted |= Thread.currentThread().isInterrupted();
+        if (!interrupted)
+        {
+            canMatch = picker.apply(candidates.stream().filter(candidate -> !candidate.template())
+                .map(Candidate::file).toList());
+            interrupted = Thread.currentThread().isInterrupted();
+        }
         finish();
     }
 
@@ -452,7 +476,7 @@ public final class ResourceTextSearch implements IResourceVisitor
                 skipOutside(nameOf(resource));
                 return false;
             }
-            return true; // Continue visiting children
+            return !isOtherFamily(pathOf(resource)); // Continue visiting children
         }
 
         String path = pathOf(resource);
@@ -493,6 +517,14 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
 
         return false;
+    }
+
+    /** Whether nothing under {@code folder} has the folder prefix. A scope still counts the files it rejects there. */
+    private boolean isOtherFamily(String folder)
+    {
+        String wanted = SRC_PREFIX + folderPrefix;
+        return folderPrefix != null && scope.isEmpty() && !folder.isEmpty() && !wanted.startsWith(folder + '/')
+            && !(folder + '/').startsWith(wanted);
     }
 
     /** A folder or file that leads outside the project is not searched, and is counted apart from read failures. */
@@ -542,6 +574,10 @@ public final class ResourceTextSearch implements IResourceVisitor
             if (WorkspacePaths.leavesProject(candidate.file()))
             {
                 throw new OutsideProject();
+            }
+            if (!canMatch.test(candidate.file()))
+            {
+                return new FileScan(null, new int[0], null, null);
             }
             lines = lineReader.read(candidate.file());
         }
