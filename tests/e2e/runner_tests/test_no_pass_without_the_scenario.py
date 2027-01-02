@@ -108,9 +108,21 @@ def elapsed(millis):
     return "%d ms" % millis if millis < 1000 else "%d.%03d s" % divmod(millis, 1000)
 
 
-def journal(line, *paths):
-    """A line of a job's journal as its page shows it. The page escapes the line for Markdown before it replaces a
-    path by its root form, and that replacement reads the "\\" of an escape as a separator."""
+def located(shown):
+    """The file or folder the plugin has for a root form: the folder the root is declared with, and the rest."""
+    root, _, rest = shown.partition("/")
+    folders = dict(entry.split("=", 1) for entry in os.environ[HARNESS.ALLOWED_ROOTS_ENV].split(";"))
+    return os.path.normpath(os.path.join(folders[root], *rest.split("/")))
+
+
+def journal(line, *paths, scrubbed=True):
+    """A line of a job's journal as a page shows it. The journal has the paths as they are, and a page escapes the
+    line for Markdown. get_job_status then replaces a path by its root form, and that replacement reads the "\\"
+    of an escape as a separator; cancel_job replaces nothing."""
+    if not scrubbed:
+        for path in paths:
+            line = line.replace(path, located(path))
+        return escaped(line)
     line = escaped(line)
     for path in paths:
         line = line.replace(escaped(path), escaped(path).replace("\\", "/"))
@@ -340,34 +352,42 @@ class Stand:
             return self.accepted(self.start("build_external_objects", [ACCEPTED], lambda: end,
                                             LASTS if self.broken == "cancelled" else BUDGET))
         stamp = arguments.get("recordBuildTime") is not False
-        started, built = time.time(), []
+        return self.job(names, shown, lambda: self.build(names, shown, facts, stamp))
+
+    def build(self, names, shown, facts, stamp):
+        """The native build, made when its job gets to it: the files, and the answer with its times."""
+        started, built = self.now(), []
         for name in names:
-            began = time.time()
-            with open(os.path.join(HARNESS.unrooted(shown), OBJECTS[name]), "wb") as output:
+            began, path = self.now(), os.path.join(HARNESS.unrooted(shown), OBJECTS[name])
+            with open(path, "wb") as output:
                 output.write(name.encode("utf-16-le"))
+            os.utime(path, (self.now(), self.now()))
             built.append(dict({"name": name}, **({"buildTimeRecorded": True} if stamp else {}), success=True,
-                              path="%s/%s" % (shown, OBJECTS[name]), durationMs=int((time.time() - began) * 1000)))
+                              path="%s/%s" % (shown, OBJECTS[name]), durationMs=int((self.now() - began) * 1000)))
         self.story.append(("built and stamped " if stamp else "built ") + ", ".join(names))
         # A committed stamp is the only thing that adds stampExportState, and only a failure says mutationCommitted.
-        return self.job(names, shown, dict({"success": True}, **dict(facts, built=len(built), results=built),
-                                           outsideWorkspace=True, **({"stampExportState": "DRAINED"} if stamp else {}),
-                                           message="Built %d external object(s) to %s in %d ms (built at %s)."
-                                                   % (len(built), shown, int((time.time() - started) * 1000),
-                                                      instant(time.time()))))
+        return dict({"success": True}, **dict(facts, built=len(built), results=built),
+                    outsideWorkspace=True, **({"stampExportState": "DRAINED"} if stamp else {}),
+                    message="Built %d external object(s) to %s in %d ms (built at %s)."
+                            % (len(built), shown, int((self.now() - started) * 1000), instant(self.now())))
 
     def job(self, names, shown, result):
-        """The build went to the native job: a zero wait finds it running, and get_job_status gives its end."""
+        """The build went to the native job: a zero wait finds it running, and get_job_status gives its end.
+        `result` is the answer of the build, or makes it."""
+        def made():
+            return result() if callable(result) else result
         if self.broken == "inline":
-            return said(result)
-        lines = [ACCEPTED, "Resolving the external-object project, the dumper and the objects to build.",
-                 "Building %d external object(s) to %s." % (len(names), shown)]
-        return self.accepted(self.start("build_external_objects", lines, lambda: ("done", json.dumps(result), []),
+            return said(made())
+        work = ["Resolving the external-object project, the dumper and the objects to build.",
+                "Building %d external object(s) to %s." % (len(names), shown)]
+        return self.accepted(self.start("build_external_objects", [ACCEPTED],
+                                        lambda: ("done", json.dumps(made()), work),
                                         LASTS if self.broken == "slow" else 0, "job polled", shown))
 
     def accepted(self, job):
         """What a zero wait finds of a build that went to a job: the job has only been accepted."""
         return said({"success": True, "jobId": job["jobId"], "status": "running",
-                     "message": ACCEPTED + "\n\n" + self.status(job, 1)})
+                     "message": ACCEPTED + "\n\n" + self.status(job)})
 
     def start(self, tool, lines, end, lasts=0, step=None, *paths):
         """A background job of `tool` with the lines its journal has from its start. It ends `lasts` seconds
@@ -396,8 +416,8 @@ class Stand:
         if job["step"]:
             self.story.append(job["step"])
 
-    def status(self, job, lines=None):
-        """The page of a job: what it is, its journal, or the first `lines` of it, and, once it has ended, how."""
+    def status(self, job, scrubbed=True):
+        """The page of a job: what it is, its journal and, once it has ended, how."""
         state, ended = job["state"], job.get("ended")
         rows = [("jobId", job["jobId"]), ("owningTool", job["tool"]), ("status", state),
                 ("elapsed", elapsed(int(((ended or self.now()) - job["started"]) * 1000))),
@@ -406,8 +426,8 @@ class Stand:
                "cancelled": "\n## Cancellation\n\n" + NOT_HANDED_OVER}.get(state, "")
         return ("# Background job: %s\n\n| Field | Value |\n| --- | --- |\n%s\n## Progress\n\n%s%s"
                 % (state, "".join("| %s | %s |\n" % row for row in rows),
-                   "".join("- `%s` \u2014 %s\n" % (instant(at), journal(line, *job["paths"]))
-                           for at, line in job["lines"][:lines]), end))
+                   "".join("- `%s` \u2014 %s\n" % (instant(at), journal(line, *job["paths"], scrubbed=scrubbed))
+                           for at, line in job["lines"]), end))
 
     def get_job_status(self, arguments):
         job = self.jobs[arguments["jobId"]]
@@ -420,11 +440,12 @@ class Stand:
         return page("get_job_status", self.status(job))
 
     def cancel_job(self, arguments):
-        """A cancel that is not confirmed changes nothing and shows the job; no test confirms one."""
-        if arguments.get("confirm"):
-            raise NotImplementedError("the stand has no answer for a confirmed cancel")
+        """A cancel that is not confirmed changes nothing and shows the job, its paths as they are. No test
+        confirms one, or asks it of a job that has ended."""
         job = self.jobs[arguments["jobId"]]
-        return page("cancel_job", PREVIEW % (job["jobId"], job["tool"], job["state"]) + self.status(job))
+        if arguments.get("confirm") or job["state"] != "running":
+            raise NotImplementedError("the stand answers only the preview of a cancel, and of a running job")
+        return page("cancel_job", PREVIEW % (job["jobId"], job["tool"], job["state"]) + self.status(job, False))
 
     def export_configuration_to_file(self, arguments):
         tool, shown = "export_configuration_to_file", arguments["outputFile"]
